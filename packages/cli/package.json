@@ -7,7 +7,8 @@
     ".": "./src/index.ts"
   },
   "bin": {
-    "aging-check": "./src/cli.ts"
+    "aging-check": "./src/cli.ts",
+    "bcas": "./src/cli.ts"
   },
   "dependencies": {
     "@bcas/core": "*",
