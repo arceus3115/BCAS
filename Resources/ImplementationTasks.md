@@ -70,7 +70,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - Subcommands: `test [--config] [--diff] [--json]`, `lint`, `evaluate-bias`, `equations`, `export`, `bench`, and `preview` (headless pure-SVG trajectory/reality-check charts).
   - **Verification**: End-to-end CLI tests covering every subcommand, including non-zero exit codes on regression diff or invalid config lint; `npm run check` passes.
 
-- [ ] **Task 7 (`feat/t7-mcp-server`) — Model Context Protocol Server (`@bcas/mcp`)**
+- [x] **Task 7 (`feat/t7-mcp-server`) — Model Context Protocol Server (`@bcas/mcp`)**
   - **Deliverables**:
     - `packages/mcp/` workspace package (`@bcas/mcp`, zero external deps, JSON-RPC 2.0 over stdio).
     - Exposed tools: `get_invariants`, `run_simulation`, `test_selection_filter`, `run_intervention_trial`, `mutate_causal_chain`, `get_equations`.
