@@ -4,6 +4,8 @@
  * Strictly zero runtime dependencies and erasable syntax only.
  */
 
+import type { PopulationStore, StudyYearSnapshot } from "./population.ts";
+
 export type Sex = "female" | "male";
 
 /** Compact SoA code used inside typed population arrays: 1 = female, 0 = male. */
@@ -225,60 +227,27 @@ export interface WorldParams {
   semCdr: number;
   cogCap: number;
   adx: boolean;
-  adxAPos70: number;
-  adxAmyDbl: number;
-  adxAmyK: number;
-  adxAmyMax: number;
-  adxAmyMaxSD: number;
-  adxLag: number;
-  adxLagSD: number;
-  adxTauK: number;
-  adxTauKSD: number;
-  adxTauMax: number;
-  adxTauMaxSD: number;
-  adxTauE4: number;
-  adxTauFem: number;
-  adxPAmyX: number;
-  adxPAmyK: number;
-  adxPTauX: number;
-  adxAmyWMH: number;
-  adxTauHipp: number;
-  adxAmyHipp: number;
-  adxTauCtx: number;
-  adxAmyCtx: number;
-  adxTauWB: number;
-  adxAmyWB: number;
-  adxTauMem: number;
-  adxAmyMem: number;
-  adxTauSpd: number;
-  adxAmySpd: number;
-  adxTauExe: number;
-  adxAmyExe: number;
-  adxTauMot: number;
-  adxTauSem: number;
-  adxSemCdr: number;
-  adxSleepAD: number;
+  xwL: number;
+  xwC: number;
+  xwA: number;
+  xDrv: number;
   sleep: boolean;
   sleepSD: number;
   sleepAge: number;
   sleepCVin: number;
-  sleepAmyIn: number;
   sleepMem: number;
+  sleepSpd: number;
   sleepExe: number;
   sleepMot: number;
-  sleepTau: number;
-  sleepResil: number;
   engage: boolean;
-  engSD: number;
-  engEdu: number;
   engSES: number;
+  engAbil: number;
   engAge: number;
   engRetire: number;
-  engDep: number;
+  engDem: number;
+  engCog: number;
+  engBrain: number;
   engMot: number;
-  engMem: number;
-  engSpd: number;
-  engSem: number;
   engCV: number;
   term: boolean;
   termShare: number;
@@ -287,10 +256,13 @@ export interface WorldParams {
   termSD: number;
   late: boolean;
   late85: number;
-  lateDbl: number;
+  lateAD: number;
   lateHipp: number;
+  lateCtx: number;
+  lateWB: number;
   lateMem: number;
-  lateSem: number;
+  lateSpd: number;
+  lateExe: number;
   reserve: boolean;
   abilityCog: number;
   sesCog: number;
@@ -364,13 +336,14 @@ export interface WorldConfig {
 
 /**
  * Dual-tier typed SoA population descriptor produced by the World stage.
- * Concrete typed-array buffers are attached by the simulation engine in Task 2.
  */
 export interface WorldState {
   seed: number;
   count: number;
   studyYear: number;
   config: WorldConfig;
+  population: PopulationStore;
+  snapshot: StudyYearSnapshot;
 }
 
 /** Per-phenotype measurement error, validity, and saturating practice parameters. */
