@@ -3,8 +3,9 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { AnalysisVarId, PhenotypeId } from "@bcas/core";
+import { type AnalysisVarId, describeWorldEquations, type PhenotypeId } from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
+import { runCheckCommand } from "./check.ts";
 import {
   type CommandOutcome,
   formatHelpText,
@@ -16,7 +17,10 @@ import {
   runPreviewCommand,
   runTestCommand,
 } from "./commands.ts";
-import { CliConfigError } from "./config.ts";
+import { CliConfigError, lintConfigFile, loadValidatedSettings } from "./config.ts";
+import { runInspect } from "./inspect.ts";
+import { formatScaffoldText, runScaffold } from "./scaffold.ts";
+import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
@@ -319,6 +323,278 @@ export function runCli(argv: readonly string[], io: CliIo = DEFAULT_IO): number 
   }
 }
 
+/**
+ * Async CLI entrypoint supporting workspace plugin loading (`init`, `inspect`,
+ * `scaffold`, `check`) as well as all synchronous `aging-check` commands.
+ */
+export async function runCliAsync(
+  argv: readonly string[],
+  io: CliIo = DEFAULT_IO,
+): Promise<number> {
+  if (argv.length === 0) {
+    io.stderr(formatHelpText());
+    return 1;
+  }
+
+  const first = argv[0] ?? "";
+  if (first === "--help" || first === "-h" || first === "help") {
+    io.stdout(formatHelpText());
+    return 0;
+  }
+
+  if (first.startsWith("-")) {
+    io.stderr(`Error: Unknown option "${first}". Run "bcas --help" for usage.\n`);
+    return 2;
+  }
+
+  const command = first;
+  const subArgs = argv.slice(1);
+  const wantsJson = subArgs.includes("--json");
+
+  if (subArgs.includes("--help") || subArgs.includes("-h")) {
+    io.stdout(formatHelpText());
+    return 0;
+  }
+
+  try {
+    switch (command) {
+      case "init": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            name: { type: "string", short: "n" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.positionals.length > 1) {
+          throw new CliConfigError(`Unexpected positional argument "${parsed.positionals[1]}".`, 2);
+        }
+        const out = runInitWorkspace({
+          dir: parsed.positionals[0],
+          name: parsed.values.name,
+        });
+        return emitOutcome(
+          { exitCode: 0, text: formatInitWorkspaceText(out), data: out },
+          Boolean(parsed.values.json),
+          io,
+        );
+      }
+
+      case "inspect": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            workspace: { type: "string", short: "w" },
+            verbose: { type: "boolean", short: "v" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const topic = parsed.positionals[0];
+        if (!topic) {
+          throw new CliConfigError(
+            "Missing inspect topic. Expected: chains, stages, checks, params, store, units, or impact.",
+            2,
+          );
+        }
+        if (parsed.positionals.length > 2) {
+          throw new CliConfigError(`Unexpected positional argument "${parsed.positionals[2]}".`, 2);
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const res = runInspect(ws, {
+          topic,
+          target: parsed.positionals[1],
+          verbose: Boolean(parsed.values.verbose),
+        });
+        return emitOutcome(
+          { exitCode: 0, text: res.text, data: res.output },
+          Boolean(parsed.values.json),
+          io,
+        );
+      }
+
+      case "scaffold": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            dir: { type: "string", short: "d" },
+            workspace: { type: "string", short: "w" },
+            wrap: { type: "string" },
+            force: { type: "boolean" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const kind = parsed.positionals[0];
+        const id = parsed.positionals[1];
+        if (!kind || !id) {
+          throw new CliConfigError("Usage: bcas scaffold <chain|stage|check> <id>", 2);
+        }
+        if (parsed.positionals.length > 2) {
+          throw new CliConfigError(`Unexpected positional argument "${parsed.positionals[2]}".`, 2);
+        }
+        const ws = await loadWorkspace(parsed.values.workspace ?? parsed.values.dir);
+        const out = runScaffold(ws, {
+          kind,
+          id,
+          dir: parsed.values.dir,
+          wrapStageId: parsed.values.wrap,
+          force: Boolean(parsed.values.force),
+        });
+        return emitOutcome(
+          { exitCode: 0, text: formatScaffoldText(out), data: out },
+          Boolean(parsed.values.json),
+          io,
+        );
+      }
+
+      case "check": {
+        const normalizedSubArgs: string[] = [];
+        for (let i = 0; i < subArgs.length; i++) {
+          const arg = subArgs[i];
+          if (arg === undefined) continue;
+          if (arg === "--sensitivity") {
+            const next = subArgs[i + 1];
+            if (!next || next.startsWith("-")) {
+              normalizedSubArgs.push("--sensitivity", "__all__");
+              continue;
+            }
+          }
+          normalizedSubArgs.push(arg);
+        }
+        const parsed = parseArgs({
+          args: normalizedSubArgs,
+          allowPositionals: false,
+          strict: true,
+          options: {
+            workspace: { type: "string", short: "w" },
+            config: { type: "string", short: "c" },
+            diff: { type: "string", short: "d" },
+            "write-scorecard": { type: "string" },
+            "max-delta": { type: "string" },
+            N: { type: "string" },
+            fast: { type: "boolean" },
+            full: { type: "boolean" },
+            compact: { type: "boolean" },
+            verbose: { type: "boolean", short: "v" },
+            strict: { type: "boolean" },
+            sweep: { type: "string" },
+            sensitivity: { type: "string" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.fast && parsed.values.full) {
+          throw new CliConfigError("Cannot pass both --fast and --full.", 2);
+        }
+        const populationN = parseStrictIntFlag("--N", parsed.values.N);
+        const maxDelta = parseStrictNumberFlag("--max-delta", parsed.values["max-delta"]);
+        if (maxDelta !== undefined && maxDelta < 0) {
+          throw new CliConfigError("--max-delta must be >= 0.", 2);
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const compact =
+          parsed.values.verbose === true
+            ? false
+            : (parsed.values.compact ?? ws.config.verbosity !== "verbose");
+        const sensOpt = parsed.values.sensitivity === "__all__" ? true : parsed.values.sensitivity;
+        const out = runCheckCommand({
+          configPath: parsed.values.config,
+          diffPath: parsed.values.diff,
+          writeScorecardPath: parsed.values["write-scorecard"],
+          maxDelta,
+          strict: parsed.values.strict,
+          fast: parsed.values.fast,
+          full: parsed.values.full,
+          populationN,
+          compact,
+          sweep: parsed.values.sweep,
+          sensitivity: sensOpt,
+          workspace: ws,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "lint": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            config: { type: "string", short: "c" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const configPath = parsed.positionals[0] ?? parsed.values.config;
+        if (!configPath) {
+          throw new CliConfigError("Missing required <config.json> argument for lint.", 2);
+        }
+        if (parsed.values.workspace) {
+          const ws = await loadWorkspace(parsed.values.workspace);
+          const report = lintConfigFile(configPath, {
+            chainRegistry: ws.chainRegistry,
+            stageRegistry: ws.stageRegistry,
+          });
+          const status = report.ok ? "VALID" : "INVALID";
+          const text = `BCAS Config Lint (${report.file})\nFormat: ${report.format} | Errors: ${report.errorCount} | Warnings: ${report.warningCount}\nResult: ${status}\n`;
+          return emitOutcome(
+            { exitCode: report.ok ? 0 : 1, text, data: report },
+            Boolean(parsed.values.json),
+            io,
+          );
+        }
+        return runCli(argv, io);
+      }
+
+      case "equations": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: false,
+          strict: true,
+          options: {
+            config: { type: "string", short: "c" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.workspace) {
+          const ws = await loadWorkspace(parsed.values.workspace);
+          const loaded = loadValidatedSettings(parsed.values.config, {
+            chainRegistry: ws.chainRegistry,
+            stageRegistry: ws.stageRegistry,
+          });
+          const eq = describeWorldEquations(loaded.settings.world, ws.chainRegistry);
+          return emitOutcome(
+            {
+              exitCode: 0,
+              text: `${eq.text}\n`,
+              data: { ok: true, configPath: loaded.configPath, equations: eq },
+            },
+            Boolean(parsed.values.json),
+            io,
+          );
+        }
+        return runCli(argv, io);
+      }
+
+      default:
+        return runCli(argv, io);
+    }
+  } catch (err) {
+    return handleCliError(err, wantsJson, io);
+  }
+}
+
 function isExecutedDirectly(): boolean {
   const entryArg = process.argv[1];
   if (!entryArg) return false;
@@ -330,5 +606,5 @@ function isExecutedDirectly(): boolean {
 }
 
 if (isExecutedDirectly()) {
-  process.exitCode = runCli(process.argv.slice(2));
+  process.exitCode = await runCliAsync(process.argv.slice(2));
 }

@@ -4,7 +4,11 @@
  * and headless SVG diagnostic visualization CLI (`aging-check`).
  */
 
-export { type CliIo, runCli } from "./cli.ts";
+export * from "./check.ts";
+export { type CliIo, runCli, runCliAsync } from "./cli.ts";
 export * from "./commands.ts";
 export * from "./config.ts";
+export * from "./inspect.ts";
+export * from "./scaffold.ts";
 export * from "./svg.ts";
+export * from "./workspace.ts";
