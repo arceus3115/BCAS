@@ -76,7 +76,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - Exposed tools: `get_invariants`, `run_simulation`, `test_selection_filter`, `run_intervention_trial`, `mutate_causal_chain`, `get_equations`.
   - **Verification**: Integration tests spawning the MCP server over stdio, completing `initialize` $\to$ `tools/list` $\to$ `tools/call` for all 6 tools, asserting compact valid JSON payloads; `npm run check` passes.
 
-- [ ] **Task 8 (`feat/t8-web-ui-and-ci`) — Thin Web UI (`@bcas/web`) & GitHub Actions CI**
+- [x] **Task 8 (`feat/t8-web-ui-and-ci`) — Thin Web UI (`@bcas/web`) & GitHub Actions CI**
   - **Deliverables**:
     - `packages/web/` workspace package (`@bcas/web`, minimal/zero runtime framework bloat) executing `@bcas/core` + `@bcas/stages` in a Web Worker, schema-driven parameter controls, pure SVG diagnostic plots, *Life in detail*, *Reality checks*, *How the model works*, *Insights & Puzzles*, versioned JSON Save/Load, and CSV Export.
     - `.github/workflows/ci.yml` running `npm run check` and `aging-check test`.
