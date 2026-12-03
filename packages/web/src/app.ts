@@ -8,10 +8,13 @@ import {
   type EnrollmentConfig,
   INTERVENTION_RANGES,
   type InterventionConfig,
+  type LongitudinalVarId,
   MEASUREMENT_PHENOTYPE_SPECS,
   type ParamDef,
   type PhenotypeId,
   type RealityCheckScorecard,
+  SELECTION_STRATEGY_SCHEMAS,
+  SELECTION_Y_OPTIONS,
   type SelectionCriteriaValue,
   type SettingsDocument,
   type WorldEquationsSummary,
@@ -24,6 +27,12 @@ import {
   WorldSpaghettiGridController,
 } from "./charts-canvas.ts";
 import { mountLifeDetailInteractive } from "./charts-interactive.ts";
+import {
+  renderAttritionRetentionSvg,
+  renderMeasurementScatterSvg,
+  renderPracticeCurvesSvg,
+  renderSelectionScatterSvg,
+} from "./charts-study.ts";
 import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
   EvaluateLifePayload,
@@ -64,6 +73,7 @@ import {
 } from "./state.ts";
 import {
   LIFE_TRACK_SPECS,
+  type LifeDetailContext,
   type LifeTrackKey,
   renderAnalysisScatterSvg,
   renderCohortCurveSvg,
@@ -776,6 +786,256 @@ class BcasWebApp {
         this.renderEquations(this.latestEquations);
       }
     });
+
+    // Stage 2: Enrollment quick controls
+    const enrollSwitch = byId<HTMLElement>("enroll-rec-switch");
+    for (const btn of Array.from(
+      enrollSwitch.querySelectorAll<HTMLButtonElement>("button[data-rec]"),
+    )) {
+      btn.addEventListener("click", () => {
+        const nextRec = btn.dataset.rec as EnrollmentConfig["rec"];
+        this.settings.enroll.rec = nextRec;
+        this.renderStageControls();
+        this.syncHudBadges();
+        void this.runPipelineAction("enrollment");
+      });
+    }
+    byId<HTMLButtonElement>("btn-enroll-no-bias").addEventListener("click", () => {
+      this.settings.enroll = {
+        rec: "pop",
+        dem: 100,
+        q: 100,
+        ses: 100,
+        vasc: 100,
+        old: 100,
+        men: 100,
+      };
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("enrollment");
+    });
+
+    // Stage 3: Selection quick controls & interactive hover/click
+    const selStratSelect = byId<HTMLSelectElement>("select-quick-strat");
+    clearElement(selStratSelect);
+    for (const sch of SELECTION_STRATEGY_SCHEMAS) {
+      const opt = createEl("option", undefined, sch.label);
+      opt.value = sch.id;
+      selStratSelect.appendChild(opt);
+    }
+    selStratSelect.addEventListener("change", () => {
+      this.selectionPreset = selStratSelect.value as SelectionPresetId;
+      this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    const selYSelect = byId<HTMLSelectElement>("select-quick-y");
+    clearElement(selYSelect);
+    for (const yOpt of SELECTION_Y_OPTIONS) {
+      const spec = MEASUREMENT_PHENOTYPE_SPECS.find((s) => s.key === yOpt);
+      const opt = createEl("option", undefined, spec ? `${spec.label} (${spec.key})` : yOpt);
+      opt.value = yOpt;
+      selYSelect.appendChild(opt);
+    }
+    selYSelect.addEventListener("change", () => {
+      this.settings.select.y = selYSelect.value as LongitudinalVarId;
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    byId<HTMLInputElement>("select-quick-meas").addEventListener("change", (ev) => {
+      this.settings.select.meas = (ev.currentTarget as HTMLInputElement).checked;
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    byId<HTMLButtonElement>("btn-select-reseed").addEventListener("click", () => {
+      this.settings.select.seed = Math.max(1, (this.settings.select.seed + 1) % 99999);
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    this.bindSvgScatterInteraction(
+      byId<HTMLElement>("select-svg-host"),
+      byId<HTMLElement>("select-hover-tip"),
+      (pid, age) => {
+        void this.openInlineLifeDrawer(byId("select-inline-life"), pid, { lockAge: age });
+      },
+    );
+
+    // Stage 4: Measurement quick controls
+    const measPhenoSel = byId<HTMLSelectElement>("meas-quick-pheno");
+    clearElement(measPhenoSel);
+    for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
+      const opt = createEl("option", undefined, `${spec.label} (${spec.key})`);
+      opt.value = spec.key;
+      measPhenoSel.appendChild(opt);
+    }
+    measPhenoSel.addEventListener("change", () => {
+      this.selectedMeasurePheno = measPhenoSel.value as PhenotypeId;
+      this.settings.measure.msVar = this.selectedMeasurePheno;
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("measurement");
+    });
+
+    const wireMeasToggle = (
+      id: string,
+      apply: (checked: boolean) => void,
+      fromStage: PipelineCachedStageName,
+    ): void => {
+      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
+        apply((ev.currentTarget as HTMLInputElement).checked);
+        this.renderStageControls();
+        this.syncHudBadges();
+        void this.runPipelineAction(fromStage);
+      });
+    };
+    wireMeasToggle(
+      "meas-use-analysis",
+      (c) => {
+        this.settings.analysis.meas = c;
+      },
+      "analysis",
+    );
+    wireMeasToggle(
+      "meas-use-followup",
+      (c) => {
+        this.settings.analysis.lmeas = c;
+      },
+      "followup",
+    );
+    wireMeasToggle(
+      "meas-use-prac-fu",
+      (c) => {
+        this.settings.analysis.lprac = c;
+      },
+      "followup",
+    );
+    wireMeasToggle(
+      "meas-use-drop-fu",
+      (c) => {
+        this.settings.measure.mx.fu = c;
+      },
+      "measurement",
+    );
+    wireMeasToggle(
+      "meas-use-interv",
+      (c) => {
+        this.settings.interv.meas = c;
+      },
+      "intervention",
+    );
+  }
+
+  private bindSvgScatterInteraction(
+    svgHost: HTMLElement,
+    tipEl: HTMLElement,
+    onPick: (personId: number, age: number) => void,
+  ): void {
+    svgHost.addEventListener("pointermove", (ev) => {
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      const circle = target.closest<SVGElement>("circle[data-person-id]");
+      if (!circle) {
+        tipEl.hidden = true;
+        return;
+      }
+      const pid = Number(circle.dataset.personId ?? "0");
+      const age = circle.dataset.age ?? "";
+      const val = circle.dataset.val ?? "";
+      const trueVal = circle.dataset.true ?? "";
+      const tag = circle.dataset.tag ?? "Participant";
+
+      tipEl.replaceChildren();
+      const strong = createEl("strong", undefined, `Life #${pid.toLocaleString("en-US")} · ${tag}`);
+      const detail = createEl(
+        "div",
+        undefined,
+        `Age ${age}: ${val}${trueVal && trueVal !== val ? ` (true ${trueVal})` : ""}`,
+      );
+      tipEl.append(strong, detail);
+      tipEl.hidden = false;
+
+      const card = svgHost.parentElement;
+      if (card) {
+        const rect = card.getBoundingClientRect();
+        const px = (ev as PointerEvent).clientX - rect.left;
+        const py = (ev as PointerEvent).clientY - rect.top;
+        tipEl.style.left = `${Math.max(8, Math.min(rect.width - 190, px + 12))}px`;
+        tipEl.style.top = `${Math.max(8, py - 42)}px`;
+      }
+    });
+    svgHost.addEventListener("pointerleave", () => {
+      tipEl.hidden = true;
+    });
+    svgHost.addEventListener("click", (ev) => {
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      const circle = target.closest<SVGElement>("circle[data-person-id]");
+      if (!circle) return;
+      const pid = Number(circle.dataset.personId);
+      const age = Number(circle.dataset.age ?? "70");
+      if (Number.isInteger(pid) && pid >= 0) {
+        onPick(pid, Number.isFinite(age) ? age : 70);
+      }
+    });
+  }
+
+  private async openInlineLifeDrawer(
+    drawerEl: HTMLElement,
+    personId: number,
+    context?: LifeDetailContext,
+  ): Promise<void> {
+    try {
+      const res = await this.callWorker({
+        type: "evaluateLife",
+        personId,
+        minAge: 40,
+        maxAge: 110,
+      });
+      const life = res.data;
+      drawerEl.replaceChildren();
+      const hdr = createEl("div", "hud-strip-header");
+      hdr.appendChild(
+        createEl(
+          "h3",
+          undefined,
+          `Life #${life.personId.toLocaleString("en-US")} (${life.sex}, ${life.apoeLabel}, b.${life.birthYear})`,
+        ),
+      );
+      const btns = createEl("div", "btn-group");
+      const jumpBtn = createEl("button", "btn btn-secondary btn-compact", "Full Life View →");
+      jumpBtn.type = "button";
+      jumpBtn.addEventListener("click", () => {
+        this.latestLife = life;
+        this.renderLifeResults(life);
+        this.selectTabById("tab-life");
+      });
+      const closeBtn = createEl("button", "btn btn-compact", "Close");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => {
+        drawerEl.hidden = true;
+        drawerEl.replaceChildren();
+      });
+      btns.append(jumpBtn, closeBtn);
+      hdr.appendChild(btns);
+
+      const host = createEl("div");
+      drawerEl.append(hdr, host);
+      drawerEl.hidden = false;
+      mountLifeDetailInteractive(host, life, {
+        activeTracks: Array.from(this.activeLifeTracks),
+        ...(context !== undefined ? { context } : {}),
+      });
+    } catch (err: unknown) {
+      this.setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   private renderLifeTrackChips(): void {
@@ -2464,23 +2724,6 @@ class BcasWebApp {
     }
   }
 
-  private renderSummaryKvGrid(
-    host: HTMLElement,
-    rows: readonly { readonly label: string; readonly value: string }[],
-  ): void {
-    clearElement(host);
-    const grid = createEl("div", "summary-kv-table");
-    for (const r of rows) {
-      const card = createEl("div", "summary-kv-row");
-      card.append(
-        createEl("div", "summary-kv-label", r.label),
-        createEl("div", "summary-kv-val", r.value),
-      );
-      grid.appendChild(card);
-    }
-    host.appendChild(grid);
-  }
-
   private renderPipelineResults(pipeline: RunPipelinePayload): void {
     const e = pipeline.enrollment;
     const s = pipeline.selection;
@@ -2496,7 +2739,7 @@ class BcasWebApp {
     byId<HTMLElement>("rail-badge-select").textContent =
       `${s.preset} • n=${s.selectedCount.toLocaleString("en-US")}`;
     byId<HTMLElement>("rail-badge-measure").textContent =
-      `${m.focusPhenotype} • ${m.dropRatePct.toFixed(0)}% drop`;
+      `${m.focusPhenotype} • r=${fmtOpt(m.fitR, 2)}`;
     byId<HTMLElement>("rail-badge-analysis").textContent =
       `r=${fmtOpt(a.measuredSampleR, 2)} (true ${fmtOpt(a.truePopulationR, 2)})`;
     byId<HTMLElement>("rail-badge-follow").textContent =
@@ -2505,26 +2748,46 @@ class BcasWebApp {
       `${iv.kind} ${iv.efficacy}${iv.kind === "sleep" || iv.kind === "eng" ? "SD" : "%"} • Δ=${fmtOpt(iv.counterfactualMeanDiffTrue, 3)}`;
 
     // 2. Stage 2: Enrollment
+    for (const btn of Array.from(
+      byId<HTMLElement>("enroll-rec-switch").querySelectorAll<HTMLButtonElement>(
+        "button[data-rec]",
+      ),
+    )) {
+      btn.setAttribute("aria-pressed", btn.dataset.rec === e.rec ? "true" : "false");
+    }
     renderKpiCards(byId("enroll-kpi-grid"), [
-      { label: "Recruitment Setting", value: e.rec },
+      { label: "Recruitment Setting", value: e.rec.toUpperCase() },
       { label: "Living in Study Year", value: e.livingCount.toLocaleString("en-US") },
       { label: "Seek to Enroll", value: e.enrolledCount.toLocaleString("en-US") },
-      { label: "Mean Enroll Prob.", value: `${(e.meanProbability * 100).toFixed(1)}%` },
-    ]);
-    this.renderSummaryKvGrid(byId("enroll-summary-host"), [
       {
-        label: "Pool Size",
-        value: `${e.enrolledCount.toLocaleString("en-US")} / ${e.livingCount.toLocaleString("en-US")}`,
-      },
-      { label: "Enrollment Share", value: `${enrollPct.toFixed(1)}% of living adults` },
-      { label: "Recruitment Mode", value: e.rec.toUpperCase() },
-      {
-        label: "Stage Note",
-        value: "Adjust subgroup weights & recruitment mode on the left inspector.",
+        label: "Share Coming Forward",
+        value: `${enrollPct.toFixed(1)}% (p̄=${(e.meanProbability * 100).toFixed(1)}%)`,
       },
     ]);
+    const enrollTable = byId<HTMLTableElement>("enroll-table");
+    enrollTable.style.setProperty("--label-2", '"Alive in Study Year"');
+    enrollTable.style.setProperty("--label-3", '"Seek to Enroll"');
+    enrollTable.style.setProperty("--label-4", '"Difference"');
+    const enrollTbody = byId("enroll-table-body");
+    clearElement(enrollTbody);
+    for (const row of e.comparisonRows) {
+      const tr = createEl("tr");
+      const th = createEl("th", undefined, row.label);
+      th.scope = "row";
+      const tdAlive = createEl("td", undefined, row.aliveDisplay);
+      const tdSeek = createEl("td", undefined, row.seekersDisplay);
+      const tdDelta = createEl("td", row.isChanged ? "delta-changed" : undefined, row.deltaDisplay);
+      tr.append(th, tdAlive, tdSeek, tdDelta);
+      enrollTbody.appendChild(tr);
+    }
 
     // 3. Stage 3: Selection
+    byId<HTMLSelectElement>("select-quick-strat").value = getCanonicalSelectionStrategyId(
+      this.selectionPreset,
+    );
+    byId<HTMLSelectElement>("select-quick-y").value = s.yVar;
+    byId<HTMLInputElement>("select-quick-meas").checked = this.settings.select.meas;
+
     renderKpiCards(byId("select-kpi-grid"), [
       { label: "Strategy / Basis", value: `${s.preset} (${s.criterionBasis})` },
       { label: "Eligible Pool", value: s.eligibleCount.toLocaleString("en-US") },
@@ -2534,45 +2797,113 @@ class BcasWebApp {
         value: `${s.selectedWomenPct.toFixed(1)}% / ${s.selectedMeanAge.toFixed(1)}y`,
       },
       {
+        label: "CU / MCI / Dem (%)",
+        value: `${s.selectedCuPct.toFixed(0)} / ${s.selectedMciPct.toFixed(0)} / ${s.selectedDemPct.toFixed(0)}`,
+      },
+      {
         label: "Aβ+ / Tau+ Selected",
         value: `${s.selectedAmyPosPct.toFixed(1)}% / ${s.selectedTauPosPct.toFixed(1)}%`,
       },
     ]);
-    this.renderSummaryKvGrid(byId("select-summary-host"), [
-      { label: "Age Inclusion Window", value: `${s.ageMin}–${s.ageMax} yrs` },
-      { label: "Cognitively Unimpaired", value: `${s.selectedCuPct.toFixed(1)}%` },
-      { label: "MCI Selected", value: `${s.selectedMciPct.toFixed(1)}%` },
-      { label: "Dementia Selected", value: `${s.selectedDemPct.toFixed(1)}%` },
-    ]);
+
+    const misBanner = byId<HTMLElement>("select-misclass-banner");
+    if (s.misclassification) {
+      const ms = s.misclassification;
+      misBanner.hidden = false;
+      misBanner.textContent = `Misclassification under noisy entry screening: ${ms.fpEligibleCount} false-positive seekers qualify on noise (${ms.selectedWrongCount} of ${s.selectedCount} selected fail true criteria); ${ms.fnEligibleCount} of ${ms.trueEligibleCount} true-eligible seekers were missed. True vs. measured selected overlap (Jaccard): ${ms.jaccardOverlapPct.toFixed(1)}%.`;
+    } else {
+      misBanner.hidden = true;
+    }
+
+    mountSvg(byId("select-svg-host"), renderSelectionScatterSvg(pipeline));
+    const selLegend = byId<HTMLElement>("select-legend");
+    clearElement(selLegend);
+    const makeSelSwatch = (label: string, color: string, hollow = false): HTMLElement => {
+      const span = createEl("span");
+      const sw = createEl("i", "spag-swatch");
+      sw.style.inlineSize = "10px";
+      sw.style.blockSize = "10px";
+      sw.style.borderRadius = "999px";
+      if (hollow) {
+        sw.style.background = "var(--surface)";
+        sw.style.border = `2px solid ${color}`;
+      } else {
+        sw.style.background = color;
+      }
+      span.append(sw, document.createTextNode(label));
+      return span;
+    };
+    selLegend.append(
+      makeSelSwatch("Seekers (outside criteria)", "var(--muted)"),
+      makeSelSwatch("Eligible (unselected)", "color-mix(in srgb, var(--accent) 45%, transparent)"),
+      makeSelSwatch("Selected cohort", "var(--accent)"),
+    );
+    if (s.misclassification) {
+      selLegend.append(
+        makeSelSwatch("False positive (selected, fails true)", "#dc2626", true),
+        makeSelSwatch("Missed (meets true, fails measured)", "#10b981"),
+      );
+    }
 
     // 4. Stage 4: Measurement
+    byId<HTMLSelectElement>("meas-quick-pheno").value = m.focusPhenotype;
+    byId<HTMLInputElement>("meas-use-analysis").checked = m.applyErrorInAnalysis;
+    byId<HTMLInputElement>("meas-use-followup").checked = m.applyErrorInFollowup;
+    byId<HTMLInputElement>("meas-use-prac-fu").checked = m.applyPracticeInFollowup;
+    byId<HTMLInputElement>("meas-use-drop-fu").checked = m.applyDropoutInFollowup;
+    byId<HTMLInputElement>("meas-use-interv").checked = m.applyErrorInIntervention;
+
+    const focusRow = m.phenoStats.find((r) => r.phenotype === m.focusPhenotype);
     renderKpiCards(byId("measure-kpi-grid"), [
-      { label: "Focus Phenotype", value: m.focusPhenotype },
+      { label: "Focus Phenotype", value: focusRow?.label ?? m.focusPhenotype },
+      { label: "r with True / Retest r", value: `${fmtOpt(m.fitR, 2)} / ${fmtOpt(m.retestR, 2)}` },
+      { label: "MDC95 (95% Change)", value: fmtOpt(focusRow?.mdc95, 2) },
       {
-        label: "True Mean (SD)",
-        value: `${fmtOpt(m.trueMeanFocus, 2)} (${fmtOpt(m.trueSdFocus, 2)})`,
-      },
-      {
-        label: "Measured Mean (SD)",
-        value: `${fmtOpt(m.measuredMeanFocus, 2)} (${fmtOpt(m.measuredSdFocus, 2)})`,
+        label: "Practice 1st / Cap",
+        value: `${fmtOpt(focusRow?.prac1, 2)} / ${fmtOpt(focusRow?.pracCap, 2)}`,
       },
       {
         label: "Base Miss / Dropout",
         value: `${m.missRatePct.toFixed(1)}% / ${m.dropRatePct.toFixed(1)}%`,
       },
     ]);
-    this.renderSummaryKvGrid(byId("measure-summary-host"), [
-      { label: "Participants Measured", value: m.count.toLocaleString("en-US") },
-      { label: "Focus Phenotype", value: m.focusPhenotype.toUpperCase() },
-      {
-        label: "Mean Shift (Meas − True)",
-        value: fmtOpt(m.measuredMeanFocus - m.trueMeanFocus, 3),
-      },
-      {
-        label: "SD Ratio (Meas / True)",
-        value: m.trueSdFocus > 0 ? fmtOpt(m.measuredSdFocus / m.trueSdFocus, 3) : "N/A",
-      },
-    ]);
+
+    mountSvg(byId("measure-scatter-host"), renderMeasurementScatterSvg(pipeline));
+    mountSvg(byId("measure-practice-host"), renderPracticeCurvesSvg(pipeline));
+    mountSvg(byId("measure-attrition-host"), renderAttritionRetentionSvg(pipeline));
+
+    const measTable = byId<HTMLTableElement>("measure-phenos-table");
+    measTable.style.setProperty("--label-2", '"Validity r"');
+    measTable.style.setProperty("--label-3", '"Error SD"');
+    measTable.style.setProperty("--label-4", '"Retest r"');
+    measTable.style.setProperty("--label-5", '"MDC95"');
+    measTable.style.setProperty("--label-6", '"r with true"');
+    measTable.style.setProperty("--label-7", '"Practice 1st / Cap"');
+    const measTbody = byId("measure-table-body");
+    clearElement(measTbody);
+    for (const row of m.phenoStats) {
+      const isFocused = row.phenotype === m.focusPhenotype;
+      const tr = createEl("tr", `row-clickable${isFocused ? " row-focused" : ""}`);
+      const th = createEl("th", undefined, `${row.label} (${row.unit})`);
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, row.rValid.toFixed(2)),
+        createEl("td", undefined, row.errSd.toFixed(2)),
+        createEl("td", undefined, fmtOpt(row.retestR, 2)),
+        createEl("td", undefined, fmtOpt(row.mdc95, 2)),
+        createEl("td", undefined, fmtOpt(row.rWithTrue, 2)),
+        createEl("td", undefined, `${row.prac1.toFixed(2)} / ${row.pracCap.toFixed(2)}`),
+      );
+      tr.addEventListener("click", () => {
+        if (this.selectedMeasurePheno === row.phenotype) return;
+        this.selectedMeasurePheno = row.phenotype;
+        this.settings.measure.msVar = row.phenotype;
+        this.renderStageControls();
+        void this.runPipelineAction("measurement");
+      });
+      measTbody.appendChild(tr);
+    }
 
     // 5. Stage 5: Analysis
     renderKpiCards(byId("analysis-kpi-grid"), [

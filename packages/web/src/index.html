@@ -294,16 +294,36 @@
               <div>
                 <h2>Stage 2 &mdash; Enrollment &amp; Volunteerism Funnel</h2>
                 <p class="panel-lead">
-                  How living adults in the study year seek to enroll under population-based, memory-clinic, or volunteer registry recruitment.
+                  Compare everyone living in the study year against those who come forward under population, clinic, or volunteer sampling.
                 </p>
               </div>
-              <button type="button" id="btn-run-enroll" class="btn btn-primary btn-compact">Update Enrollment</button>
+              <div class="btn-group">
+                <button type="button" id="btn-enroll-no-bias" class="btn btn-compact">Reset to no bias</button>
+                <button type="button" id="btn-run-enroll" class="btn btn-primary btn-compact">Update Enrollment</button>
+              </div>
+            </div>
+            <div class="toolbar-row compact-toolbar">
+              <fieldset id="enroll-rec-switch" class="chip-bar" aria-label="Recruitment setting">
+                <legend class="visually-hidden">Recruitment setting</legend>
+                <button type="button" class="chip-btn" data-rec="pop" aria-pressed="false">Population sample</button>
+                <button type="button" class="chip-btn" data-rec="clinic" aria-pressed="false">Memory clinic</button>
+                <button type="button" class="chip-btn" data-rec="vol" aria-pressed="true">Research volunteers</button>
+              </fieldset>
             </div>
             <div id="enroll-kpi-grid" class="kpi-grid"></div>
-            <section class="card" aria-label="Enrollment breakdown">
-              <div id="enroll-summary-host">
-                <p class="placeholder-note">Run Study to evaluate enrollment selection from the simulated population.</p>
-              </div>
+            <section aria-labelledby="enroll-table-caption" class="table-wrapper">
+              <table id="enroll-table">
+                <caption id="enroll-table-caption">Alive in Study Year vs. Seekers Coming Forward</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Characteristic</th>
+                    <th scope="col">Alive in Study Year</th>
+                    <th scope="col">Seek to Enroll</th>
+                    <th scope="col">Difference</th>
+                  </tr>
+                </thead>
+                <tbody id="enroll-table-body"></tbody>
+              </table>
             </section>
           </div>
         </div>
@@ -315,17 +335,41 @@
               <div>
                 <h2>Stage 3 &mdash; Cohort Selection &amp; Misclassification</h2>
                 <p class="panel-lead">
-                  Apply clinical, biomarker, SuperAger, Maintainer, or Resilience inclusion criteria on either <code>true</code> latent values or noisy <code>measured</code> values.
+                  Inspect selected participants against seekers in the age window. Switch on <strong>Measure on entry</strong> to expose false positives (hollow rings) and missed true positives (green).
                 </p>
               </div>
-              <button type="button" id="btn-run-select" class="btn btn-primary btn-compact">Update Selection</button>
+              <div class="btn-group">
+                <button type="button" id="btn-select-reseed" class="btn btn-compact">New sample</button>
+                <button type="button" id="btn-run-select" class="btn btn-primary btn-compact">Update Selection</button>
+              </div>
+            </div>
+            <div class="toolbar-row compact-toolbar">
+              <div class="field-inline">
+                <label for="select-quick-strat">Selection strategy</label>
+                <select id="select-quick-strat"></select>
+              </div>
+              <div class="field-inline">
+                <label for="select-quick-y">Plot phenotype</label>
+                <select id="select-quick-y"></select>
+              </div>
+              <label class="edited-toggle">
+                <input type="checkbox" id="select-quick-meas">
+                <span>Measure on entry (noisy)</span>
+              </label>
             </div>
             <div id="select-kpi-grid" class="kpi-grid"></div>
-            <section class="card" aria-label="Selection breakdown">
-              <div id="select-summary-host">
+            <div id="select-misclass-banner" class="callout-banner" hidden></div>
+            <figure class="chart-figure interactive-chart-card">
+              <div id="select-svg-host" class="svg-host">
                 <p class="placeholder-note">Run Study to evaluate selected study participants.</p>
               </div>
-            </section>
+              <div id="select-hover-tip" class="spag-tip" hidden></div>
+              <div class="spag-legend" id="select-legend"></div>
+              <figcaption>
+                Hover any point to compare measured vs. true values &bull; Click any point to replay Life in Detail below.
+              </figcaption>
+            </figure>
+            <div id="select-inline-life" class="inline-life-drawer" hidden></div>
           </div>
         </div>
 
@@ -336,16 +380,65 @@
               <div>
                 <h2>Stage 4 &mdash; Measurement Error, Practice &amp; Attrition</h2>
                 <p class="panel-lead">
-                  Construct validity <code>r</code>, age- and impairment-scaled occasion error <code>e70</code>, saturating practice gains, and selective visit dropout.
+                  Evaluate test-retest reliability (<code>Retest r</code>, <code>MDC95</code>, <code>r with true</code>), saturating practice curves across cadences, and visit attrition.
                 </p>
               </div>
               <button type="button" id="btn-run-measure" class="btn btn-primary btn-compact">Update Measurement</button>
             </div>
-            <div id="measure-kpi-grid" class="kpi-grid"></div>
-            <section class="card" aria-label="Measurement diagnostics">
-              <div id="measure-summary-host">
-                <p class="placeholder-note">Run Study to inspect measurement noise and missingness.</p>
+            <div class="toolbar-row compact-toolbar">
+              <div class="field-inline">
+                <label for="meas-quick-pheno">Focus phenotype</label>
+                <select id="meas-quick-pheno"></select>
               </div>
+              <label class="edited-toggle">
+                <input type="checkbox" id="meas-use-analysis">
+                <span>Error in Analysis</span>
+              </label>
+              <label class="edited-toggle">
+                <input type="checkbox" id="meas-use-followup">
+                <span>Error in Follow-up</span>
+              </label>
+              <label class="edited-toggle">
+                <input type="checkbox" id="meas-use-prac-fu">
+                <span>Practice in Follow-up</span>
+              </label>
+              <label class="edited-toggle">
+                <input type="checkbox" id="meas-use-drop-fu">
+                <span>Dropout in Follow-up</span>
+              </label>
+              <label class="edited-toggle">
+                <input type="checkbox" id="meas-use-interv">
+                <span>Error in Trial</span>
+              </label>
+            </div>
+            <div id="measure-kpi-grid" class="kpi-grid"></div>
+            <div class="measure-charts-grid">
+              <section class="card chart-card" aria-label="Measured vs true scatter">
+                <div id="measure-scatter-host" class="svg-host"></div>
+              </section>
+              <section class="card chart-card" aria-label="Practice effect curves">
+                <div id="measure-practice-host" class="svg-host"></div>
+              </section>
+              <section class="card chart-card" aria-label="Attrition and retention curves">
+                <div id="measure-attrition-host" class="svg-host"></div>
+              </section>
+            </div>
+            <section aria-labelledby="measure-table-caption" class="table-wrapper">
+              <table id="measure-phenos-table">
+                <caption id="measure-table-caption">All 15 Phenotypes: Reliability, MDC95 &amp; Practice (click any row to focus plots)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Phenotype</th>
+                    <th scope="col">Validity r</th>
+                    <th scope="col">Error SD</th>
+                    <th scope="col">Retest r</th>
+                    <th scope="col">MDC95</th>
+                    <th scope="col">r with true</th>
+                    <th scope="col">Practice 1st / Cap</th>
+                  </tr>
+                </thead>
+                <tbody id="measure-table-body"></tbody>
+              </table>
             </section>
           </div>
         </div>

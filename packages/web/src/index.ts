@@ -2,6 +2,7 @@
  * @bcas/web — Public Node-testable Web Worker protocol, dispatcher, state helpers, and pure SVG plots.
  */
 
+export * from "./charts-study.ts";
 export * from "./pipeline-icons.ts";
 export * from "./protocol.ts";
 export * from "./state.ts";
