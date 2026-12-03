@@ -9,6 +9,8 @@ export { type CliIo, runCli, runCliAsync } from "./cli.ts";
 export * from "./commands.ts";
 export * from "./config.ts";
 export * from "./inspect.ts";
+export * from "./ledger.ts";
+export * from "./mockup.ts";
 export * from "./scaffold.ts";
 export * from "./svg.ts";
 export * from "./workspace.ts";

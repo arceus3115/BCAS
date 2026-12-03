@@ -13,8 +13,10 @@ import {
   AGE_MAX,
   AGE_MIN,
   type AnalysisVarId,
+  type ChainRegistry,
   ClinicalStageCode,
   createDefaultInsightsDocument,
+  createDefaultRealityCheckRegistry,
   createDefaultSettings,
   DEFAULT_CHAIN_REGISTRY,
   describeWorldEquations,
@@ -25,13 +27,14 @@ import {
   PHENOTYPE_IDS,
   type PhenotypeId,
   parseSettingsJson,
-  REALITY_CHECK_SPECS,
+  type RealityCheckRegistry,
   runWorld,
   type SettingsDocument,
   T_POS_SUVR,
   type ValidationIssue,
   validateWorldConfig,
   WORLD_PARAM_MAP,
+  type WorldParams,
 } from "@bcas/core";
 import {
   type AnalysisStageOutput,
@@ -43,9 +46,17 @@ import {
   type SelectionPresetId,
   type SelectionStageOutput,
   type StageContext,
+  type StageRegistry,
   selectionStage,
   settingsToStageConfigs,
 } from "@bcas/stages";
+
+export interface BcasMcpOptions {
+  readonly chainRegistry?: ChainRegistry<WorldParams> | undefined;
+  readonly stageRegistry?: StageRegistry | undefined;
+  readonly realityCheckRegistry?: RealityCheckRegistry | undefined;
+}
+
 import {
   isPlainObject,
   type McpCallToolResult,
@@ -268,8 +279,27 @@ function checkOptionalBoolean(
   return val;
 }
 
-function getActiveChainIds(settings: SettingsDocument): string[] {
-  return describeWorldEquations(settings.world)
+function checkDetailMode(
+  args: Record<string, unknown>,
+  issues: ValidationIssue[],
+): "compact" | "full" {
+  const raw = args.detail;
+  if (raw === undefined) return "full";
+  if (raw === "compact" || raw === "full") return raw;
+  issues.push({
+    path: "detail",
+    code: "INVALID_OPTION",
+    message: 'Argument "detail" must be "compact" or "full".',
+    severity: "error",
+  });
+  return "full";
+}
+
+function getActiveChainIds(
+  settings: SettingsDocument,
+  chainRegistry: ChainRegistry<WorldParams> = DEFAULT_CHAIN_REGISTRY,
+): string[] {
+  return describeWorldEquations(settings.world, chainRegistry)
     .chains.filter((c) => c.active)
     .map((c) => c.id);
 }
@@ -293,6 +323,7 @@ function applyWorldPatchToSettings(
   seed: number | undefined,
   sampleSize: number | undefined,
   extraIssues: ValidationIssue[],
+  chainRegistry: ChainRegistry<WorldParams> = DEFAULT_CHAIN_REGISTRY,
 ): ValidationIssue[] {
   const issues = [...extraIssues];
 
@@ -301,12 +332,47 @@ function applyWorldPatchToSettings(
       issues.push({
         path: "config_patch",
         code: "INVALID_TYPE",
-        message: "`config_patch` must be a plain object mapping WorldParams keys.",
+        message:
+          "`config_patch` must be a plain object mapping WorldParams keys (and optional ext).",
         severity: "error",
       });
     } else {
       const pRecord = settings.world.p as unknown as Record<string, unknown>;
       for (const [key, value] of Object.entries(configPatchRaw)) {
+        if (key === "ext") {
+          if (!isPlainObject(value)) {
+            issues.push({
+              path: "config_patch.ext",
+              code: "INVALID_TYPE",
+              message:
+                "`config_patch.ext` must be an object mapping custom chain IDs to parameter patches.",
+              severity: "error",
+            });
+          } else {
+            const nextExt: Record<string, Record<string, number | boolean | string>> = {
+              ...(settings.world.ext as
+                | Record<string, Record<string, number | boolean | string>>
+                | undefined),
+            };
+            for (const [cId, cParams] of Object.entries(value)) {
+              if (!isPlainObject(cParams)) {
+                issues.push({
+                  path: `config_patch.ext.${cId}`,
+                  code: "INVALID_TYPE",
+                  message: `ext.${cId} must be a plain object.`,
+                  severity: "error",
+                });
+              } else {
+                nextExt[cId] = {
+                  ...(nextExt[cId] ?? {}),
+                  ...(cParams as Record<string, number | boolean | string>),
+                };
+              }
+            }
+            settings.world.ext = nextExt;
+          }
+          continue;
+        }
         if (!WORLD_PARAM_MAP.has(key)) {
           issues.push({
             path: `config_patch.${key}`,
@@ -328,8 +394,8 @@ function applyWorldPatchToSettings(
     settings.world.p.N = sampleSize;
   }
 
-  const worldVal = validateWorldConfig(settings.world);
-  const chainIssues = DEFAULT_CHAIN_REGISTRY.validateAll(settings.world.p);
+  const worldVal = validateWorldConfig(settings.world, chainRegistry);
+  const chainIssues = chainRegistry.validateAll(settings.world.p, settings.world);
   return deduplicateIssues([...issues, ...worldVal.issues, ...chainIssues]);
 }
 
@@ -556,587 +622,320 @@ function computeJaccardInt32(a: Int32Array, b: Int32Array): number {
   return union > 0 ? intersection / union : 0;
 }
 
-// ============================================================================
-// Tool 1: get_invariants
-// ============================================================================
+/** Create all 6 BCAS MCP tools bound to optional custom chain/stage/check registries. */
+export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpToolRegistration[] {
+  const chainRegistry = options.chainRegistry ?? DEFAULT_CHAIN_REGISTRY;
+  const realityCheckRegistry = options.realityCheckRegistry ?? createDefaultRealityCheckRegistry();
+  const stageRegistry =
+    options.stageRegistry ?? createDefaultStageRegistry({ chainRegistry, realityCheckRegistry });
 
-const getInvariantsTool: McpToolRegistration = {
-  definition: {
-    name: "get_invariants",
-    description:
-      "Return all 12 empirical reality checks (REALITY_CHECK_SPECS), tolerances, citations, known puzzles from configs/insights.json, and v104 baseline status.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        evaluate_baseline: {
-          type: "boolean",
-          description:
-            "Optional. When true, runs baseline simulation and attaches live 12-check scores (default false).",
-        },
-        sample_size: {
-          type: "integer",
-          minimum: 100,
-          maximum: 1000000,
-          description: "Optional sample size when evaluate_baseline is true (default 120000).",
-        },
-      },
-    },
-  },
-  execute(args): McpCallToolResult {
-    const issues = validateAllowedKeys(args, new Set(["evaluate_baseline", "sample_size"]));
-    const evaluateBaseline = checkOptionalBoolean(args, "evaluate_baseline", issues) ?? false;
-    const sampleSize = checkOptionalInteger(args, "sample_size", 100, 1_000_000, issues);
-    if (issues.length > 0) {
-      return makeToolError({ ok: false, error: issues[0]?.message ?? "Invalid args", issues });
-    }
+  // ============================================================================
+  // Tool 1: get_invariants
+  // ============================================================================
 
-    const settings = loadBaselineSettingsClone();
-    const worldVal = validateWorldConfig(settings.world);
-    const chainCycles = DEFAULT_CHAIN_REGISTRY.detectCycles();
-    const insightsDoc = loadInsightsDocument();
-
-    const knownPuzzleIds = REALITY_CHECK_SPECS.filter((s) => s.knownPuzzle).map((s) => s.id);
-    const baselineInfo: Record<string, unknown> = {
-      configPath: "configs/v104-baseline.json",
-      valid: worldVal.valid && !chainCycles.hasCycle,
-      schemaVersion: settings.v,
-      seed: settings.world.p.seed,
-      N: sampleSize ?? settings.world.p.N,
-      studyYear: settings.world.p.studyYear,
-      activeChains: getActiveChainIds(settings),
-      totalChecks: REALITY_CHECK_SPECS.length,
-      expectedPassing: REALITY_CHECK_SPECS.length - knownPuzzleIds.length,
-      knownPuzzleIds,
-      evaluated: evaluateBaseline,
-    };
-
-    if (evaluateBaseline) {
-      if (sampleSize !== undefined) {
-        settings.world.p.N = sampleSize;
-      }
-      const world = runWorld(settings.world);
-      const scorecard = evaluateRealityChecks(world, settings.measure.ms);
-      baselineInfo.scorecard = formatCompactScorecard(scorecard);
-    }
-
-    const checks = REALITY_CHECK_SPECS.map((s) => ({
-      id: s.id,
-      label: s.label,
-      min: s.min,
-      max: s.max,
-      target: s.target,
-      reference: s.reference,
-      unit: s.unit,
-      source: s.source,
-      knownPuzzle: s.knownPuzzle,
-      ...(s.notes !== undefined ? { notes: s.notes } : {}),
-    }));
-
-    const insights = {
-      sourceVersion: insightsDoc.sourceVersion,
-      sourceDate: insightsDoc.sourceDate,
-      totalEntries: insightsDoc.entries.length,
-      entries: insightsDoc.entries.map((entry) => ({
-        id: entry.id,
-        title: entry.title,
-        date: entry.capturedDate,
-        summary: summarizeInsightText(entry),
-      })),
-    };
-
-    return makeToolSuccess({
-      ok: true,
-      baseline: baselineInfo,
-      checks,
-      insights,
-    });
-  },
-};
-
-// ============================================================================
-// Tool 2: run_simulation
-// ============================================================================
-
-const runSimulationTool: McpToolRegistration = {
-  definition: {
-    name: "run_simulation",
-    description:
-      "Validate an optional WorldParams patch (without mutating baseline files), execute runWorld + evaluateRealityChecks, and return duration, population summary, and 12-check scorecard.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        config_patch: {
-          type: "object",
-          description:
-            "Optional partial WorldParams overrides (e.g. { ad: false } or { mort70: 1.8 }).",
-        },
-        seed: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000000,
-          description: "Optional deterministic World PRNG seed.",
-        },
-        sample_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000,
-          description: "Optional number of simulated lives N (default 120000).",
+  const getInvariantsTool: McpToolRegistration = {
+    definition: {
+      name: "get_invariants",
+      description:
+        "Return empirical reality checks, tolerances, citations, known puzzles, and baseline status.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          evaluate_baseline: {
+            type: "boolean",
+            description:
+              "Optional. When true, runs baseline simulation and attaches live check scores (default false).",
+          },
+          sample_size: {
+            type: "integer",
+            minimum: 100,
+            maximum: 1000000,
+            description: "Optional sample size when evaluate_baseline is true (default 120000).",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Optional response verbosity ("compact" or "full", default "full").',
+          },
         },
       },
     },
-  },
-  execute(args): McpCallToolResult {
-    const argIssues = validateAllowedKeys(args, new Set(["config_patch", "seed", "sample_size"]));
-    const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, argIssues);
-    const sampleSize = checkOptionalInteger(args, "sample_size", 1, 1_000_000, argIssues);
-
-    const settings = loadBaselineSettingsClone();
-    const allIssues = applyWorldPatchToSettings(
-      settings,
-      args.config_patch,
-      seed,
-      sampleSize,
-      argIssues,
-    );
-    const errors = allIssues.filter((i) => i.severity === "error");
-    if (errors.length > 0) {
-      return makeToolError({
-        ok: false,
-        error: errors[0]?.message ?? "Invalid simulation configuration.",
-        issues: allIssues,
-      });
-    }
-
-    const t0 = performance.now();
-    const world = runWorld(settings.world);
-    const worldMs = performance.now() - t0;
-    const scorecard = evaluateRealityChecks(world, settings.measure.ms);
-    const totalMs = worldMs + scorecard.elapsedMs;
-
-    return makeToolSuccess({
-      ok: true,
-      config: {
-        seed: world.seed,
-        sampleSize: world.count,
-        studyYear: world.studyYear,
-        activeChains: getActiveChainIds(settings),
-      },
-      durationMs: {
-        world: roundNum(worldMs, 1),
-        checks: roundNum(scorecard.elapsedMs, 1),
-        total: roundNum(totalMs, 1),
-      },
-      summary: summarizeSimulatedWorld(world),
-      scorecard: formatCompactScorecard(scorecard),
-    });
-  },
-};
-
-// ============================================================================
-// Tool 3: test_selection_filter
-// ============================================================================
-
-const testSelectionFilterTool: McpToolRegistration = {
-  definition: {
-    name: "test_selection_filter",
-    description:
-      "Run world -> enrollment -> selection -> measurement -> analysis for a selection strategy and quantify truePopulationR, trueSampleR, measuredSampleR, attenuation %, qualifying N, and selected N.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["selection_strategy"],
-      properties: {
-        selection_strategy: {
-          type: "string",
-          enum: [...SELECTION_PRESET_IDS],
-          description:
-            "Selection strategy/preset (e.g. superager, nondemented, maintainer, slope_maintainer, a4_like, random).",
-        },
-        age_range: {
-          type: "array",
-          items: { type: "number" },
-          minItems: 2,
-          maxItems: 2,
-          description: "Optional [minAge, maxAge] inclusion filter in [18, 110].",
-        },
-        sample_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 50000,
-          description: "Optional target selected sample size quota n in [1, 50000].",
-        },
-        world_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000,
-          description: "Optional simulated world population size N (default 120000).",
-        },
-        target_correlation: {
-          type: "string",
-          description: "Optional correlation pair 'x:y' (default 'hip:mem').",
-        },
-        criterion_basis: {
-          type: "string",
-          enum: ["true", "measured"],
-          description:
-            "Whether inclusion criteria evaluate 'true' or 'measured' phenotypes (default 'true').",
-        },
-        seed: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000000,
-          description: "Optional PRNG seed applied to world and selection.",
-        },
-      },
-    },
-  },
-  execute(args): McpCallToolResult {
-    const t0 = performance.now();
-    const issues = validateAllowedKeys(
-      args,
-      new Set([
-        "selection_strategy",
-        "age_range",
-        "sample_size",
-        "world_size",
-        "target_correlation",
-        "criterion_basis",
-        "seed",
-      ]),
-    );
-
-    const strategyRaw = args.selection_strategy;
-    if (
-      typeof strategyRaw !== "string" ||
-      !SELECTION_PRESET_IDS.includes(strategyRaw as SelectionPresetId)
-    ) {
-      issues.push({
-        path: "selection_strategy",
-        code: "INVALID_OPTION",
-        message: `selection_strategy must be one of [${SELECTION_PRESET_IDS.join(", ")}].`,
-        severity: "error",
-      });
-    }
-
-    let ageRange: [number, number] | undefined;
-    if (args.age_range !== undefined) {
-      if (!Array.isArray(args.age_range) || args.age_range.length !== 2) {
-        issues.push({
-          path: "age_range",
-          code: "INVALID_TYPE",
-          message: "age_range must be a [minAge, maxAge] 2-element numeric array.",
-          severity: "error",
-        });
-      } else {
-        const lo = args.age_range[0];
-        const hi = args.age_range[1];
-        if (
-          typeof lo !== "number" ||
-          typeof hi !== "number" ||
-          !Number.isFinite(lo) ||
-          !Number.isFinite(hi) ||
-          lo < AGE_MIN ||
-          hi > AGE_MAX ||
-          lo > hi
-        ) {
-          issues.push({
-            path: "age_range",
-            code: "OUT_OF_RANGE",
-            message: `age_range [lo, hi] must satisfy ${AGE_MIN} <= lo <= hi <= ${AGE_MAX}.`,
-            severity: "error",
-          });
-        } else {
-          ageRange = [lo, hi];
-        }
+    execute(args): McpCallToolResult {
+      const issues = validateAllowedKeys(
+        args,
+        new Set(["evaluate_baseline", "sample_size", "detail"]),
+      );
+      const evaluateBaseline = checkOptionalBoolean(args, "evaluate_baseline", issues) ?? false;
+      const sampleSize = checkOptionalInteger(args, "sample_size", 100, 1_000_000, issues);
+      const detail = checkDetailMode(args, issues);
+      if (issues.length > 0) {
+        return makeToolError({ ok: false, error: issues[0]?.message ?? "Invalid args", issues });
       }
-    }
 
-    const sampleSize = checkOptionalInteger(args, "sample_size", 1, 50_000, issues);
-    const worldSize = checkOptionalInteger(args, "world_size", 1, 1_000_000, issues);
-    const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
+      const settings = loadBaselineSettingsClone();
+      const worldVal = validateWorldConfig(settings.world, chainRegistry);
+      const chainCycles = chainRegistry.detectCycles();
+      const insightsDoc = loadInsightsDocument();
+      const checkList = realityCheckRegistry.list();
 
-    let criterionBasis: "true" | "measured" = "true";
-    if (args.criterion_basis !== undefined) {
-      if (args.criterion_basis !== "true" && args.criterion_basis !== "measured") {
-        issues.push({
-          path: "criterion_basis",
-          code: "INVALID_OPTION",
-          message: 'criterion_basis must be "true" or "measured".',
-          severity: "error",
-        });
-      } else {
-        criterionBasis = args.criterion_basis;
-      }
-    }
-
-    const corrParsed = parseTargetCorrelation(args.target_correlation);
-    if (corrParsed.error) {
-      issues.push({
-        path: "target_correlation",
-        code: "INVALID_OPTION",
-        message: corrParsed.error,
-        severity: "error",
-      });
-    }
-
-    if (issues.length > 0) {
-      return makeToolError({
-        ok: false,
-        error: issues[0]?.message ?? "Invalid selection filter arguments.",
-        issues,
-      });
-    }
-
-    const settings = loadBaselineSettingsClone();
-    if (worldSize !== undefined) settings.world.p.N = worldSize;
-    if (seed !== undefined) {
-      settings.world.p.seed = seed;
-      settings.select.seed = seed;
-    }
-
-    const preset = strategyRaw as SelectionPresetId;
-    const criteriaOverrides: Record<string, number> = {};
-    if (ageRange) {
-      criteriaOverrides.lo = ageRange[0];
-      criteriaOverrides.hi = ageRange[1];
-    }
-    if (sampleSize !== undefined) {
-      criteriaOverrides.n = sampleSize;
-    }
-
-    const selectionCfg = createSelectionPresetConfig(preset, {
-      seed: settings.select.seed,
-      criterionBasis,
-      y: settings.select.y,
-      ...(Object.keys(criteriaOverrides).length > 0 ? { criteria: criteriaOverrides } : {}),
-    });
-
-    const stageConfigs = settingsToStageConfigs(settings);
-    stageConfigs.selection = selectionCfg;
-    stageConfigs.analysis = {
-      ...settings.analysis,
-      x: corrParsed.xVar ?? settings.analysis.x,
-      y: corrParsed.yVar ?? settings.analysis.y,
-    };
-
-    const registry = createDefaultStageRegistry();
-    const pipeRes = runPipeline(registry, stageConfigs, ["analysis"]);
-    const selectionOut = pipeRes.getData<SelectionStageOutput>("selection");
-    const analysisOut = pipeRes.getData<AnalysisStageOutput>("analysis");
-
-    const popR = analysisOut.truePopulation.r;
-    const trueSampleR = analysisOut.trueSample.r;
-    const measSampleR = analysisOut.measuredSample.r;
-
-    const attenuationPct =
-      popR !== null && measSampleR !== null && Math.abs(popR) > 1e-9
-        ? ((popR - measSampleR) / popR) * 100
-        : null;
-    const selectionAttenuationPct =
-      popR !== null && trueSampleR !== null && Math.abs(popR) > 1e-9
-        ? ((popR - trueSampleR) / popR) * 100
-        : null;
-    const measurementAttenuationPct =
-      trueSampleR !== null && measSampleR !== null && Math.abs(trueSampleR) > 1e-9
-        ? ((trueSampleR - measSampleR) / trueSampleR) * 100
-        : null;
-
-    let longitudinalJaccard: Record<string, number> | undefined;
-    if (LONGITUDINAL_PRESET_SET.has(preset)) {
-      const oppBasis: "true" | "measured" = criterionBasis === "true" ? "measured" : "true";
-      const oppCfg = createSelectionPresetConfig(preset, {
-        seed: settings.select.seed,
-        criterionBasis: oppBasis,
-        y: settings.select.y,
-        ...(Object.keys(criteriaOverrides).length > 0 ? { criteria: criteriaOverrides } : {}),
-      });
-      const stageCtx: StageContext = {
-        configs: stageConfigs,
-        results: new Map(Object.entries(pipeRes.results)),
-        has: (id: string) => id in pipeRes.results,
-        getResult: <T>(id: string) => pipeRes.getResult<T>(id),
-        getData: <T>(id: string) => pipeRes.getData<T>(id),
+      const knownPuzzleIds = checkList.filter((s) => s.knownPuzzle).map((s) => s.id);
+      const baselineInfo: Record<string, unknown> = {
+        configPath: "configs/v104-baseline.json",
+        valid: worldVal.valid && !chainCycles.hasCycle,
+        schemaVersion: settings.v,
+        seed: settings.world.p.seed,
+        N: sampleSize ?? settings.world.p.N,
+        studyYear: settings.world.p.studyYear,
+        activeChains: getActiveChainIds(settings, chainRegistry),
+        totalChecks: checkList.length,
+        expectedPassing: checkList.length - knownPuzzleIds.length,
+        knownPuzzleIds,
+        evaluated: evaluateBaseline,
       };
-      const oppOut = selectionStage.execute(stageCtx, oppCfg);
-      const trueSel = criterionBasis === "true" ? selectionOut : oppOut;
-      const measSel = criterionBasis === "measured" ? selectionOut : oppOut;
-      longitudinalJaccard = {
-        eligibleJaccard: roundNum(
-          computeJaccardInt32(trueSel.eligibleIds, measSel.eligibleIds),
-          4,
-        ) as number,
-        selectedJaccard: roundNum(
-          computeJaccardInt32(trueSel.selectedIds, measSel.selectedIds),
-          4,
-        ) as number,
+
+      if (evaluateBaseline) {
+        if (sampleSize !== undefined) {
+          settings.world.p.N = sampleSize;
+        }
+        const world = runWorld(settings.world, settings.world.cohort, settings.world.mortality, {
+          chainRegistry,
+        });
+        const scorecard = evaluateRealityChecks(world, settings.measure.ms, {
+          registry: realityCheckRegistry,
+        });
+        baselineInfo.scorecard = formatCompactScorecard(scorecard);
+      }
+
+      if (detail === "compact") {
+        return makeToolSuccess({
+          ok: true,
+          baseline: baselineInfo,
+          checks: checkList.map((s) => ({ id: s.id, target: s.target, unit: s.unit })),
+          insightsTotal: insightsDoc.entries.length,
+        });
+      }
+
+      const checks = checkList.map((s) => ({
+        id: s.id,
+        label: s.label,
+        min: s.min,
+        max: s.max,
+        target: s.target,
+        reference: s.reference,
+        unit: s.unit,
+        source: s.source,
+        knownPuzzle: Boolean(s.knownPuzzle),
+        ...(s.notes !== undefined ? { notes: s.notes } : {}),
+      }));
+
+      const insights = {
+        sourceVersion: insightsDoc.sourceVersion,
+        sourceDate: insightsDoc.sourceDate,
+        totalEntries: insightsDoc.entries.length,
+        entries: insightsDoc.entries.map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          date: entry.capturedDate,
+          summary: summarizeInsightText(entry),
+        })),
       };
-    }
 
-    return makeToolSuccess({
-      ok: true,
-      selectionStrategy: selectionOut.preset,
-      canonicalStrategy: selectionOut.strategy,
-      criterionBasis: selectionOut.criterionBasis,
-      worldSize: settings.world.p.N,
-      ageRange: analysisOut.ageRangeMatched,
-      targetCorrelation: `${analysisOut.xVar}:${analysisOut.yVar}`,
-      qualifyingN: selectionOut.eligibleCount,
-      selectedN: selectionOut.selectedCount,
-      truePopulationN: analysisOut.truePopulation.n,
-      truePopulationR: roundNum(popR, 4),
-      trueSampleR: roundNum(trueSampleR, 4),
-      measuredSampleR: roundNum(measSampleR, 4),
-      selectionBiasR: roundNum(analysisOut.bias.selectionBiasR, 4),
-      measurementAttenuationR: roundNum(analysisOut.bias.measurementAttenuationR, 4),
-      totalBiasR: roundNum(analysisOut.bias.totalBiasR, 4),
-      attenuationPct: roundNum(attenuationPct, 2),
-      selectionAttenuationPct: roundNum(selectionAttenuationPct, 2),
-      measurementAttenuationPct: roundNum(measurementAttenuationPct, 2),
-      ...(longitudinalJaccard ? { longitudinalJaccard } : {}),
-      elapsedMs: roundNum(performance.now() - t0, 1),
-    });
-  },
-};
+      return makeToolSuccess({
+        ok: true,
+        baseline: baselineInfo,
+        checks,
+        insights,
+      });
+    },
+  };
 
-// ============================================================================
-// Tool 4: run_intervention_trial
-// ============================================================================
+  // ============================================================================
+  // Tool 2: run_simulation
+  // ============================================================================
 
-const runInterventionTrialTool: McpToolRegistration = {
-  definition: {
-    name: "run_intervention_trial",
-    description:
-      "Run a randomized counterfactual intervention trial (@bcas/stages intervention) and return treated vs. control observed slopes, counterfactual untreated difference, Welch t, df, and two-sided p-value.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        target: {
-          type: "string",
-          enum: [...INTERVENTION_TARGET_IDS],
-          description:
-            "Intervention target pathway: aging, ad, amy, tau, cv, sleep, or eng (default 'aging').",
-        },
-        efficacy_pct: {
-          type: "number",
-          minimum: 0,
-          maximum: 100,
-          description:
-            "Efficacy (% slowing/clearance [0..100] for aging/ad/amy/tau/cv, or SD shift [0..3] for sleep/eng).",
-        },
-        duration_years: {
-          type: "number",
-          minimum: 1,
-          maximum: 30,
-          description: "Trial follow-up duration in years (default 6).",
-        },
-        selection_strategy: {
-          type: "string",
-          enum: [...SELECTION_PRESET_IDS],
-          description: "Participant selection strategy (default 'random').",
-        },
-        trial_size: {
-          type: "integer",
-          minimum: 2,
-          maximum: 50000,
-          description: "Target trial sample size n in [2, 50000] (default 400).",
-        },
-        world_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000,
-          description: "Optional simulated world population size N (default 120000).",
-        },
-        adx: {
-          type: "boolean",
-          description:
-            "When true, enables expanded AD cascade (adx=true, ad=false) where plaque drives tau.",
-        },
-        seed: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000000,
-          description: "Optional PRNG seed applied to world, selection, and randomization.",
-        },
-        outcome: {
-          type: "string",
-          enum: [...LONGITUDINAL_VAR_IDS],
-          description: "Optional longitudinal trial endpoint (default 'mem').",
-        },
-        meas: {
-          type: "boolean",
-          description: "Optional. Apply measurement error on trial visits (default true).",
-        },
-        prac: {
-          type: "boolean",
-          description: "Optional. Apply practice effects on trial visits (default false).",
+  const runSimulationTool: McpToolRegistration = {
+    definition: {
+      name: "run_simulation",
+      description:
+        "Validate an optional WorldParams/ext patch, execute runWorld + evaluateRealityChecks, and return duration, population summary, and reality-check scorecard.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          config_patch: {
+            type: "object",
+            description:
+              "Optional partial WorldParams overrides (plus optional `ext` map for custom chains).",
+          },
+          seed: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000000,
+            description: "Optional deterministic World PRNG seed.",
+          },
+          sample_size: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000,
+            description: "Optional number of simulated lives N (default 120000).",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Optional response verbosity ("compact" or "full", default "full").',
+          },
         },
       },
     },
-  },
-  execute(args): McpCallToolResult {
-    const t0 = performance.now();
-    const issues = validateAllowedKeys(
-      args,
-      new Set([
-        "target",
-        "efficacy_pct",
-        "duration_years",
-        "selection_strategy",
-        "trial_size",
-        "world_size",
-        "adx",
-        "seed",
-        "outcome",
-        "meas",
-        "prac",
-      ]),
-    );
+    execute(args): McpCallToolResult {
+      const argIssues = validateAllowedKeys(
+        args,
+        new Set(["config_patch", "seed", "sample_size", "detail"]),
+      );
+      const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, argIssues);
+      const sampleSize = checkOptionalInteger(args, "sample_size", 1, 1_000_000, argIssues);
+      const detail = checkDetailMode(args, argIssues);
 
-    const rawTarget = args.target;
-    let targetKind: (typeof INTERVENTION_TARGET_IDS)[number] = "aging";
-    if (rawTarget !== undefined) {
-      if (typeof rawTarget !== "string") {
-        issues.push({
-          path: "target",
-          code: "INVALID_TYPE",
-          message: "target must be a string.",
-          severity: "error",
+      const settings = loadBaselineSettingsClone();
+      const allIssues = applyWorldPatchToSettings(
+        settings,
+        args.config_patch,
+        seed,
+        sampleSize,
+        argIssues,
+        chainRegistry,
+      );
+      const errors = allIssues.filter((i) => i.severity === "error");
+      if (errors.length > 0) {
+        return makeToolError({
+          ok: false,
+          error: errors[0]?.message ?? "Invalid simulation configuration.",
+          issues: allIssues,
         });
-      } else {
-        const mapped = INTERVENTION_TARGET_ALIASES[rawTarget.trim().toLowerCase()];
-        if (!mapped) {
-          issues.push({
-            path: "target",
-            code: "INVALID_OPTION",
-            message: `Invalid target "${rawTarget}". Valid targets: ${INTERVENTION_TARGET_IDS.join(", ")}.`,
-            severity: "error",
-          });
-        } else {
-          targetKind = mapped;
-        }
       }
-    }
 
-    const defaultX = targetKind === "sleep" || targetKind === "eng" ? 1 : 30;
-    const maxEff = targetKind === "sleep" || targetKind === "eng" ? 3 : 100;
-    const efficacy = checkOptionalNumber(args, "efficacy_pct", 0, maxEff, issues) ?? defaultX;
-    const durationYears = checkOptionalNumber(args, "duration_years", 1, 30, issues) ?? 6;
-    const trialSize = checkOptionalInteger(args, "trial_size", 2, 50_000, issues);
-    const worldSize = checkOptionalInteger(args, "world_size", 1, 1_000_000, issues);
-    const adx = checkOptionalBoolean(args, "adx", issues);
-    const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
-    const meas = checkOptionalBoolean(args, "meas", issues) ?? true;
-    const prac = checkOptionalBoolean(args, "prac", issues) ?? false;
+      const t0 = performance.now();
+      const world = runWorld(settings.world, settings.world.cohort, settings.world.mortality, {
+        chainRegistry,
+      });
+      const worldMs = performance.now() - t0;
+      const scorecard = evaluateRealityChecks(world, settings.measure.ms, {
+        registry: realityCheckRegistry,
+      });
+      const totalMs = worldMs + scorecard.elapsedMs;
+      const compactCard = formatCompactScorecard(scorecard);
 
-    const selRaw = args.selection_strategy;
-    let selectionStrategy: SelectionPresetId = "random";
-    if (selRaw !== undefined) {
+      if (detail === "compact") {
+        return makeToolSuccess({
+          ok: true,
+          seed: world.seed,
+          sampleSize: world.count,
+          totalMs: roundNum(totalMs, 1),
+          passCount: compactCard.passCount,
+          warnCount: compactCard.warnCount,
+          failCount: compactCard.failCount,
+          totalCount: compactCard.totalCount,
+          nonPassingChecks: compactCard.checks.filter((c) => c.status !== "pass"),
+        });
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        config: {
+          seed: world.seed,
+          sampleSize: world.count,
+          studyYear: world.studyYear,
+          activeChains: getActiveChainIds(settings, chainRegistry),
+        },
+        durationMs: {
+          world: roundNum(worldMs, 1),
+          checks: roundNum(scorecard.elapsedMs, 1),
+          total: roundNum(totalMs, 1),
+        },
+        summary: summarizeSimulatedWorld(world),
+        scorecard: compactCard,
+      });
+    },
+  };
+
+  // ============================================================================
+  // Tool 3: test_selection_filter
+  // ============================================================================
+
+  const testSelectionFilterTool: McpToolRegistration = {
+    definition: {
+      name: "test_selection_filter",
+      description:
+        "Run world -> enrollment -> selection -> measurement -> analysis for a selection strategy and quantify truePopulationR, trueSampleR, measuredSampleR, attenuation %, qualifying N, and selected N.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["selection_strategy"],
+        properties: {
+          selection_strategy: {
+            type: "string",
+            enum: [...SELECTION_PRESET_IDS],
+            description:
+              "Selection strategy/preset (e.g. superager, nondemented, maintainer, slope_maintainer, a4_like, random).",
+          },
+          age_range: {
+            type: "array",
+            items: { type: "number" },
+            minItems: 2,
+            maxItems: 2,
+            description: "Optional [minAge, maxAge] inclusion filter in [18, 110].",
+          },
+          sample_size: {
+            type: "integer",
+            minimum: 1,
+            maximum: 50000,
+            description: "Optional target selected sample size quota n in [1, 50000].",
+          },
+          world_size: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000,
+            description: "Optional simulated world population size N (default 120000).",
+          },
+          target_correlation: {
+            type: "string",
+            description: "Optional correlation pair 'x:y' (default 'hip:mem').",
+          },
+          criterion_basis: {
+            type: "string",
+            enum: ["true", "measured"],
+            description:
+              "Whether inclusion criteria evaluate 'true' or 'measured' phenotypes (default 'true').",
+          },
+          seed: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000000,
+            description: "Optional PRNG seed applied to world and selection.",
+          },
+        },
+      },
+    },
+    execute(args): McpCallToolResult {
+      const t0 = performance.now();
+      const issues = validateAllowedKeys(
+        args,
+        new Set([
+          "selection_strategy",
+          "age_range",
+          "sample_size",
+          "world_size",
+          "target_correlation",
+          "criterion_basis",
+          "seed",
+        ]),
+      );
+
+      const strategyRaw = args.selection_strategy;
       if (
-        typeof selRaw !== "string" ||
-        !SELECTION_PRESET_IDS.includes(selRaw as SelectionPresetId)
+        typeof strategyRaw !== "string" ||
+        !SELECTION_PRESET_IDS.includes(strategyRaw as SelectionPresetId)
       ) {
         issues.push({
           path: "selection_strategy",
@@ -1144,407 +943,824 @@ const runInterventionTrialTool: McpToolRegistration = {
           message: `selection_strategy must be one of [${SELECTION_PRESET_IDS.join(", ")}].`,
           severity: "error",
         });
-      } else {
-        selectionStrategy = selRaw as SelectionPresetId;
       }
-    }
 
-    let outcome: LongitudinalVarId = "mem";
-    if (args.outcome !== undefined) {
-      if (
-        typeof args.outcome !== "string" ||
-        !LONGITUDINAL_VAR_IDS.includes(args.outcome as LongitudinalVarId)
-      ) {
-        issues.push({
-          path: "outcome",
-          code: "INVALID_OPTION",
-          message: `outcome must be one of [${LONGITUDINAL_VAR_IDS.join(", ")}].`,
-          severity: "error",
-        });
-      } else {
-        outcome = args.outcome as LongitudinalVarId;
-      }
-    }
-
-    if (issues.length > 0) {
-      return makeToolError({
-        ok: false,
-        error: issues[0]?.message ?? "Invalid intervention trial arguments.",
-        issues,
-      });
-    }
-
-    const settings = loadBaselineSettingsClone();
-    if (worldSize !== undefined) settings.world.p.N = worldSize;
-    if (seed !== undefined) {
-      settings.world.p.seed = seed;
-      settings.select.seed = seed;
-      settings.interv.seed = seed;
-    }
-    if (adx === true) {
-      settings.world.p.ad = false;
-      settings.world.p.adx = true;
-    } else if (adx === false) {
-      settings.world.p.ad = true;
-      settings.world.p.adx = false;
-    }
-
-    const stageConfigs = settingsToStageConfigs(settings);
-    stageConfigs.selection = createSelectionPresetConfig(selectionStrategy, {
-      seed: settings.select.seed,
-      criterionBasis: "true",
-      ...(trialSize !== undefined ? { criteria: { n: trialSize } } : {}),
-    });
-    stageConfigs.intervention = {
-      ...settings.interv,
-      kind: targetKind,
-      x: efficacy,
-      yrs: durationYears,
-      y: outcome,
-      meas,
-      prac,
-      cf: true,
-    };
-
-    const registry = createDefaultStageRegistry();
-    const pipeRes = runPipeline(registry, stageConfigs, ["intervention"]);
-    const selOut = pipeRes.getData<SelectionStageOutput>("selection");
-    const trialOut = pipeRes.getData<InterventionStageOutput>("intervention");
-
-    if (trialOut.totalParticipants < 2 || !trialOut.welchTest.valid) {
-      return makeToolError({
-        ok: false,
-        error: `Insufficient participants with >=2 attended visits for Welch t-test (totalParticipants=${trialOut.totalParticipants}, treated=${trialOut.treatedObservedSlopeStats.n}, control=${trialOut.controlObservedSlopeStats.n}).`,
-        totalParticipants: trialOut.totalParticipants,
-      });
-    }
-
-    return makeToolSuccess({
-      ok: true,
-      target: trialOut.config.kind,
-      efficacyPct: trialOut.config.x,
-      durationYears: trialOut.config.yrs,
-      stepMonths: trialOut.config.step,
-      outcome: trialOut.outcome,
-      selectionStrategy: selOut.preset,
-      adx: settings.world.p.adx,
-      worldSize: settings.world.p.N,
-      seed: settings.world.p.seed,
-      meas: trialOut.config.meas,
-      prac: trialOut.config.prac,
-      totalParticipants: trialOut.totalParticipants,
-      treatedCount: trialOut.treatedCount,
-      controlCount: trialOut.controlCount,
-      treatedObservedSlope: {
-        n: trialOut.treatedObservedSlopeStats.n,
-        mean: roundNum(trialOut.treatedObservedSlopeStats.mean, 5),
-        sd: roundNum(trialOut.treatedObservedSlopeStats.sd, 5),
-      },
-      controlObservedSlope: {
-        n: trialOut.controlObservedSlopeStats.n,
-        mean: roundNum(trialOut.controlObservedSlopeStats.mean, 5),
-        sd: roundNum(trialOut.controlObservedSlopeStats.sd, 5),
-      },
-      treatedTrueSlope: roundNum(trialOut.treatedTrueSlopeStats.mean, 5),
-      controlTrueSlope: roundNum(trialOut.controlTrueSlopeStats.mean, 5),
-      counterfactualUntreatedDiffObserved: roundNum(
-        trialOut.counterfactualEffect.meanDiffObserved,
-        5,
-      ),
-      counterfactualUntreatedDiffTrue: roundNum(trialOut.counterfactualEffect.meanDiffTrue, 5),
-      counterfactualTruePValue: trialOut.counterfactualEffect.truePairedTest.pValue,
-      meanDiffObserved: roundNum(trialOut.welchTest.meanDiff, 5),
-      welchT: roundNum(trialOut.welchTest.tStat, 4),
-      welchDf: roundNum(trialOut.welchTest.df, 2),
-      welchPValue: trialOut.welchTest.pValue,
-      cohensD: roundNum(trialOut.welchTest.cohensD, 4),
-      trueWelchPValue: trialOut.trueWelchTest.pValue,
-      elapsedMs: roundNum(performance.now() - t0, 1),
-    });
-  },
-};
-
-// ============================================================================
-// Tool 5: mutate_causal_chain
-// ============================================================================
-
-const mutateCausalChainTool: McpToolRegistration = {
-  definition: {
-    name: "mutate_causal_chain",
-    description:
-      "Validate a parameter patch against a causal chain's schema and DAG acyclicity, run a scratch simulation (default N=20,000), and return linter diagnostics plus reality-check delta vs. baseline.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["chain_id", "param_patch"],
-      properties: {
-        chain_id: {
-          type: "string",
-          enum: DEFAULT_CHAIN_REGISTRY.list().map((c) => c.id),
-          description: "Registered causal chain plugin ID.",
-        },
-        param_patch: {
-          type: "object",
-          additionalProperties: { type: ["number", "boolean", "string"] },
-          description: "Parameter overrides belonging to the specified causal chain.",
-        },
-        sample_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000,
-          description: "Optional scratch simulation population size N (default 20000).",
-        },
-        seed: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1000000000,
-          description: "Optional World PRNG seed (default 7 from baseline).",
-        },
-      },
-    },
-  },
-  execute(args): McpCallToolResult {
-    const t0 = performance.now();
-    const issues = validateAllowedKeys(
-      args,
-      new Set(["chain_id", "param_patch", "sample_size", "seed"]),
-    );
-
-    const chainId = args.chain_id;
-    const availableChainIds = DEFAULT_CHAIN_REGISTRY.list().map((c) => c.id);
-    const chain = typeof chainId === "string" ? DEFAULT_CHAIN_REGISTRY.get(chainId) : undefined;
-    if (!chain) {
-      issues.push({
-        path: "chain_id",
-        code: "INVALID_OPTION",
-        message: `Unknown causal chain "${String(chainId)}". Valid chains: ${availableChainIds.join(", ")}.`,
-        severity: "error",
-      });
-    }
-
-    const patchRaw = args.param_patch;
-    if (!isPlainObject(patchRaw)) {
-      issues.push({
-        path: "param_patch",
-        code: "INVALID_TYPE",
-        message: "param_patch must be a plain object mapping chain parameter keys.",
-        severity: "error",
-      });
-    }
-
-    const sampleSize = checkOptionalInteger(args, "sample_size", 1, 1_000_000, issues) ?? 20_000;
-    const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
-
-    const cycleReport = DEFAULT_CHAIN_REGISTRY.detectCycles();
-    let chainOrder: string[] = [];
-    if (!cycleReport.hasCycle) {
-      chainOrder = DEFAULT_CHAIN_REGISTRY.getOrdered().map((c) => c.id);
-    } else {
-      issues.push({
-        path: "chains",
-        code: "CHAIN_CYCLE",
-        message: "Circular dependency detected in causal chain DAG.",
-        severity: "error",
-      });
-    }
-
-    const baselineSettings = loadBaselineSettingsClone();
-    const candidateSettings = loadBaselineSettingsClone();
-    baselineSettings.world.p.N = sampleSize;
-    candidateSettings.world.p.N = sampleSize;
-    if (seed !== undefined) {
-      baselineSettings.world.p.seed = seed;
-      candidateSettings.world.p.seed = seed;
-    }
-
-    const warnings: ValidationIssue[] = [];
-    if (chain && isPlainObject(patchRaw)) {
-      const allowedKeys = new Set(chain.paramsSchema.map((d) => d.key));
-      const candParams = candidateSettings.world.p as unknown as Record<string, unknown>;
-
-      for (const [key, val] of Object.entries(patchRaw)) {
-        const isAllowedExpandedSwitch =
-          chain.id === "ad_cascade_expanded" && key === "ad" && val === false;
-        if (!allowedKeys.has(key) && !isAllowedExpandedSwitch) {
+      let ageRange: [number, number] | undefined;
+      if (args.age_range !== undefined) {
+        if (!Array.isArray(args.age_range) || args.age_range.length !== 2) {
           issues.push({
-            path: `param_patch.${key}`,
-            code: "PARAM_NOT_IN_CHAIN",
-            message: `Parameter "${key}" is not owned by causal chain "${chain.id}".`,
+            path: "age_range",
+            code: "INVALID_TYPE",
+            message: "age_range must be a [minAge, maxAge] 2-element numeric array.",
             severity: "error",
           });
-          continue;
+        } else {
+          const lo = args.age_range[0];
+          const hi = args.age_range[1];
+          if (
+            typeof lo !== "number" ||
+            typeof hi !== "number" ||
+            !Number.isFinite(lo) ||
+            !Number.isFinite(hi) ||
+            lo < AGE_MIN ||
+            hi > AGE_MAX ||
+            lo > hi
+          ) {
+            issues.push({
+              path: "age_range",
+              code: "OUT_OF_RANGE",
+              message: `age_range [lo, hi] must satisfy ${AGE_MIN} <= lo <= hi <= ${AGE_MAX}.`,
+              severity: "error",
+            });
+          } else {
+            ageRange = [lo, hi];
+          }
         }
-        candParams[key] = val;
       }
 
-      if (
-        chain.id === "ad_cascade_expanded" &&
-        patchRaw.adx === true &&
-        patchRaw.ad === undefined &&
-        candidateSettings.world.p.ad
-      ) {
-        candidateSettings.world.p.ad = false;
-        warnings.push({
-          path: "p.ad",
-          code: "AUTO_SWITCHED_MUTUAL_EXCLUSION",
-          message:
-            "Automatically set ad=false when enabling adx=true on ad_cascade_expanded (mutually exclusive).",
-          severity: "warning",
+      const sampleSize = checkOptionalInteger(args, "sample_size", 1, 50_000, issues);
+      const worldSize = checkOptionalInteger(args, "world_size", 1, 1_000_000, issues);
+      const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
+
+      let criterionBasis: "true" | "measured" = "true";
+      if (args.criterion_basis !== undefined) {
+        if (args.criterion_basis !== "true" && args.criterion_basis !== "measured") {
+          issues.push({
+            path: "criterion_basis",
+            code: "INVALID_OPTION",
+            message: 'criterion_basis must be "true" or "measured".',
+            severity: "error",
+          });
+        } else {
+          criterionBasis = args.criterion_basis;
+        }
+      }
+
+      const corrParsed = parseTargetCorrelation(args.target_correlation);
+      if (corrParsed.error) {
+        issues.push({
+          path: "target_correlation",
+          code: "INVALID_OPTION",
+          message: corrParsed.error,
+          severity: "error",
         });
       }
 
-      const chainValIssues = chain.validate(candidateSettings.world.p);
-      const allChainIssues = DEFAULT_CHAIN_REGISTRY.validateAll(candidateSettings.world.p);
-      const worldVal = validateWorldConfig(candidateSettings.world);
-      issues.push(...chainValIssues, ...allChainIssues, ...worldVal.issues);
-    }
+      if (issues.length > 0) {
+        return makeToolError({
+          ok: false,
+          error: issues[0]?.message ?? "Invalid selection filter arguments.",
+          issues,
+        });
+      }
 
-    const dedupedIssues = deduplicateIssues([...issues, ...warnings]);
-    const errorCount = dedupedIssues.filter((i) => i.severity === "error").length;
-    const warningCount = dedupedIssues.filter((i) => i.severity === "warning").length;
+      const settings = loadBaselineSettingsClone();
+      if (worldSize !== undefined) settings.world.p.N = worldSize;
+      if (seed !== undefined) {
+        settings.world.p.seed = seed;
+        settings.select.seed = seed;
+      }
 
-    const diagnostics = {
-      valid: errorCount === 0 && !cycleReport.hasCycle,
-      errorCount,
-      warningCount,
-      issues: dedupedIssues,
-      dag: {
-        hasCycle: cycleReport.hasCycle,
-        chainCycles: cycleReport.chainCycles,
-        variableCycles: cycleReport.variableCycles,
-        order: chainOrder,
-      },
-    };
+      const preset = strategyRaw as SelectionPresetId;
+      const criteriaOverrides: Record<string, number> = {};
+      if (ageRange) {
+        criteriaOverrides.lo = ageRange[0];
+        criteriaOverrides.hi = ageRange[1];
+      }
+      if (sampleSize !== undefined) {
+        criteriaOverrides.n = sampleSize;
+      }
 
-    if (!diagnostics.valid) {
-      return makeToolError({
-        ok: false,
-        chainId: typeof chainId === "string" ? chainId : String(chainId),
-        error:
-          dedupedIssues.find((i) => i.severity === "error")?.message ?? "Chain mutation invalid.",
-        diagnostics,
+      const selectionCfg = createSelectionPresetConfig(preset, {
+        seed: settings.select.seed,
+        criterionBasis,
+        y: settings.select.y,
+        ...(Object.keys(criteriaOverrides).length > 0 ? { criteria: criteriaOverrides } : {}),
       });
-    }
 
-    const baseWorld = runWorld(baselineSettings.world);
-    const baseScorecard = evaluateRealityChecks(baseWorld, baselineSettings.measure.ms);
-    const candWorld = runWorld(candidateSettings.world);
-    const candScorecard = evaluateRealityChecks(candWorld, candidateSettings.measure.ms);
-    const diff = diffScorecards(baseScorecard, candScorecard);
+      const stageConfigs = settingsToStageConfigs(settings);
+      stageConfigs.selection = selectionCfg;
+      stageConfigs.analysis = {
+        ...settings.analysis,
+        x: corrParsed.xVar ?? settings.analysis.x,
+        y: corrParsed.yVar ?? settings.analysis.y,
+      };
 
-    return makeToolSuccess({
-      ok: true,
-      chainId: chain?.id ?? chainId,
-      sampleSize,
-      seed: candidateSettings.world.p.seed,
-      diagnostics,
-      baselinePassCount: diff.baselinePassCount,
-      candidatePassCount: diff.candidatePassCount,
-      totalCount: candScorecard.totalCount,
-      hasRegressions: diff.hasRegressions,
-      summary: diff.summary,
-      regressions: diff.regressions.map((r) => ({
-        id: r.id,
-        baseline: roundNum(r.baselineValue, 4),
-        candidate: roundNum(r.candidateValue, 4),
-        delta: roundNum(r.delta, 4),
-        reason: r.reason,
-      })),
-      improvements: diff.improvements.map((im) => ({
-        id: im.id,
-        baseline: roundNum(im.baselineValue, 4),
-        candidate: roundNum(im.candidateValue, 4),
-        delta: roundNum(im.delta, 4),
-      })),
-      deltas: diff.items.map((item) => ({
-        id: item.id,
-        base: roundNum(item.baselineValue, 3),
-        cand: roundNum(item.candidateValue, 3),
-        delta: roundNum(item.delta, 3),
-        transition: item.transition,
-      })),
-      elapsedMs: roundNum(performance.now() - t0, 1),
-    });
-  },
-};
+      const pipeRes = runPipeline(stageRegistry, stageConfigs, ["analysis"]);
+      const selectionOut = pipeRes.getData<SelectionStageOutput>("selection");
+      const analysisOut = pipeRes.getData<AnalysisStageOutput>("analysis");
 
-// ============================================================================
-// Tool 6: get_equations
-// ============================================================================
+      const popR = analysisOut.truePopulation.r;
+      const trueSampleR = analysisOut.trueSample.r;
+      const measSampleR = analysisOut.measuredSample.r;
 
-const getEquationsTool: McpToolRegistration = {
-  definition: {
-    name: "get_equations",
-    description:
-      "Return live dynamically generated active model equations (describeWorldEquations) for the v104 baseline or an optional validated WorldParams patch.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        config_patch: {
-          type: "object",
-          description:
-            "Optional partial WorldParams overrides to inspect resulting active equations.",
-        },
-        include_inactive: {
-          type: "boolean",
-          description:
-            "Optional. When true, includes disabled/inactive causal chain sections in `chains` (default false).",
+      const attenuationPct =
+        popR !== null && measSampleR !== null && Math.abs(popR) > 1e-9
+          ? ((popR - measSampleR) / popR) * 100
+          : null;
+      const selectionAttenuationPct =
+        popR !== null && trueSampleR !== null && Math.abs(popR) > 1e-9
+          ? ((popR - trueSampleR) / popR) * 100
+          : null;
+      const measurementAttenuationPct =
+        trueSampleR !== null && measSampleR !== null && Math.abs(trueSampleR) > 1e-9
+          ? ((trueSampleR - measSampleR) / trueSampleR) * 100
+          : null;
+
+      let longitudinalJaccard: Record<string, number> | undefined;
+      if (LONGITUDINAL_PRESET_SET.has(preset)) {
+        const oppBasis: "true" | "measured" = criterionBasis === "true" ? "measured" : "true";
+        const oppCfg = createSelectionPresetConfig(preset, {
+          seed: settings.select.seed,
+          criterionBasis: oppBasis,
+          y: settings.select.y,
+          ...(Object.keys(criteriaOverrides).length > 0 ? { criteria: criteriaOverrides } : {}),
+        });
+        const stageCtx: StageContext = {
+          configs: stageConfigs,
+          results: new Map(Object.entries(pipeRes.results)),
+          has: (id: string) => id in pipeRes.results,
+          getResult: <T>(id: string) => pipeRes.getResult<T>(id),
+          getData: <T>(id: string) => pipeRes.getData<T>(id),
+        };
+        const oppOut = selectionStage.execute(stageCtx, oppCfg);
+        const trueSel = criterionBasis === "true" ? selectionOut : oppOut;
+        const measSel = criterionBasis === "measured" ? selectionOut : oppOut;
+        longitudinalJaccard = {
+          eligibleJaccard: roundNum(
+            computeJaccardInt32(trueSel.eligibleIds, measSel.eligibleIds),
+            4,
+          ) as number,
+          selectedJaccard: roundNum(
+            computeJaccardInt32(trueSel.selectedIds, measSel.selectedIds),
+            4,
+          ) as number,
+        };
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        selectionStrategy: selectionOut.preset,
+        canonicalStrategy: selectionOut.strategy,
+        criterionBasis: selectionOut.criterionBasis,
+        worldSize: settings.world.p.N,
+        ageRange: analysisOut.ageRangeMatched,
+        targetCorrelation: `${analysisOut.xVar}:${analysisOut.yVar}`,
+        qualifyingN: selectionOut.eligibleCount,
+        selectedN: selectionOut.selectedCount,
+        truePopulationN: analysisOut.truePopulation.n,
+        truePopulationR: roundNum(popR, 4),
+        trueSampleR: roundNum(trueSampleR, 4),
+        measuredSampleR: roundNum(measSampleR, 4),
+        selectionBiasR: roundNum(analysisOut.bias.selectionBiasR, 4),
+        measurementAttenuationR: roundNum(analysisOut.bias.measurementAttenuationR, 4),
+        totalBiasR: roundNum(analysisOut.bias.totalBiasR, 4),
+        attenuationPct: roundNum(attenuationPct, 2),
+        selectionAttenuationPct: roundNum(selectionAttenuationPct, 2),
+        measurementAttenuationPct: roundNum(measurementAttenuationPct, 2),
+        ...(longitudinalJaccard ? { longitudinalJaccard } : {}),
+        elapsedMs: roundNum(performance.now() - t0, 1),
+      });
+    },
+  };
+
+  // ============================================================================
+  // Tool 4: run_intervention_trial
+  // ============================================================================
+
+  const runInterventionTrialTool: McpToolRegistration = {
+    definition: {
+      name: "run_intervention_trial",
+      description:
+        "Run a randomized counterfactual intervention trial (@bcas/stages intervention) and return treated vs. control observed slopes, counterfactual untreated difference, Welch t, df, and two-sided p-value.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          target: {
+            type: "string",
+            enum: [...INTERVENTION_TARGET_IDS],
+            description:
+              "Intervention target pathway: aging, ad, amy, tau, cv, sleep, or eng (default 'aging').",
+          },
+          efficacy_pct: {
+            type: "number",
+            minimum: 0,
+            maximum: 100,
+            description:
+              "Efficacy (% slowing/clearance [0..100] for aging/ad/amy/tau/cv, or SD shift [0..3] for sleep/eng).",
+          },
+          duration_years: {
+            type: "number",
+            minimum: 1,
+            maximum: 30,
+            description: "Trial follow-up duration in years (default 6).",
+          },
+          selection_strategy: {
+            type: "string",
+            enum: [...SELECTION_PRESET_IDS],
+            description: "Participant selection strategy (default 'random').",
+          },
+          trial_size: {
+            type: "integer",
+            minimum: 2,
+            maximum: 50000,
+            description: "Target trial sample size n in [2, 50000] (default 400).",
+          },
+          world_size: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000,
+            description: "Optional simulated world population size N (default 120000).",
+          },
+          adx: {
+            type: "boolean",
+            description:
+              "When true, enables expanded AD cascade (adx=true, ad=false) where plaque drives tau.",
+          },
+          seed: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000000,
+            description: "Optional PRNG seed applied to world, selection, and randomization.",
+          },
+          outcome: {
+            type: "string",
+            enum: [...LONGITUDINAL_VAR_IDS],
+            description: "Optional longitudinal trial endpoint (default 'mem').",
+          },
+          meas: {
+            type: "boolean",
+            description: "Optional. Apply measurement error on trial visits (default true).",
+          },
+          prac: {
+            type: "boolean",
+            description: "Optional. Apply practice effects on trial visits (default false).",
+          },
         },
       },
     },
-  },
-  execute(args): McpCallToolResult {
-    const argIssues = validateAllowedKeys(args, new Set(["config_patch", "include_inactive"]));
-    const includeInactive = checkOptionalBoolean(args, "include_inactive", argIssues) ?? false;
+    execute(args): McpCallToolResult {
+      const t0 = performance.now();
+      const issues = validateAllowedKeys(
+        args,
+        new Set([
+          "target",
+          "efficacy_pct",
+          "duration_years",
+          "selection_strategy",
+          "trial_size",
+          "world_size",
+          "adx",
+          "seed",
+          "outcome",
+          "meas",
+          "prac",
+        ]),
+      );
 
-    const settings = loadBaselineSettingsClone();
-    const allIssues = applyWorldPatchToSettings(
-      settings,
-      args.config_patch,
-      undefined,
-      undefined,
-      argIssues,
-    );
-    const errors = allIssues.filter((i) => i.severity === "error");
-    if (errors.length > 0) {
-      return makeToolError({
-        ok: false,
-        error: errors[0]?.message ?? "Invalid config_patch for get_equations.",
-        issues: allIssues,
-      });
-    }
-
-    const eq = describeWorldEquations(settings.world);
-    const activeChains = eq.chains.filter((c) => c.active).map((c) => c.id);
-    const inactiveChains = eq.chains.filter((c) => !c.active).map((c) => c.id);
-    const chains: Record<string, readonly string[]> = {};
-    for (const c of eq.chains) {
-      if (includeInactive || c.active) {
-        chains[c.id] = c.lines;
+      const rawTarget = args.target;
+      let targetKind: (typeof INTERVENTION_TARGET_IDS)[number] = "aging";
+      if (rawTarget !== undefined) {
+        if (typeof rawTarget !== "string") {
+          issues.push({
+            path: "target",
+            code: "INVALID_TYPE",
+            message: "target must be a string.",
+            severity: "error",
+          });
+        } else {
+          const mapped = INTERVENTION_TARGET_ALIASES[rawTarget.trim().toLowerCase()];
+          if (!mapped) {
+            issues.push({
+              path: "target",
+              code: "INVALID_OPTION",
+              message: `Invalid target "${rawTarget}". Valid targets: ${INTERVENTION_TARGET_IDS.join(", ")}.`,
+              severity: "error",
+            });
+          } else {
+            targetKind = mapped;
+          }
+        }
       }
-    }
 
-    return makeToolSuccess({
-      ok: true,
-      studyYear: eq.studyYear,
-      populationSize: eq.populationSize,
-      seed: eq.seed,
-      activeChains,
-      inactiveChains,
-      baseline: eq.baseline,
-      chains,
-      clinical: eq.clinical,
-      mortality: eq.mortality,
-    });
-  },
-};
+      const defaultX = targetKind === "sleep" || targetKind === "eng" ? 1 : 30;
+      const maxEff = targetKind === "sleep" || targetKind === "eng" ? 3 : 100;
+      const efficacy = checkOptionalNumber(args, "efficacy_pct", 0, maxEff, issues) ?? defaultX;
+      const durationYears = checkOptionalNumber(args, "duration_years", 1, 30, issues) ?? 6;
+      const trialSize = checkOptionalInteger(args, "trial_size", 2, 50_000, issues);
+      const worldSize = checkOptionalInteger(args, "world_size", 1, 1_000_000, issues);
+      const adx = checkOptionalBoolean(args, "adx", issues);
+      const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
+      const meas = checkOptionalBoolean(args, "meas", issues) ?? true;
+      const prac = checkOptionalBoolean(args, "prac", issues) ?? false;
 
-export const BCAS_MCP_TOOLS: readonly McpToolRegistration[] = [
-  getInvariantsTool,
-  runSimulationTool,
-  testSelectionFilterTool,
-  runInterventionTrialTool,
-  mutateCausalChainTool,
-  getEquationsTool,
-];
+      const selRaw = args.selection_strategy;
+      let selectionStrategy: SelectionPresetId = "random";
+      if (selRaw !== undefined) {
+        if (
+          typeof selRaw !== "string" ||
+          !SELECTION_PRESET_IDS.includes(selRaw as SelectionPresetId)
+        ) {
+          issues.push({
+            path: "selection_strategy",
+            code: "INVALID_OPTION",
+            message: `selection_strategy must be one of [${SELECTION_PRESET_IDS.join(", ")}].`,
+            severity: "error",
+          });
+        } else {
+          selectionStrategy = selRaw as SelectionPresetId;
+        }
+      }
+
+      let outcome: LongitudinalVarId = "mem";
+      if (args.outcome !== undefined) {
+        if (
+          typeof args.outcome !== "string" ||
+          !LONGITUDINAL_VAR_IDS.includes(args.outcome as LongitudinalVarId)
+        ) {
+          issues.push({
+            path: "outcome",
+            code: "INVALID_OPTION",
+            message: `outcome must be one of [${LONGITUDINAL_VAR_IDS.join(", ")}].`,
+            severity: "error",
+          });
+        } else {
+          outcome = args.outcome as LongitudinalVarId;
+        }
+      }
+
+      if (issues.length > 0) {
+        return makeToolError({
+          ok: false,
+          error: issues[0]?.message ?? "Invalid intervention trial arguments.",
+          issues,
+        });
+      }
+
+      const settings = loadBaselineSettingsClone();
+      if (worldSize !== undefined) settings.world.p.N = worldSize;
+      if (seed !== undefined) {
+        settings.world.p.seed = seed;
+        settings.select.seed = seed;
+        settings.interv.seed = seed;
+      }
+      if (adx === true) {
+        settings.world.p.ad = false;
+        settings.world.p.adx = true;
+      } else if (adx === false) {
+        settings.world.p.ad = true;
+        settings.world.p.adx = false;
+      }
+
+      const stageConfigs = settingsToStageConfigs(settings);
+      stageConfigs.selection = createSelectionPresetConfig(selectionStrategy, {
+        seed: settings.select.seed,
+        criterionBasis: "true",
+        ...(trialSize !== undefined ? { criteria: { n: trialSize } } : {}),
+      });
+      stageConfigs.intervention = {
+        ...settings.interv,
+        kind: targetKind,
+        x: efficacy,
+        yrs: durationYears,
+        y: outcome,
+        meas,
+        prac,
+        cf: true,
+      };
+
+      const pipeRes = runPipeline(stageRegistry, stageConfigs, ["intervention"]);
+      const selOut = pipeRes.getData<SelectionStageOutput>("selection");
+      const trialOut = pipeRes.getData<InterventionStageOutput>("intervention");
+
+      if (trialOut.totalParticipants < 2 || !trialOut.welchTest.valid) {
+        return makeToolError({
+          ok: false,
+          error: `Insufficient participants with >=2 attended visits for Welch t-test (totalParticipants=${trialOut.totalParticipants}, treated=${trialOut.treatedObservedSlopeStats.n}, control=${trialOut.controlObservedSlopeStats.n}).`,
+          totalParticipants: trialOut.totalParticipants,
+        });
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        target: trialOut.config.kind,
+        efficacyPct: trialOut.config.x,
+        durationYears: trialOut.config.yrs,
+        stepMonths: trialOut.config.step,
+        outcome: trialOut.outcome,
+        selectionStrategy: selOut.preset,
+        adx: settings.world.p.adx,
+        worldSize: settings.world.p.N,
+        seed: settings.world.p.seed,
+        meas: trialOut.config.meas,
+        prac: trialOut.config.prac,
+        totalParticipants: trialOut.totalParticipants,
+        treatedCount: trialOut.treatedCount,
+        controlCount: trialOut.controlCount,
+        treatedObservedSlope: {
+          n: trialOut.treatedObservedSlopeStats.n,
+          mean: roundNum(trialOut.treatedObservedSlopeStats.mean, 5),
+          sd: roundNum(trialOut.treatedObservedSlopeStats.sd, 5),
+        },
+        controlObservedSlope: {
+          n: trialOut.controlObservedSlopeStats.n,
+          mean: roundNum(trialOut.controlObservedSlopeStats.mean, 5),
+          sd: roundNum(trialOut.controlObservedSlopeStats.sd, 5),
+        },
+        treatedTrueSlope: roundNum(trialOut.treatedTrueSlopeStats.mean, 5),
+        controlTrueSlope: roundNum(trialOut.controlTrueSlopeStats.mean, 5),
+        counterfactualUntreatedDiffObserved: roundNum(
+          trialOut.counterfactualEffect.meanDiffObserved,
+          5,
+        ),
+        counterfactualUntreatedDiffTrue: roundNum(trialOut.counterfactualEffect.meanDiffTrue, 5),
+        counterfactualTruePValue: trialOut.counterfactualEffect.truePairedTest.pValue,
+        meanDiffObserved: roundNum(trialOut.welchTest.meanDiff, 5),
+        welchT: roundNum(trialOut.welchTest.tStat, 4),
+        welchDf: roundNum(trialOut.welchTest.df, 2),
+        welchPValue: trialOut.welchTest.pValue,
+        cohensD: roundNum(trialOut.welchTest.cohensD, 4),
+        trueWelchPValue: trialOut.trueWelchTest.pValue,
+        elapsedMs: roundNum(performance.now() - t0, 1),
+      });
+    },
+  };
+
+  // ============================================================================
+  // Tool 5: mutate_causal_chain
+  // ============================================================================
+
+  const mutateCausalChainTool: McpToolRegistration = {
+    definition: {
+      name: "mutate_causal_chain",
+      description:
+        "Validate a parameter patch against a causal chain's schema and DAG acyclicity, run a scratch simulation (default N=20,000), and return linter diagnostics plus reality-check delta vs. baseline.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["chain_id", "param_patch"],
+        properties: {
+          chain_id: {
+            type: "string",
+            enum: chainRegistry.list().map((c) => c.id),
+            description: "Registered causal chain plugin ID.",
+          },
+          param_patch: {
+            type: "object",
+            additionalProperties: { type: ["number", "boolean", "string"] },
+            description: "Parameter overrides belonging to the specified causal chain.",
+          },
+          sample_size: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000,
+            description: "Optional scratch simulation population size N (default 20000).",
+          },
+          seed: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1000000000,
+            description: "Optional World PRNG seed (default 7 from baseline).",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Optional response verbosity ("compact" or "full", default "full").',
+          },
+        },
+      },
+    },
+    execute(args): McpCallToolResult {
+      const t0 = performance.now();
+      const issues = validateAllowedKeys(
+        args,
+        new Set(["chain_id", "param_patch", "sample_size", "seed", "detail"]),
+      );
+      const detail = checkDetailMode(args, issues);
+
+      const chainId = args.chain_id;
+      const availableChainIds = chainRegistry.list().map((c) => c.id);
+      const chain = typeof chainId === "string" ? chainRegistry.get(chainId) : undefined;
+      if (!chain) {
+        issues.push({
+          path: "chain_id",
+          code: "INVALID_OPTION",
+          message: `Unknown causal chain "${String(chainId)}". Valid chains: ${availableChainIds.join(", ")}.`,
+          severity: "error",
+        });
+      }
+
+      const patchRaw = args.param_patch;
+      if (!isPlainObject(patchRaw)) {
+        issues.push({
+          path: "param_patch",
+          code: "INVALID_TYPE",
+          message: "param_patch must be a plain object mapping chain parameter keys.",
+          severity: "error",
+        });
+      }
+
+      const sampleSize = checkOptionalInteger(args, "sample_size", 1, 1_000_000, issues) ?? 20_000;
+      const seed = checkOptionalInteger(args, "seed", 1, 1_000_000_000, issues);
+
+      const cycleReport = chainRegistry.detectCycles();
+      let chainOrder: string[] = [];
+      if (!cycleReport.hasCycle) {
+        chainOrder = chainRegistry.getOrdered().map((c) => c.id);
+      } else {
+        issues.push({
+          path: "chains",
+          code: "CHAIN_CYCLE",
+          message: "Circular dependency detected in causal chain DAG.",
+          severity: "error",
+        });
+      }
+
+      const baselineSettings = loadBaselineSettingsClone();
+      const candidateSettings = loadBaselineSettingsClone();
+      baselineSettings.world.p.N = sampleSize;
+      candidateSettings.world.p.N = sampleSize;
+      if (seed !== undefined) {
+        baselineSettings.world.p.seed = seed;
+        candidateSettings.world.p.seed = seed;
+      }
+
+      const warnings: ValidationIssue[] = [];
+      if (chain && isPlainObject(patchRaw)) {
+        const allowedKeys = new Set(chain.paramsSchema.map((d) => d.key));
+        if (chain.isCustom) {
+          const extPatch: Record<string, number | boolean | string> = {};
+          for (const [key, val] of Object.entries(patchRaw)) {
+            if (!allowedKeys.has(key)) {
+              issues.push({
+                path: `param_patch.${key}`,
+                code: "PARAM_NOT_IN_CHAIN",
+                message: `Parameter "${key}" is not owned by custom causal chain "${chain.id}".`,
+                severity: "error",
+              });
+              continue;
+            }
+            if (typeof val === "number" || typeof val === "boolean" || typeof val === "string") {
+              extPatch[key] = val;
+            }
+          }
+          candidateSettings.world.ext = {
+            ...(candidateSettings.world.ext ?? {}),
+            [chain.id]: extPatch,
+          };
+        } else {
+          const candParams = candidateSettings.world.p as unknown as Record<string, unknown>;
+          for (const [key, val] of Object.entries(patchRaw)) {
+            const isAllowedExpandedSwitch =
+              chain.id === "ad_cascade_expanded" && key === "ad" && val === false;
+            if (!allowedKeys.has(key) && !isAllowedExpandedSwitch) {
+              issues.push({
+                path: `param_patch.${key}`,
+                code: "PARAM_NOT_IN_CHAIN",
+                message: `Parameter "${key}" is not owned by causal chain "${chain.id}".`,
+                severity: "error",
+              });
+              continue;
+            }
+            candParams[key] = val;
+          }
+
+          if (
+            chain.id === "ad_cascade_expanded" &&
+            patchRaw.adx === true &&
+            patchRaw.ad === undefined &&
+            candidateSettings.world.p.ad
+          ) {
+            candidateSettings.world.p.ad = false;
+            warnings.push({
+              path: "p.ad",
+              code: "AUTO_SWITCHED_MUTUAL_EXCLUSION",
+              message:
+                "Automatically set ad=false when enabling adx=true on ad_cascade_expanded (mutually exclusive).",
+              severity: "warning",
+            });
+          }
+        }
+
+        const chainValIssues = chain.validate(candidateSettings.world.p, candidateSettings.world);
+        const allChainIssues = chainRegistry.validateAll(
+          candidateSettings.world.p,
+          candidateSettings.world,
+        );
+        const worldVal = validateWorldConfig(candidateSettings.world, chainRegistry);
+        issues.push(...chainValIssues, ...allChainIssues, ...worldVal.issues);
+      }
+
+      const dedupedIssues = deduplicateIssues([...issues, ...warnings]);
+      const errorCount = dedupedIssues.filter((i) => i.severity === "error").length;
+      const warningCount = dedupedIssues.filter((i) => i.severity === "warning").length;
+
+      const diagnostics = {
+        valid: errorCount === 0 && !cycleReport.hasCycle,
+        errorCount,
+        warningCount,
+        issues: dedupedIssues,
+        dag: {
+          hasCycle: cycleReport.hasCycle,
+          chainCycles: cycleReport.chainCycles,
+          variableCycles: cycleReport.variableCycles,
+          order: chainOrder,
+        },
+      };
+
+      if (!diagnostics.valid) {
+        return makeToolError({
+          ok: false,
+          chainId: typeof chainId === "string" ? chainId : String(chainId),
+          error:
+            dedupedIssues.find((i) => i.severity === "error")?.message ?? "Chain mutation invalid.",
+          diagnostics,
+        });
+      }
+
+      const baseWorld = runWorld(
+        baselineSettings.world,
+        baselineSettings.world.cohort,
+        baselineSettings.world.mortality,
+        { chainRegistry },
+      );
+      const baseScorecard = evaluateRealityChecks(baseWorld, baselineSettings.measure.ms, {
+        registry: realityCheckRegistry,
+      });
+      const candWorld = runWorld(
+        candidateSettings.world,
+        candidateSettings.world.cohort,
+        candidateSettings.world.mortality,
+        { chainRegistry },
+      );
+      const candScorecard = evaluateRealityChecks(candWorld, candidateSettings.measure.ms, {
+        registry: realityCheckRegistry,
+      });
+      const diff = diffScorecards(baseScorecard, candScorecard);
+
+      if (detail === "compact") {
+        return makeToolSuccess({
+          ok: true,
+          chainId: chain?.id ?? chainId,
+          sampleSize,
+          baselinePassCount: diff.baselinePassCount,
+          candidatePassCount: diff.candidatePassCount,
+          totalCount: candScorecard.totalCount,
+          hasRegressions: diff.hasRegressions,
+          summary: diff.summary,
+          changedChecks: diff.items
+            .filter(
+              (it) => it.regressed || it.improved || (it.absDelta !== null && it.absDelta > 0.05),
+            )
+            .map((it) => ({
+              id: it.id,
+              base: roundNum(it.baselineValue, 3),
+              cand: roundNum(it.candidateValue, 3),
+              delta: roundNum(it.delta, 3),
+              transition: it.transition,
+            })),
+          elapsedMs: roundNum(performance.now() - t0, 1),
+        });
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        chainId: chain?.id ?? chainId,
+        sampleSize,
+        seed: candidateSettings.world.p.seed,
+        diagnostics,
+        baselinePassCount: diff.baselinePassCount,
+        candidatePassCount: diff.candidatePassCount,
+        totalCount: candScorecard.totalCount,
+        hasRegressions: diff.hasRegressions,
+        summary: diff.summary,
+        regressions: diff.regressions.map((r) => ({
+          id: r.id,
+          baseline: roundNum(r.baselineValue, 4),
+          candidate: roundNum(r.candidateValue, 4),
+          delta: roundNum(r.delta, 4),
+          reason: r.reason,
+        })),
+        improvements: diff.improvements.map((im) => ({
+          id: im.id,
+          baseline: roundNum(im.baselineValue, 4),
+          candidate: roundNum(im.candidateValue, 4),
+          delta: roundNum(im.delta, 4),
+        })),
+        deltas: diff.items.map((item) => ({
+          id: item.id,
+          base: roundNum(item.baselineValue, 3),
+          cand: roundNum(item.candidateValue, 3),
+          delta: roundNum(item.delta, 3),
+          transition: item.transition,
+        })),
+        elapsedMs: roundNum(performance.now() - t0, 1),
+      });
+    },
+  };
+
+  // ============================================================================
+  // Tool 6: get_equations
+  // ============================================================================
+
+  const getEquationsTool: McpToolRegistration = {
+    definition: {
+      name: "get_equations",
+      description:
+        "Return live dynamically generated active model equations (describeWorldEquations) for the baseline or an optional validated WorldParams/ext patch.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          config_patch: {
+            type: "object",
+            description:
+              "Optional partial WorldParams/ext overrides to inspect resulting active equations.",
+          },
+          include_inactive: {
+            type: "boolean",
+            description:
+              "Optional. When true, includes disabled/inactive causal chain sections in `chains` (default false).",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Optional response verbosity ("compact" or "full", default "full").',
+          },
+        },
+      },
+    },
+    execute(args): McpCallToolResult {
+      const argIssues = validateAllowedKeys(
+        args,
+        new Set(["config_patch", "include_inactive", "detail"]),
+      );
+      const includeInactive = checkOptionalBoolean(args, "include_inactive", argIssues) ?? false;
+      const detail = checkDetailMode(args, argIssues);
+
+      const settings = loadBaselineSettingsClone();
+      const allIssues = applyWorldPatchToSettings(
+        settings,
+        args.config_patch,
+        undefined,
+        undefined,
+        argIssues,
+        chainRegistry,
+      );
+      const errors = allIssues.filter((i) => i.severity === "error");
+      if (errors.length > 0) {
+        return makeToolError({
+          ok: false,
+          error: errors[0]?.message ?? "Invalid config_patch for get_equations.",
+          issues: allIssues,
+        });
+      }
+
+      const eq = describeWorldEquations(settings.world, chainRegistry);
+      const activeChains = eq.chains.filter((c) => c.active).map((c) => c.id);
+      const inactiveChains = eq.chains.filter((c) => !c.active).map((c) => c.id);
+      const chains: Record<string, readonly string[]> = {};
+      for (const c of eq.chains) {
+        if (includeInactive || c.active) {
+          chains[c.id] = c.lines;
+        }
+      }
+
+      if (detail === "compact") {
+        return makeToolSuccess({
+          ok: true,
+          studyYear: eq.studyYear,
+          populationSize: eq.populationSize,
+          seed: eq.seed,
+          activeChains,
+          chains,
+        });
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        studyYear: eq.studyYear,
+        populationSize: eq.populationSize,
+        seed: eq.seed,
+        activeChains,
+        inactiveChains,
+        baseline: eq.baseline,
+        chains,
+        clinical: eq.clinical,
+        mortality: eq.mortality,
+      });
+    },
+  };
+
+  return [
+    getInvariantsTool,
+    runSimulationTool,
+    testSelectionFilterTool,
+    runInterventionTrialTool,
+    mutateCausalChainTool,
+    getEquationsTool,
+  ];
+}
+
+export const BCAS_MCP_TOOLS: readonly McpToolRegistration[] = createBcasMcpTools();

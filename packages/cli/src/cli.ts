@@ -19,6 +19,8 @@ import {
 } from "./commands.ts";
 import { CliConfigError, lintConfigFile, loadValidatedSettings } from "./config.ts";
 import { runInspect } from "./inspect.ts";
+import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
+import { runMockupCommand } from "./mockup.ts";
 import { formatScaffoldText, runScaffold } from "./scaffold.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
 
@@ -487,6 +489,9 @@ export async function runCliAsync(
             strict: { type: "boolean" },
             sweep: { type: "string" },
             sensitivity: { type: "string" },
+            save: { type: "string" },
+            draft: { type: "boolean" },
+            hypothesis: { type: "string" },
             json: { type: "boolean" },
             help: { type: "boolean", short: "h" },
           },
@@ -517,6 +522,87 @@ export async function runCliAsync(
           compact,
           sweep: parsed.values.sweep,
           sensitivity: sensOpt,
+          saveSlug: parsed.values.save,
+          draft: parsed.values.draft,
+          hypothesis: parsed.values.hypothesis,
+          workspace: ws,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "compare": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const runA = parsed.positionals[0];
+        const runB = parsed.positionals[1];
+        if (!runA || !runB || parsed.positionals.length > 2) {
+          throw new CliConfigError("Usage: bcas compare <runA|baseline> <runB>", 2);
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const out = runCompareCommand({ runA, runB, workspace: ws });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "promote-insight": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            title: { type: "string", short: "t" },
+            puzzle: { type: "boolean" },
+            notes: { type: "string" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const runRef = parsed.positionals[0];
+        if (!runRef || !parsed.values.title) {
+          throw new CliConfigError(
+            'Usage: bcas promote-insight <runId-or-slug> --title "..." [--puzzle] [--notes "..."]',
+            2,
+          );
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const out = runPromoteInsightCommand({
+          runRef,
+          title: parsed.values.title,
+          puzzle: parsed.values.puzzle,
+          notes: parsed.values.notes,
+          workspace: ws,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "mockup": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            out: { type: "string", short: "o" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const runRef = parsed.positionals[0];
+        if (!runRef) {
+          throw new CliConfigError("Usage: bcas mockup <runId-or-slug> [--out <dir>]", 2);
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const out = runMockupCommand({
+          runRef,
+          outDir: parsed.values.out,
           workspace: ws,
         });
         return emitOutcome(out, Boolean(parsed.values.json), io);

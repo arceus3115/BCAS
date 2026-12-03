@@ -5,14 +5,14 @@
  */
 
 import { createMcpServer, type JsonRpcResponse, type McpServer } from "./jsonrpc.ts";
-import { BCAS_MCP_TOOLS } from "./tools.ts";
+import { BCAS_MCP_TOOLS, type BcasMcpOptions, createBcasMcpTools } from "./tools.ts";
 
 export * from "./jsonrpc.ts";
 export * from "./tools.ts";
 
 /** Create an `McpServer` registered with all 6 canonical BCAS research tools. */
-export function createBcasMcpServer(): McpServer {
-  return createMcpServer(BCAS_MCP_TOOLS);
+export function createBcasMcpServer(options?: BcasMcpOptions): McpServer {
+  return createMcpServer(options ? createBcasMcpTools(options) : BCAS_MCP_TOOLS);
 }
 
 const DEFAULT_SERVER = createBcasMcpServer();

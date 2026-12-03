@@ -6,7 +6,13 @@ import { resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { REALITY_CHECK_SPECS } from "@bcas/core";
+import {
+  createDefaultChainRegistry,
+  createDefaultRealityCheckRegistry,
+  defineCausalChain,
+  defineRealityCheck,
+  REALITY_CHECK_SPECS,
+} from "@bcas/core";
 import {
   attachStdioTransport,
   BCAS_MCP_TOOLS,
@@ -666,5 +672,105 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       const binCode = await binClient.close();
       assert.equal(binCode, 0);
     }
+  });
+
+  it("supports detail=compact responses and custom lab chain/check registry injection", () => {
+    const customChain = defineCausalChain({
+      id: "mcp_custom_chain",
+      label: "MCP Custom Chain",
+      dependsOn: ["aging"],
+      paramsSchema: [
+        {
+          key: "shift",
+          label: "Annual memory shift",
+          type: "number",
+          group: "mcp_custom_chain",
+          default: -0.01,
+          min: -0.2,
+          max: 0.2,
+          unit: "SD/yr",
+          basis: "exploratory",
+          description: "Test custom shift",
+        },
+      ],
+      hooks: {
+        stepYear(state, delta) {
+          if (state.age >= 60) delta.dMem = Number(state.extParams.shift ?? -0.01);
+        },
+      },
+      describeEquations: () => ["dMem/yr = ext.shift (age >= 60)"],
+    });
+
+    const customCheck = defineRealityCheck({
+      id: "mcp_custom_check",
+      label: "MCP Custom Check",
+      cohort: "Living",
+      target: "0 to 100%",
+      min: 0,
+      max: 100,
+      reference: 50,
+      unit: "%",
+      source: "Synthetic MCP test",
+      basis: "exploratory",
+      evaluate: (w) => ({ value: w.count > 0 ? 50 : null, sampleSize: w.count }),
+    });
+
+    const server = createBcasMcpServer({
+      chainRegistry: createDefaultChainRegistry().register(customChain),
+      realityCheckRegistry: createDefaultRealityCheckRegistry().register(customCheck),
+    });
+
+    const compactInv = handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: { name: "get_invariants", arguments: { detail: "compact" } },
+      },
+      server,
+    );
+    assert.ok(compactInv && "result" in compactInv);
+    const invPayload = extractToolPayload(compactInv as unknown as JsonRpcResultEnvelope).payload;
+    assert.equal(invPayload.ok, true);
+    assert.ok(Array.isArray(invPayload.checks) && invPayload.checks.length === 13);
+    assert.equal(invPayload.insights, undefined);
+
+    const compactMut = handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: {
+          name: "mutate_causal_chain",
+          arguments: {
+            chain_id: "mcp_custom_chain",
+            param_patch: { shift: -0.05 },
+            sample_size: 1000,
+            detail: "compact",
+          },
+        },
+      },
+      server,
+    );
+    assert.ok(compactMut && "result" in compactMut);
+    const mutPayload = extractToolPayload(compactMut as unknown as JsonRpcResultEnvelope).payload;
+    assert.equal(mutPayload.ok, true);
+    assert.equal(mutPayload.totalCount, 13);
+    assert.equal(mutPayload.deltas, undefined);
+
+    const compactEq = handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 103,
+        method: "tools/call",
+        params: { name: "get_equations", arguments: { detail: "compact" } },
+      },
+      server,
+    );
+    assert.ok(compactEq && "result" in compactEq);
+    const eqPayload = extractToolPayload(compactEq as unknown as JsonRpcResultEnvelope).payload;
+    assert.equal(eqPayload.ok, true);
+    assert.ok((eqPayload.activeChains as string[]).includes("mcp_custom_chain"));
+    assert.equal(eqPayload.mortality, undefined);
   });
 });
