@@ -21,6 +21,7 @@ import {
   type WorldState,
 } from "@bcas/core";
 import { CliConfigError, loadDiffBaseline, loadValidatedSettings } from "./config.ts";
+import { assertSaveVerificationGate, saveCheckRunToLedger } from "./ledger.ts";
 import type { LoadedWorkspace } from "./workspace.ts";
 
 export interface LowDenominatorWarning {
@@ -78,6 +79,9 @@ export interface CheckCommandOptions {
   readonly sweep?: string | undefined;
   readonly sensitivity?: string | boolean | undefined;
   readonly workspace?: LoadedWorkspace | undefined;
+  readonly saveSlug?: string | undefined;
+  readonly draft?: boolean | undefined;
+  readonly hypothesis?: string | undefined;
 }
 
 export interface CheckCommandOutput {
@@ -116,6 +120,13 @@ export interface CheckCommandOutput {
     readonly checks: readonly string[];
   };
   readonly settings: SettingsDocument;
+  readonly savedRun?:
+    | {
+        readonly runId: string;
+        readonly runsJsonlPath: string;
+        readonly runArtifactPath: string;
+      }
+    | undefined;
 }
 
 function valuesMatch(a: number | undefined, b: number | undefined): boolean {
@@ -473,6 +484,13 @@ export function runCheckCommand(options: CheckCommandOptions = {}): {
   readonly text: string;
   readonly data: CheckCommandOutput;
 } {
+  assertSaveVerificationGate({
+    saveSlug: options.saveSlug,
+    fast: options.fast,
+    populationN: options.populationN,
+    draft: options.draft,
+  });
+
   const ws = options.workspace;
   const loaded = loadValidatedSettings(options.configPath, {
     ...(ws ? { chainRegistry: ws.chainRegistry, stageRegistry: ws.stageRegistry } : {}),
@@ -495,7 +513,7 @@ export function runCheckCommand(options: CheckCommandOptions = {}): {
     }
     resolvedN = options.populationN;
     mode = resolvedN >= 100_000 ? "verified_full" : "fast_draft";
-  } else if (options.full) {
+  } else if (options.full || (options.saveSlug && !options.fast)) {
     resolvedN = 120_000;
     mode = "verified_full";
   } else if (options.fast || ws?.config.defaultMode === "fast") {
@@ -667,9 +685,27 @@ export function runCheckCommand(options: CheckCommandOptions = {}): {
     settings,
   };
 
+  let finalData = data;
+  if (options.saveSlug) {
+    const saved = saveCheckRunToLedger(data, {
+      slug: options.saveSlug,
+      hypothesis: options.hypothesis,
+      workspace: ws,
+    });
+    finalData = {
+      ...data,
+      savedRun: {
+        runId: saved.runId,
+        runsJsonlPath: saved.runsJsonlPath,
+        runArtifactPath: saved.runArtifactPath,
+      },
+    };
+    lines.push(`Saved ledger run: ${saved.runId} -> ${saved.runArtifactPath}`);
+  }
+
   return {
     exitCode: ok ? 0 : 1,
     text: `${lines.join("\n")}\n`,
-    data,
+    data: finalData,
   };
 }
