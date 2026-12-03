@@ -87,15 +87,23 @@ export function hashSeed(a: number, b: number, c: number): number {
 }
 
 /**
+ * Precompute the `(seed, streamId, personId)` hash prefix so hot loops stepping across
+ * `index` avoid re-mixing the first three coordinates while remaining bit-identical to `hashU32`.
+ */
+export function prepareStreamPersonBase(seed: number, streamId: number, personId: number): number {
+  let h = mix32((seed >>> 0) ^ 0x9e3779b9);
+  h = mix32(h ^ (((streamId >>> 0) + 0x85ebca6b) >>> 0));
+  h = mix32(h ^ (((personId >>> 0) + 0xc2b2ae35) >>> 0));
+  return h >>> 0;
+}
+
+/**
  * Compute a stateless, uniformly distributed 32-bit unsigned integer from a
  * `(seed, streamId, personId, index)` coordinate tuple.
  */
 export function hashU32(seed: number, streamId: number, personId: number, index = 0): number {
-  let h = mix32((seed >>> 0) ^ 0x9e3779b9);
-  h = mix32(h ^ (((streamId >>> 0) + 0x85ebca6b) >>> 0));
-  h = mix32(h ^ (((personId >>> 0) + 0xc2b2ae35) >>> 0));
-  h = mix32(h ^ (((index >>> 0) + 0x27d4eb2f) >>> 0));
-  return h >>> 0;
+  const h = prepareStreamPersonBase(seed, streamId, personId);
+  return mix32(h ^ (((index >>> 0) + 0x27d4eb2f) >>> 0));
 }
 
 /** Map a sub-channel tag to an independent 32-bit draw without colliding with `hashU32`. */
@@ -115,6 +123,17 @@ function hashU32Sub(
  */
 export function uniform01(seed: number, streamId: number, personId: number, index = 0): number {
   return hashU32(seed, streamId, personId, index) / U32_RANGE;
+}
+
+/**
+ * Deterministic standard normal `N(0, 1)` variate from a precomputed `prepareStreamPersonBase`
+ * prefix, bit-identical to `normal01(seed, streamId, personId, index)`.
+ */
+export function normal01FromBase(personBase: number, index = 0): number {
+  const base = mix32(personBase ^ (((index >>> 0) + 0x27d4eb2f) >>> 0));
+  const u1 = (mix32(base ^ 0x517cc1b7) + 0.5) / U32_RANGE;
+  const u2 = (mix32(base ^ 0x94d049bb) + 0.5) / U32_RANGE;
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(TWO_PI * u2);
 }
 
 /**

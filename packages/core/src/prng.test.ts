@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { exponential, hashU32, normal01, StreamId, uniform01 } from "./prng.ts";
+import {
+  exponential,
+  hashU32,
+  normal01,
+  normal01FromBase,
+  prepareStreamPersonBase,
+  StreamId,
+  uniform01,
+} from "./prng.ts";
 
 describe("@bcas/core stateless counter-based PRNG", () => {
   it("defines unique StreamId values", () => {
@@ -97,6 +105,12 @@ describe("@bcas/core stateless counter-based PRNG", () => {
     }
     const lag1Corr = crossSum / m;
     assert.ok(Math.abs(lag1Corr) < 0.03, `Adjacent index correlation too high: ${lag1Corr}`);
+
+    // Precomputed stream-person base matches normal01 bit-for-bit
+    const base = prepareStreamPersonBase(7, StreamId.PERSONAL_DRIFT, 12345);
+    for (const idx of [140, 340, 540, 740, 940]) {
+      assert.equal(normal01FromBase(base, idx), normal01(7, StreamId.PERSONAL_DRIFT, 12345, idx));
+    }
   });
 
   it("exponential matches Exp(rate) mean/std and validates rate > 0", () => {

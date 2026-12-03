@@ -75,6 +75,14 @@ export interface AdultYearMortalityStep {
   readonly enteredTerminalPhase: boolean;
 }
 
+export interface AdultYearMortalityMutableStep {
+  baseHazard: number;
+  hazard: number;
+  terminalOnsetAge: number;
+  nextTerminalCumulativeHazard: number;
+  enteredTerminalPhase: boolean;
+}
+
 export interface PeriodLifeTableRow {
   readonly age: number;
   readonly nAtRisk: number;
@@ -286,73 +294,120 @@ export function evaluateChildhoodMortality(
 }
 
 /**
- * Evaluate one adult year `[age, age + 1)` hazard including Gompertz aging, background hazard,
- * vascular risk, Odense CDR dementia multiplier, rare-variant surcharge, and Weibull terminal phase.
+ * Allocation-free scalar Odense CDR-stage hazard multiplier lookup for hot simulation loops.
  */
-export function stepAdultYearMortality(input: AdultYearMortalityInput): AdultYearMortalityStep {
-  const d = input.derivatives;
-  const cvF = input.vascularCvFactor ?? 1;
-  const metsMult = input.hasVascularRisk ? (cvF === 1 ? d.hrMets : d.hrMets ** cvF) : 1;
-  const demMult = input.hasDementia
-    ? getCdrMortalityMultiplier(input.cdrSb, {
-        demHR: d.hrDem,
-        demHR1: d.hrDem1,
-        demHR2: d.hrDem2,
-        demHR3: d.hrDem3,
-      })
-    : 1;
-  const gompVal = d.gomp[input.age] ?? 0;
-  const baseHazard =
-    gompVal * input.fixedHr * metsMult * demMult +
-    d.backgroundHazard +
-    (input.hasDementia && input.hasRareVariant ? d.rareVariantMortality : 0);
+export function getCdrMortalityMultiplierScalar(
+  cdrSb: number,
+  demHr0_5: number,
+  demHr1: number,
+  demHr2: number,
+  demHr3: number,
+): number {
+  if (cdrSb > 15.5) return demHr3;
+  if (cdrSb > 9) return demHr2;
+  if (cdrSb > 4) return demHr1;
+  return demHr0_5;
+}
 
-  if (!d.termOn || input.age < ADULT_ANCHOR_AGE) {
-    return {
-      baseHazard,
-      hazard: baseHazard,
-      terminalOnsetAge: input.terminalOnsetAge ?? Number.NaN,
-      nextTerminalCumulativeHazard: input.terminalCumulativeHazard ?? 0,
-      enteredTerminalPhase: false,
-    };
+/**
+ * Allocation-free adult year `[age, age + 1)` hazard step writing into a caller-owned
+ * `AdultYearMortalityMutableStep` buffer.
+ */
+export function stepAdultYearMortalityInto(
+  out: AdultYearMortalityMutableStep,
+  age: number,
+  fixedHr: number,
+  hasVascularRisk: boolean,
+  vascularCvFactor: number,
+  hasDementia: boolean,
+  cdrSb: number,
+  hasRareVariant: boolean,
+  d: MortalityDerivatives,
+  prevTmOn: number,
+  ht: number,
+  terminalFixed: boolean,
+  eTerm: number,
+): void {
+  const metsMult = hasVascularRisk
+    ? vascularCvFactor === 1
+      ? d.hrMets
+      : d.hrMets ** vascularCvFactor
+    : 1;
+  const demMult = hasDementia
+    ? getCdrMortalityMultiplierScalar(cdrSb, d.hrDem, d.hrDem1, d.hrDem2, d.hrDem3)
+    : 1;
+  const gompVal = d.gomp[age] ?? 0;
+  const baseHazard =
+    gompVal * fixedHr * metsMult * demMult +
+    d.backgroundHazard +
+    (hasDementia && hasRareVariant ? d.rareVariantMortality : 0);
+
+  out.baseHazard = baseHazard;
+
+  if (!d.termOn || age < ADULT_ANCHOR_AGE) {
+    out.hazard = baseHazard;
+    out.terminalOnsetAge = prevTmOn;
+    out.nextTerminalCumulativeHazard = ht;
+    out.enteredTerminalPhase = false;
+    return;
   }
 
-  const prevTmOn = input.terminalOnsetAge ?? Number.NaN;
-  if (Number.isFinite(prevTmOn) && input.age >= prevTmOn) {
-    const s0 = (input.age - prevTmOn) / d.tScl;
-    const s1 = (input.age + 1 - prevTmOn) / d.tScl;
-    const hazard = baseHazard * (1 - d.tShare) + (s1 * s1 * s1 - s0 * s0 * s0);
-    return {
-      baseHazard,
-      hazard,
-      terminalOnsetAge: prevTmOn,
-      nextTerminalCumulativeHazard: input.terminalCumulativeHazard ?? 0,
-      enteredTerminalPhase: false,
-    };
+  if (Number.isFinite(prevTmOn) && age >= prevTmOn) {
+    const s0 = (age - prevTmOn) / d.tScl;
+    const s1 = (age + 1 - prevTmOn) / d.tScl;
+    out.hazard = baseHazard * (1 - d.tShare) + (s1 * s1 * s1 - s0 * s0 * s0);
+    out.terminalOnsetAge = prevTmOn;
+    out.nextTerminalCumulativeHazard = ht;
+    out.enteredTerminalPhase = false;
+    return;
   }
 
   const rT = baseHazard * d.tShare * d.tLead;
   const muS = baseHazard * (1 - d.tShare);
-  const ht = input.terminalCumulativeHazard ?? 0;
-  if (!input.terminalFixed && input.eTerm !== undefined && rT > 0 && ht + rT >= input.eTerm) {
-    const enteredAge = input.age + (input.eTerm - ht) / rT;
-    const s1 = (input.age + 1 - enteredAge) / d.tScl;
-    return {
-      baseHazard,
-      hazard: muS + s1 * s1 * s1,
-      terminalOnsetAge: enteredAge,
-      nextTerminalCumulativeHazard: ht,
-      enteredTerminalPhase: true,
-    };
+  if (!terminalFixed && Number.isFinite(eTerm) && rT > 0 && ht + rT >= eTerm) {
+    const enteredAge = age + (eTerm - ht) / rT;
+    const s1 = (age + 1 - enteredAge) / d.tScl;
+    out.hazard = muS + s1 * s1 * s1;
+    out.terminalOnsetAge = enteredAge;
+    out.nextTerminalCumulativeHazard = ht;
+    out.enteredTerminalPhase = true;
+    return;
   }
 
-  return {
-    baseHazard,
-    hazard: muS,
-    terminalOnsetAge: prevTmOn,
-    nextTerminalCumulativeHazard: ht + rT,
+  out.hazard = muS;
+  out.terminalOnsetAge = prevTmOn;
+  out.nextTerminalCumulativeHazard = ht + rT;
+  out.enteredTerminalPhase = false;
+}
+
+/**
+ * Evaluate one adult year `[age, age + 1)` hazard including Gompertz aging, background hazard,
+ * vascular risk, Odense CDR dementia multiplier, rare-variant surcharge, and Weibull terminal phase.
+ */
+export function stepAdultYearMortality(input: AdultYearMortalityInput): AdultYearMortalityStep {
+  const out: AdultYearMortalityMutableStep = {
+    baseHazard: 0,
+    hazard: 0,
+    terminalOnsetAge: Number.NaN,
+    nextTerminalCumulativeHazard: 0,
     enteredTerminalPhase: false,
   };
+  stepAdultYearMortalityInto(
+    out,
+    input.age,
+    input.fixedHr,
+    input.hasVascularRisk,
+    input.vascularCvFactor ?? 1,
+    input.hasDementia,
+    input.cdrSb,
+    input.hasRareVariant,
+    input.derivatives,
+    input.terminalOnsetAge ?? Number.NaN,
+    input.terminalCumulativeHazard ?? 0,
+    Boolean(input.terminalFixed),
+    input.eTerm ?? Number.NaN,
+  );
+  return out;
 }
 
 /**
