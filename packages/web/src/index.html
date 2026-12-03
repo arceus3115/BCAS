@@ -39,7 +39,6 @@
     <nav class="pipeline-rail-nav" aria-label="Study pipeline navigation">
       <div id="pipeline-rail-tablist" class="pipeline-rail" role="tablist" aria-label="Simulator pipeline stages and diagnostics">
         <button type="button" role="tab" id="tab-world" class="rail-stage" aria-selected="true" tabindex="0" data-stage="world">
-          <span class="rail-step-num">1</span>
           <span id="rail-icon-world" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">World</span>
@@ -49,7 +48,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-enroll" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="enroll">
-          <span class="rail-step-num">2</span>
           <span id="rail-icon-enroll" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Enrollment</span>
@@ -59,7 +57,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-select" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="select">
-          <span class="rail-step-num">3</span>
           <span id="rail-icon-select" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Selection</span>
@@ -69,7 +66,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-measure" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="measure">
-          <span class="rail-step-num">4</span>
           <span id="rail-icon-measure" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Measurement</span>
@@ -79,7 +75,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-analysis" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="analysis">
-          <span class="rail-step-num">5</span>
           <span id="rail-icon-analysis" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Analysis</span>
@@ -89,7 +84,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-follow" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="follow">
-          <span class="rail-step-num">6</span>
           <span id="rail-icon-follow" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Follow-up</span>
@@ -99,7 +93,6 @@
         <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
         <button type="button" role="tab" id="tab-interv" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="interv">
-          <span class="rail-step-num">7</span>
           <span id="rail-icon-interv" class="rail-icon-wrap" aria-hidden="true"></span>
           <span class="rail-meta">
             <span class="rail-title">Intervention</span>
@@ -145,15 +138,21 @@
     <!-- Left Settings Inspector (Game-style stage-scoped parameter cockpit) -->
     <aside id="inspector-pane" class="inspector-pane" aria-label="Simulator settings inspector">
       <div class="inspector-header">
-        <fieldset class="scope-switch">
-          <legend class="visually-hidden">Parameter scope</legend>
-          <button type="button" id="scope-btn-world" class="scope-btn" aria-pressed="true">World Rules</button>
-          <button type="button" id="scope-btn-study" class="scope-btn" aria-pressed="false">Study Pipeline</button>
-        </fieldset>
+        <div class="inspector-top-row">
+          <fieldset class="scope-switch">
+            <legend class="visually-hidden">Parameter scope</legend>
+            <button type="button" id="scope-btn-world" class="scope-btn" aria-pressed="true">World Rules</button>
+            <button type="button" id="scope-btn-study" class="scope-btn" aria-pressed="false">Study Pipeline</button>
+          </fieldset>
+          <label class="edited-toggle inspector-follow-toggle" title="Auto-switch sidebar controls to match the active top tab">
+            <input type="checkbox" id="inspector-follow-tab" checked>
+            <span>Follow tab</span>
+          </label>
+        </div>
 
         <div class="inspector-search-row">
-          <label for="param-filter" class="visually-hidden">Filter parameters</label>
-          <input type="search" id="param-filter" placeholder="Search parameter, key, or citation...">
+          <label for="param-filter" class="visually-hidden">Filter parameters across all stages</label>
+          <input type="search" id="param-filter" placeholder="Search all World &amp; Study settings...">
           <label class="edited-toggle">
             <input type="checkbox" id="filter-edited-only">
             <span>Edited</span>
@@ -164,6 +163,7 @@
         </div>
 
         <fieldset id="inspector-category-bar" class="category-pills" aria-label="Parameter category filter"></fieldset>
+        <div id="inspector-scope-hint" class="inspector-scope-hint" hidden></div>
       </div>
 
       <div class="inspector-scroll">
@@ -231,7 +231,7 @@
               <div class="spag-legend">
                 <span><i class="spag-swatch spag-swatch-mean"></i>Population mean</span>
                 <span><i class="spag-swatch spag-swatch-band"></i>10th–90th percentile</span>
-                <span><i class="spag-swatch spag-swatch-sy"></i>Age 80–89 study band</span>
+                <span><i class="spag-swatch spag-swatch-sy"></i>Age 80&ndash;89 benchmark band (SD-at-85 anchor)</span>
                 <span><i class="spag-swatch spag-swatch-ctx"></i>Pre-dementia</span>
                 <span><i class="spag-swatch spag-swatch-dem"></i>Post-dementia</span>
                 <span><i class="spag-swatch spag-swatch-hl"></i>Highlighted cohort</span>
