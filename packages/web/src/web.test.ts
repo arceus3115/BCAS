@@ -1,0 +1,377 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  createDefaultSettings,
+  DROPOUT_PARAM_DEFS,
+  MEASUREMENT_PARAM_DEFS,
+  type RealityCheckScorecard,
+  WORLD_PARAM_DEFS,
+} from "@bcas/core";
+import ts from "typescript";
+import { buildWeb } from "../scripts/build.ts";
+import { handleStaticHttpRequest } from "../scripts/serve.ts";
+import {
+  createWorkerSessionState,
+  type EvaluateLifePayload,
+  exportSettingsToJsonText,
+  getMeasurementControlSections,
+  getStageControlSections,
+  getWorldControlSections,
+  handleWorkerRequest,
+  loadSettingsFromJsonText,
+  normalizeInsightsDocument,
+  type RunPipelinePayload,
+  type RunWorldPayload,
+  renderLifeTrajectorySvg,
+  renderPipelineSummarySvg,
+  renderRealityChecksChartSvg,
+  setWorldParamValue,
+} from "./index.ts";
+
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(TEST_DIR, "../../..");
+
+function collectJsPaths(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectJsPaths(full, out);
+    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(full);
+  }
+  return out;
+}
+
+describe("@bcas/web worker core, state, SVG generators, and zero-bundler build", () => {
+  it("groups all WORLD_PARAM_DEFS, MEASUREMENT_PARAM_DEFS, DROPOUT_PARAM_DEFS, and stage schemas", () => {
+    const worldSections = getWorldControlSections();
+    const seenWorldKeys = new Set<string>();
+    for (const sec of worldSections) {
+      for (const grp of sec.groups) {
+        for (const def of grp.params) {
+          assert.equal(
+            seenWorldKeys.has(def.key),
+            false,
+            `Duplicate world key in UI sections: ${def.key}`,
+          );
+          seenWorldKeys.add(def.key);
+        }
+      }
+    }
+    assert.equal(seenWorldKeys.size, WORLD_PARAM_DEFS.length);
+    for (const def of WORLD_PARAM_DEFS) {
+      assert.equal(seenWorldKeys.has(def.key), true, `Missing world key: ${def.key}`);
+    }
+
+    const measSections = getMeasurementControlSections();
+    let measCount = 0;
+    for (const defs of measSections.byPhenotype.values()) {
+      measCount += defs.length;
+    }
+    assert.equal(measCount, MEASUREMENT_PARAM_DEFS.length);
+    assert.equal(measSections.dropout.length, DROPOUT_PARAM_DEFS.length);
+
+    const stageSections = getStageControlSections();
+    assert.deepEqual(
+      stageSections.map((s) => s.stageId),
+      ["enrollment", "selection", "analysis", "followup", "intervention"],
+    );
+
+    const settings = createDefaultSettings();
+    assert.equal(settings.world.p.ad, true);
+    assert.equal(settings.world.p.adx, false);
+    setWorldParamValue(settings, "adx", true);
+    assert.equal(settings.world.p.adx, true);
+    assert.equal(settings.world.p.ad, false);
+    setWorldParamValue(settings, "ad", true);
+    assert.equal(settings.world.p.ad, true);
+    assert.equal(settings.world.p.adx, false);
+  });
+
+  it("round-trips versioned JSON settings, migrates legacy v14, and normalizes insights.json", () => {
+    const settings = createDefaultSettings();
+    settings.world.p.seed = 42;
+    settings.world.p.N = 15000;
+    settings.measure.ms.mem.err = 0.55;
+    settings.enroll.rec = "clinic";
+    settings.interv.kind = "amy";
+
+    const json = exportSettingsToJsonText(settings);
+    const parsed = loadSettingsFromJsonText(json);
+    assert.equal(parsed.validation.valid, true);
+    assert.equal(parsed.settings.v, 19);
+    assert.equal(parsed.settings.world.p.seed, 42);
+    assert.equal(parsed.settings.world.p.N, 15000);
+    assert.equal(parsed.settings.measure.ms.mem.err, 0.55);
+    assert.equal(parsed.settings.enroll.rec, "clinic");
+    assert.equal(parsed.settings.interv.kind, "amy");
+
+    const legacyV14 = JSON.stringify({
+      kind: "settings",
+      v: 14,
+      world: { p: { seed: 9, N: 5000, ad: true, adx: false } },
+    });
+    const migrated = loadSettingsFromJsonText(legacyV14);
+    assert.equal(migrated.validation.valid, true);
+    assert.equal(migrated.sourceVersion, 14);
+    assert.equal(migrated.settings.v, 19);
+    assert.equal(migrated.settings.world.p.seed, 9);
+
+    const insightsRaw: unknown = JSON.parse(
+      readFileSync(join(REPO_ROOT, "configs", "insights.json"), "utf8"),
+    );
+    const insights = normalizeInsightsDocument(insightsRaw);
+    assert.equal(insights.entries.length, 11);
+    assert.ok((insights.entries[0]?.paragraphs.length ?? 0) >= 1);
+  });
+
+  it("handles worker requests (getEquations, runWorld, evaluateLife, runPipeline, exportCsv) and renders pure SVGs", () => {
+    const state = createWorkerSessionState();
+    const settings = createDefaultSettings();
+    settings.world.p.N = 2000;
+    settings.select.q.random = { ...(settings.select.q.random ?? {}), n: 150 };
+    settings.select.q.super = { ...(settings.select.q.super ?? {}), n: 120 };
+
+    // 1. Live equations reflect edits before runWorld
+    const eqRes = handleWorkerRequest(
+      { id: 1, type: "getEquations", world: settings.world },
+      state,
+    );
+    assert.equal(eqRes.type, "result");
+    if (eqRes.type === "result" && eqRes.action === "getEquations") {
+      assert.ok(eqRes.data.allLines.length > 10);
+      assert.ok(eqRes.data.text.includes("N=2,000"));
+    }
+
+    // 2. evaluateLife before runWorld returns clean error
+    const preLifeErr = handleWorkerRequest({ id: 2, type: "evaluateLife", personId: 0 }, state);
+    assert.equal(preLifeErr.type, "error");
+
+    // 3. runWorld
+    const worldRes = handleWorkerRequest({ id: 3, type: "runWorld", settings }, state);
+    assert.equal(worldRes.type, "result");
+    if (worldRes.type !== "result" || worldRes.action !== "runWorld") {
+      assert.fail("Expected runWorld result");
+    }
+    const worldData: RunWorldPayload = worldRes.data;
+    assert.equal(worldData.overview.count, 2000);
+    assert.equal(worldData.scorecard.totalCount, 12);
+    assert.ok(worldData.defaultLife.points.length > 0);
+
+    // 4. evaluateLife on specific person & out-of-bounds error
+    const lifeRes = handleWorkerRequest(
+      { id: 4, type: "evaluateLife", personId: worldData.defaultLife.personId },
+      state,
+    );
+    assert.equal(lifeRes.type, "result");
+    if (lifeRes.type !== "result" || lifeRes.action !== "evaluateLife") {
+      assert.fail("Expected evaluateLife result");
+    }
+    const lifeData: EvaluateLifePayload = lifeRes.data;
+    assert.equal(lifeData.personId, worldData.defaultLife.personId);
+    assert.ok(lifeData.points.length > 0);
+
+    const badLife = handleWorkerRequest({ id: 5, type: "evaluateLife", personId: 999999 }, state);
+    assert.equal(badLife.type, "error");
+
+    // 5. runPipeline (reuses cached world in session state)
+    const pipeRes = handleWorkerRequest(
+      { id: 6, type: "runPipeline", settings, selectionPreset: "random" },
+      state,
+    );
+    assert.equal(pipeRes.type, "result");
+    if (pipeRes.type !== "result" || pipeRes.action !== "runPipeline") {
+      assert.fail("Expected runPipeline result");
+    }
+    const pipeData: RunPipelinePayload = pipeRes.data;
+    assert.ok(pipeData.enrollment.enrolledCount > 0);
+    assert.ok(pipeData.selection.selectedCount > 0);
+    assert.ok(pipeData.followup.meanByVisit.length >= 2);
+    assert.ok(pipeData.intervention.meanByVisit.length >= 2);
+
+    // 6. exportCsv
+    const csvRes = handleWorkerRequest(
+      { id: 7, type: "exportCsv", settings, selectionPreset: "random" },
+      state,
+    );
+    assert.equal(csvRes.type, "result");
+    if (csvRes.type !== "result" || csvRes.action !== "exportCsv") {
+      assert.fail("Expected exportCsv result");
+    }
+    assert.ok(csvRes.data.rowCounts.studyyear > 0);
+    assert.ok(csvRes.data.rowCounts.visits > 0);
+    assert.ok(csvRes.data.studyyearCsv.includes("person_id"));
+    assert.ok(csvRes.data.visitsCsv.includes("visit_index"));
+    assert.ok(csvRes.data.dictionaryCsv.includes("truth_basis"));
+
+    // 7. SVG chart generators + XML escaping
+    const checksSvg = renderRealityChecksChartSvg(worldData.scorecard);
+    assert.ok(checksSvg.startsWith("<svg "));
+    assert.ok(checksSvg.endsWith("</svg>"));
+    assert.ok(checksSvg.includes("Empirical Reality Checks Interval Chart"));
+
+    const escapedScorecard: RealityCheckScorecard = {
+      ...worldData.scorecard,
+      checks: worldData.scorecard.checks.map((c, idx) =>
+        idx === 0 ? { ...c, label: "Check <1> & \"Test\" 'Quote'" } : c,
+      ),
+    };
+    const escapedChecksSvg = renderRealityChecksChartSvg(escapedScorecard);
+    assert.ok(
+      escapedChecksSvg.includes("Check &lt;1&gt; &amp; &quot;Test&quot; &apos;Quote&apos;"),
+    );
+
+    const syntheticLife: EvaluateLifePayload = {
+      ...lifeData,
+      markers: [
+        { kind: "amyloid", label: "Aβ+", age: 62 },
+        { kind: "tau", label: "tau+", age: 74 },
+        { kind: "mci", label: "MCI", age: 77 },
+        { kind: "dementia", label: "Dementia", age: 81 },
+        { kind: "terminal", label: "Terminal", age: 83 },
+        { kind: "death", label: "Death", age: 85 },
+      ],
+    };
+    const lifeSvg = renderLifeTrajectorySvg(syntheticLife);
+    assert.ok(lifeSvg.startsWith("<svg "));
+    assert.ok(lifeSvg.includes("<polyline "));
+    assert.ok(lifeSvg.includes("Aβ+ 62.0y"));
+    assert.ok(lifeSvg.includes("tau+ 74.0y"));
+    assert.ok(lifeSvg.includes("Dementia 81.0y"));
+    assert.ok(lifeSvg.includes("Death 85.0y"));
+
+    for (const view of ["analysis", "followup", "intervention"] as const) {
+      const pipeSvg = renderPipelineSummarySvg(pipeData, view);
+      assert.ok(pipeSvg.startsWith("<svg "));
+      assert.ok(pipeSvg.endsWith("</svg>"));
+    }
+  });
+
+  it("builds zero-bundler browser ESM output with zero @bcas/* or .ts imports and serves statically", async () => {
+    const tmpOut = mkdtempSync(join(tmpdir(), "bcas-web-dist-"));
+    try {
+      const result = buildWeb({ repoRoot: REPO_ROOT, outDir: tmpOut, quiet: true });
+      assert.ok(result.emittedJsFiles.length >= 25);
+
+      const requiredFiles = [
+        join(tmpOut, "web", "index.html"),
+        join(tmpOut, "web", "styles.css"),
+        join(tmpOut, "web", "app.js"),
+        join(tmpOut, "web", "worker.js"),
+        join(tmpOut, "core", "index.js"),
+        join(tmpOut, "stages", "index.js"),
+        join(tmpOut, "configs", "v104-baseline.json"),
+        join(tmpOut, "configs", "insights.json"),
+      ];
+      for (const f of requiredFiles) {
+        assert.equal(existsSync(f), true, `Expected built file to exist: ${f}`);
+      }
+
+      const jsFiles = collectJsPaths(tmpOut);
+      for (const jsFile of jsFiles) {
+        const content = readFileSync(jsFile, "utf8");
+        const info = ts.preProcessFile(content, true, true);
+        for (const imp of info.importedFiles) {
+          assert.equal(
+            imp.fileName.startsWith("@bcas/"),
+            false,
+            `Unexpected bare @bcas import "${imp.fileName}" in ${jsFile}`,
+          );
+          assert.equal(
+            imp.fileName.endsWith(".ts"),
+            false,
+            `Unexpected .ts import "${imp.fileName}" in ${jsFile}`,
+          );
+        }
+      }
+
+      const appJs = readFileSync(join(tmpOut, "web", "app.js"), "utf8");
+      assert.ok(appJs.includes("../core/index.js"));
+      assert.ok(appJs.includes("./state.js"));
+      assert.ok(appJs.includes("./worker.js"));
+
+      const stateJs = readFileSync(join(tmpOut, "web", "state.js"), "utf8");
+      assert.ok(stateJs.includes("../core/index.js"));
+      assert.ok(stateJs.includes("../stages/index.js"));
+
+      const workerCoreJs = readFileSync(join(tmpOut, "web", "worker-core.js"), "utf8");
+      assert.ok(workerCoreJs.includes("../core/index.js"));
+      assert.ok(workerCoreJs.includes("../stages/index.js"));
+
+      const workerJs = readFileSync(join(tmpOut, "web", "worker.js"), "utf8");
+      assert.ok(workerJs.includes("./worker-core.js"));
+
+      // Dynamically import emitted browser ESM module graph to verify runtime ESM resolution
+      const emittedWorkerCore = (await import(
+        pathToFileURL(join(tmpOut, "web", "worker-core.js")).href
+      )) as {
+        createWorkerSessionState: typeof createWorkerSessionState;
+        handleWorkerRequest: typeof handleWorkerRequest;
+      };
+      const emittedCore = (await import(pathToFileURL(join(tmpOut, "core", "index.js")).href)) as {
+        createDefaultSettings: typeof createDefaultSettings;
+      };
+      const emittedState = emittedWorkerCore.createWorkerSessionState();
+      const emittedRes = emittedWorkerCore.handleWorkerRequest(
+        { id: 99, type: "getEquations", world: emittedCore.createDefaultSettings().world },
+        emittedState,
+      );
+      assert.equal(emittedRes.type, "result");
+
+      const invokeServe = (method: string, url: string) => {
+        let status = 0;
+        let headers: Readonly<Record<string, string | number>> = {};
+        let body = "";
+        handleStaticHttpRequest(
+          tmpOut,
+          { method, url },
+          {
+            writeHead(code, hdrs) {
+              status = code;
+              headers = hdrs;
+            },
+            end(chunk) {
+              if (chunk !== undefined) {
+                body = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+              }
+            },
+          },
+        );
+        return { status, headers, body };
+      };
+
+      const rootResp = invokeServe("GET", "/");
+      assert.equal(rootResp.status, 302);
+      assert.equal(rootResp.headers.Location, "/web/");
+
+      const htmlResp = invokeServe("GET", "/web/index.html");
+      assert.equal(htmlResp.status, 200);
+      assert.match(String(htmlResp.headers["Content-Type"] ?? ""), /^text\/html/);
+      assert.ok(htmlResp.body.includes('<meta name="color-scheme" content="light dark">'));
+      assert.ok(htmlResp.body.includes('role="tablist"'));
+      assert.ok(htmlResp.body.includes('hidden="until-found"'));
+
+      const jsResp = invokeServe("GET", "/web/worker.js");
+      assert.equal(jsResp.status, 200);
+      assert.match(String(jsResp.headers["Content-Type"] ?? ""), /^text\/javascript/);
+
+      const cssResp = invokeServe("GET", "/web/styles.css");
+      assert.equal(cssResp.status, 200);
+      assert.match(String(cssResp.headers["Content-Type"] ?? ""), /^text\/css/);
+
+      const jsonResp = invokeServe("GET", "/configs/insights.json");
+      assert.equal(jsonResp.status, 200);
+      assert.match(String(jsonResp.headers["Content-Type"] ?? ""), /^application\/json/);
+
+      const traversalResp = invokeServe("GET", "/../../package.json");
+      assert.equal(traversalResp.status, 404);
+
+      const methodResp = invokeServe("POST", "/web/index.html");
+      assert.equal(methodResp.status, 405);
+    } finally {
+      rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
+});

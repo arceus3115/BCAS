@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>BCAS — Brain &amp; Cognitive Aging Simulator</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a href="#main-heading" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <h1 id="main-heading" tabindex="-1">BCAS — Brain &amp; Cognitive Aging Simulator</h1>
+        <p class="subtitle">
+          Modular TypeScript microsimulation in a Web Worker &bull; Dual-tier SoA trajectories &bull; Empirical v104 Reality Checks
+        </p>
+      </div>
+
+      <nav class="action-bar" aria-label="Simulation actions and configuration">
+        <button type="button" id="btn-run-world" class="btn btn-primary">Run World</button>
+        <button type="button" id="btn-run-pipeline" class="btn btn-secondary">Run Study Pipeline</button>
+        <button type="button" id="btn-export-csv" class="btn">Export CSVs</button>
+        <button type="button" id="btn-save-json" class="btn">Save JSON</button>
+        <label for="input-load-json" class="btn file-btn">Load JSON</label>
+        <input type="file" id="input-load-json" accept="application/json,.json" class="visually-hidden">
+        <button type="button" id="btn-reset-baseline" class="btn">Reset v104</button>
+      </nav>
+    </div>
+
+    <div class="status-strip">
+      <div class="status-meta">
+        <progress id="worker-progress" hidden aria-label="Simulation in progress"></progress>
+        <span id="worker-status-text" class="status-text">Initializing Web Worker&hellip;</span>
+      </div>
+      <div id="status-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+      <div id="error-live" class="error-banner" role="alert" aria-atomic="true" hidden></div>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <div class="tabs-shell">
+      <div class="tablist" role="tablist" aria-label="Simulator views">
+        <button type="button" role="tab" id="tab-world" aria-selected="true" tabindex="0">World &amp; Controls</button>
+        <button type="button" role="tab" id="tab-checks" aria-selected="false" tabindex="-1">Reality Checks</button>
+        <button type="button" role="tab" id="tab-life" aria-selected="false" tabindex="-1">Life in Detail</button>
+        <button type="button" role="tab" id="tab-pipeline" aria-selected="false" tabindex="-1">Study Pipeline</button>
+        <button type="button" role="tab" id="tab-equations" aria-selected="false" tabindex="-1">How the Model Works</button>
+        <button type="button" role="tab" id="tab-insights" aria-selected="false" tabindex="-1">Insights &amp; Puzzles</button>
+      </div>
+
+      <div class="panels-stack">
+        <!-- Tab 1: World & Controls -->
+        <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
+          <div class="panel-inner">
+            <h2>World Overview &amp; Schema-Driven Parameters</h2>
+            <p class="panel-lead">
+              Every parameter below is generated directly from <code>WORLD_PARAM_DEFS</code>, <code>MEASUREMENT_PARAM_DEFS</code>, and <code>DROPOUT_PARAM_DEFS</code>. Latent ground truth (<code>true</code>) never mixes with downstream study error (<code>measured</code>).
+            </p>
+
+            <div id="world-kpi-grid" class="kpi-grid"></div>
+
+            <div class="toolbar-row">
+              <div class="field-inline">
+                <label for="param-filter">Filter parameters</label>
+                <input type="search" id="param-filter" placeholder="Search key, label, or citation">
+              </div>
+              <div class="field-inline">
+                <label for="meas-phenotype-select">Measurement phenotype</label>
+                <select id="meas-phenotype-select"></select>
+              </div>
+            </div>
+
+            <div id="world-controls-root" class="controls-root"></div>
+
+            <div class="card">
+              <h3>Measurement Error, Validity, Practice &amp; Attrition</h3>
+              <p class="hint">Configure phenotype-specific <code>e70</code>, validity <code>r</code>, saturating practice gains, and selective visit dropout.</p>
+              <div id="measurement-controls-root" class="control-grid"></div>
+              <h4 class="sub-heading">Visit Missingness &amp; Dropout Odds</h4>
+              <div id="dropout-controls-root" class="control-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Reality Checks -->
+        <div role="tabpanel" id="panel-checks" aria-labelledby="tab-checks" hidden="until-found">
+          <div class="panel-inner">
+            <h2>Empirical Reality Checks (v104 Benchmarks)</h2>
+            <p class="panel-lead">
+              All 12 empirical invariants matched to published birth cohorts, calendar windows, test reliabilities, and denominators.
+            </p>
+            <div id="checks-summary-strip" class="kpi-grid"></div>
+            <figure class="chart-figure">
+              <div id="checks-svg-host" class="svg-host">
+                <p class="placeholder-note">Run World to evaluate all 12 Reality Checks.</p>
+              </div>
+              <figcaption>
+                Normalized interval chart comparing simulated cohort rates/correlations (circles) against published empirical benchmarks (hollow diamonds) and acceptance bands (shaded green).
+              </figcaption>
+            </figure>
+
+            <section aria-labelledby="checks-table-caption" class="table-wrapper">
+              <table id="checks-table">
+                <caption id="checks-table-caption">Empirical Reality Checks Scorecard</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Benchmark</th>
+                    <th scope="col">Simulated</th>
+                    <th scope="col">Empirical Ref</th>
+                    <th scope="col">Target Band</th>
+                    <th scope="col">Sample N</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Cohort &amp; Source</th>
+                  </tr>
+                </thead>
+                <tbody id="checks-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 3: Life in Detail -->
+        <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden="until-found">
+          <div class="panel-inner">
+            <h2>Life in Detail — Deterministic Trajectory Replay</h2>
+            <p class="panel-lead">
+              Inspect any simulated individual's bit-identical latent trajectory from age 40 through death with life-course milestone markers.
+            </p>
+
+            <div class="toolbar-row">
+              <div class="field-inline">
+                <label for="life-sample-select">Representative profiles</label>
+                <select id="life-sample-select"></select>
+              </div>
+              <div class="field-inline">
+                <label for="life-person-id">Person ID</label>
+                <input type="number" id="life-person-id" min="0" step="1" value="0">
+              </div>
+              <button type="button" id="btn-inspect-life" class="btn btn-primary">Inspect Life</button>
+            </div>
+
+            <div id="life-meta-strip" class="kpi-grid"></div>
+
+            <figure class="chart-figure">
+              <div id="life-svg-host" class="svg-host">
+                <p class="placeholder-note">Run World to inspect an individual life trajectory.</p>
+              </div>
+              <figcaption>
+                Normalized trajectories for global cognition, episodic memory, amyloid PET, tau PET, hippocampus, and whole brain across age 40 through death.
+              </figcaption>
+            </figure>
+
+            <section aria-labelledby="life-table-caption" class="table-wrapper">
+              <table id="life-table">
+                <caption id="life-table-caption">Annual Simulated Life Trajectory Values</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Age</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Global g</th>
+                    <th scope="col">Mem</th>
+                    <th scope="col">MMSE</th>
+                    <th scope="col">CDR-SB</th>
+                    <th scope="col">Amyloid CL</th>
+                    <th scope="col">Tau SUVR</th>
+                    <th scope="col">pTau217</th>
+                    <th scope="col">Hipp mL</th>
+                  </tr>
+                </thead>
+                <tbody id="life-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 4: Study Pipeline -->
+        <div role="tabpanel" id="panel-pipeline" aria-labelledby="tab-pipeline" hidden="until-found">
+          <div class="panel-inner">
+            <h2>Downstream Study Pipeline</h2>
+            <p class="panel-lead">
+              Execute Enrollment, Selection, Measurement, Cross-sectional Analysis, Longitudinal Follow-up, Intervention Trials, and CSV Export strictly downstream of latent truth.
+            </p>
+
+            <div id="stage-controls-root" class="stage-controls-grid"></div>
+
+            <div class="toolbar-row">
+              <button type="button" id="btn-pipeline-run-inline" class="btn btn-primary">Run Study Pipeline</button>
+              <button type="button" id="btn-pipeline-export-inline" class="btn btn-secondary">Generate &amp; Download CSVs</button>
+              <div class="field-inline">
+                <label for="pipeline-chart-view">Chart focus</label>
+                <select id="pipeline-chart-view">
+                  <option value="analysis">Cross-Sectional Attenuation</option>
+                  <option value="followup">Follow-up Practice &amp; Attrition</option>
+                  <option value="intervention">Intervention Trial &amp; Counterfactual</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="pipeline-kpi-grid" class="kpi-grid"></div>
+
+            <figure class="chart-figure">
+              <div id="pipeline-svg-host" class="svg-host">
+                <p class="placeholder-note">Run Study Pipeline to view cross-sectional, follow-up, and intervention diagnostics.</p>
+              </div>
+              <figcaption>
+                Comparison of ground truth against selected/measured study cohorts, practice-masked longitudinal slopes, or randomized trial arms.
+              </figcaption>
+            </figure>
+
+            <div id="csv-downloads-bar" class="csv-downloads" hidden></div>
+
+            <section aria-labelledby="pipeline-table-caption" class="table-wrapper">
+              <table id="pipeline-table">
+                <caption id="pipeline-table-caption">Biomarker Subgroup Correlations (True vs. Measured Basis)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Subgroup</th>
+                    <th scope="col">N</th>
+                    <th scope="col">Pearson r</th>
+                    <th scope="col">p-value</th>
+                  </tr>
+                </thead>
+                <tbody id="pipeline-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 5: How the Model Works -->
+        <div role="tabpanel" id="panel-equations" aria-labelledby="tab-equations" hidden="until-found">
+          <div class="panel-inner">
+            <h2>How the Model Works — Live Parameter-Derived Equations</h2>
+            <p class="panel-lead">
+              Generated dynamically from active <code>WorldConfig</code> parameters and topologically ordered <code>ChainRegistry</code> plugins. Editing any parameter updates these equations immediately.
+            </p>
+            <div id="equations-root" class="equations-root"></div>
+          </div>
+        </div>
+
+        <!-- Tab 6: Insights & Puzzles -->
+        <div role="tabpanel" id="panel-insights" aria-labelledby="tab-insights" hidden="until-found">
+          <div class="panel-inner">
+            <h2>Insights &amp; Puzzles — Institutionalized Scientific Memory</h2>
+            <p class="panel-lead" id="insights-description">
+              Dated modeling observations, calibration trade-offs, and empirical tensions preserved from Buckner Lab v104.
+            </p>
+            <div id="insights-root" class="insights-root"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      BCAS &bull; Zero-bundler TypeScript ESM SPA &bull; Scientific domain model from Buckner Lab Aging-Brain-Simulator (v104).
+    </p>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
