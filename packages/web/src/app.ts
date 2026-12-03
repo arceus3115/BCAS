@@ -1,5 +1,6 @@
 import {
   type AnalysisConfig,
+  type AnalysisVarId,
   COHORT_CURVE_DEFS,
   COHORT_CURVE_MAP,
   COHORT_YEARS,
@@ -8,9 +9,11 @@ import {
   type EnrollmentConfig,
   INTERVENTION_RANGES,
   type InterventionConfig,
+  LONGITUDINAL_VAR_IDS,
   type LongitudinalVarId,
   MEASUREMENT_PHENOTYPE_SPECS,
   type ParamDef,
+  PHENOTYPE_IDS,
   type PhenotypeId,
   type RealityCheckScorecard,
   SELECTION_STRATEGY_SCHEMAS,
@@ -28,13 +31,18 @@ import {
 } from "./charts-canvas.ts";
 import { mountLifeDetailInteractive } from "./charts-interactive.ts";
 import {
+  renderAnalysisSplitBarsSvg,
   renderAttritionRetentionSvg,
+  renderFollowupCoursesSvg,
+  renderFollowupSlopesSvg,
   renderMeasurementScatterSvg,
   renderPracticeCurvesSvg,
   renderSelectionScatterSvg,
 } from "./charts-study.ts";
 import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
+  AnalysisColorMode,
+  AnalysisViewMode,
   EvaluateLifePayload,
   ExportCsvPayload,
   PipelineCachedStageName,
@@ -200,6 +208,7 @@ class BcasWebApp {
 
   private baselineScorecard: RealityCheckScorecard | null = null;
   private latestWorld: RunWorldPayload | null = null;
+  private latestPipeline: RunPipelinePayload | null = null;
   private latestLife: EvaluateLifePayload | null = null;
   private latestEquations: WorldEquationsSummary | null = null;
   private csvObjectUrls: string[] = [];
@@ -931,6 +940,152 @@ class BcasWebApp {
       },
       "intervention",
     );
+
+    // Stage 5: Analysis quick controls & interactive hover/click
+    const populateVarSelect = (sel: HTMLSelectElement, vars: readonly string[]): void => {
+      clearElement(sel);
+      for (const v of vars) {
+        const spec = MEASUREMENT_PHENOTYPE_SPECS.find((s) => s.key === v);
+        const opt = createEl("option", undefined, spec ? `${spec.label} (${v})` : "Age (yrs)");
+        opt.value = v;
+        sel.appendChild(opt);
+      }
+    };
+    const anY = byId<HTMLSelectElement>("analysis-quick-y");
+    const anX = byId<HTMLSelectElement>("analysis-quick-x");
+    populateVarSelect(anY, PHENOTYPE_IDS);
+    populateVarSelect(anX, ["age", ...PHENOTYPE_IDS]);
+
+    const applyAnalysisQuick = (rerun = true): void => {
+      this.renderStageControls();
+      this.syncHudBadges();
+      if (rerun) void this.runPipelineAction("analysis");
+    };
+    byId<HTMLSelectElement>("analysis-quick-mode").addEventListener("change", (ev) => {
+      this.settings.analysis.mode = (ev.currentTarget as HTMLSelectElement)
+        .value as AnalysisViewMode;
+      applyAnalysisQuick();
+    });
+    anY.addEventListener("change", () => {
+      this.settings.analysis.y = anY.value as PhenotypeId;
+      applyAnalysisQuick();
+    });
+    anX.addEventListener("change", () => {
+      this.settings.analysis.x = anX.value as AnalysisVarId;
+      applyAnalysisQuick();
+    });
+    byId<HTMLSelectElement>("analysis-quick-color").addEventListener("change", (ev) => {
+      this.settings.analysis.color = (ev.currentTarget as HTMLSelectElement)
+        .value as AnalysisColorMode;
+      applyAnalysisQuick();
+    });
+    const wireAnalysisCheck = (id: string, apply: (c: boolean) => void): void => {
+      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
+        apply((ev.currentTarget as HTMLInputElement).checked);
+        applyAnalysisQuick();
+      });
+    };
+    wireAnalysisCheck("analysis-adj-age", (c) => {
+      this.settings.analysis.adjAge = c;
+    });
+    wireAnalysisCheck("analysis-adj-sex", (c) => {
+      this.settings.analysis.adjSex = c;
+    });
+    wireAnalysisCheck("analysis-adj-tiv", (c) => {
+      this.settings.analysis.adjTiv = c;
+    });
+    wireAnalysisCheck("analysis-adj-e4", (c) => {
+      this.settings.analysis.adjE4 = c;
+    });
+    wireAnalysisCheck("analysis-quick-meas", (c) => {
+      this.settings.analysis.meas = c;
+    });
+    wireAnalysisCheck("analysis-quick-fit", (c) => {
+      this.settings.analysis.fit = c;
+    });
+    wireAnalysisCheck("analysis-quick-truth", (c) => {
+      this.settings.analysis.truth = c;
+    });
+
+    this.bindSvgScatterInteraction(
+      byId<HTMLElement>("analysis-scatter-host"),
+      byId<HTMLElement>("analysis-hover-tip"),
+      (pid, age) => {
+        void this.openInlineLifeDrawer(byId("analysis-inline-life"), pid, { lockAge: age });
+      },
+    );
+
+    // Stage 6: Follow-up quick controls & interactive trace hover/click
+    const fuLy = byId<HTMLSelectElement>("follow-quick-ly");
+    const fuLx = byId<HTMLSelectElement>("follow-quick-lx");
+    populateVarSelect(fuLy, LONGITUDINAL_VAR_IDS);
+    populateVarSelect(fuLx, ["age", ...PHENOTYPE_IDS]);
+
+    const applyFollowQuick = (): void => {
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("followup");
+    };
+    byId<HTMLSelectElement>("follow-quick-view").addEventListener("change", (ev) => {
+      this.settings.analysis.lview =
+        (ev.currentTarget as HTMLSelectElement).value === "chg" ? "chg" : "traj";
+      applyFollowQuick();
+    });
+    byId<HTMLSelectElement>("follow-quick-time").addEventListener("change", (ev) => {
+      this.settings.analysis.ltime =
+        (ev.currentTarget as HTMLSelectElement).value === "years" ? "years" : "age";
+      applyFollowQuick();
+    });
+    fuLy.addEventListener("change", () => {
+      this.settings.analysis.ly = fuLy.value as LongitudinalVarId;
+      applyFollowQuick();
+    });
+    fuLx.addEventListener("change", () => {
+      this.settings.analysis.lx = fuLx.value as AnalysisVarId;
+      applyFollowQuick();
+    });
+    byId<HTMLSelectElement>("follow-quick-yrs").addEventListener("change", (ev) => {
+      this.settings.analysis.yrs = Number((ev.currentTarget as HTMLSelectElement).value);
+      applyFollowQuick();
+    });
+    byId<HTMLSelectElement>("follow-quick-step").addEventListener("change", (ev) => {
+      this.settings.analysis.step = Number((ev.currentTarget as HTMLSelectElement).value);
+      applyFollowQuick();
+    });
+    const wireFollowCheck = (id: string, apply: (c: boolean) => void): void => {
+      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
+        apply((ev.currentTarget as HTMLInputElement).checked);
+        applyFollowQuick();
+      });
+    };
+    wireFollowCheck("follow-quick-meas", (c) => {
+      this.settings.analysis.lmeas = c;
+    });
+    wireFollowCheck("follow-quick-prac", (c) => {
+      this.settings.analysis.lprac = c;
+    });
+    wireFollowCheck("follow-quick-truth", (c) => {
+      this.settings.analysis.ltruth = c;
+    });
+
+    this.bindSvgScatterInteraction(
+      byId<HTMLElement>("follow-courses-host"),
+      byId<HTMLElement>("follow-hover-tip"),
+      (pid, age) => {
+        const fu = this.latestPipeline?.followup;
+        const trace = fu?.courses.find((c) => c.personId === pid);
+        const startAge = trace?.entryAge ?? age;
+        const yrs = fu?.years ?? this.settings.analysis.yrs;
+        const visitAges = trace
+          ? trace.ages.filter((_, i) => trace.attended[i] !== false)
+          : undefined;
+        void this.openInlineLifeDrawer(byId("follow-inline-life"), pid, {
+          lockAge: startAge,
+          followupBand: [startAge, startAge + yrs],
+          ...(visitAges ? { visitAges } : {}),
+        });
+      },
+    );
   }
 
   private bindSvgScatterInteraction(
@@ -941,24 +1096,34 @@ class BcasWebApp {
     svgHost.addEventListener("pointermove", (ev) => {
       const target = ev.target;
       if (!(target instanceof Element)) return;
-      const circle = target.closest<SVGElement>("circle[data-person-id]");
-      if (!circle) {
+      const el = target.closest<SVGElement>("[data-person-id]");
+      if (!el) {
         tipEl.hidden = true;
         return;
       }
-      const pid = Number(circle.dataset.personId ?? "0");
-      const age = circle.dataset.age ?? "";
-      const val = circle.dataset.val ?? "";
-      const trueVal = circle.dataset.true ?? "";
-      const tag = circle.dataset.tag ?? "Participant";
+      const pid = Number(el.dataset.personId ?? "0");
+      const age = el.dataset.age ?? el.dataset.entryAge ?? "";
+      const val = el.dataset.val ?? el.dataset.yVal ?? "";
+      const trueVal = el.dataset.true ?? "";
+      const xVal = el.dataset.xVal ?? "";
+      const slopeMeas = el.dataset.slopeMeas ?? "";
+      const slopeTrue = el.dataset.slopeTrue ?? "";
+      const tag =
+        el.dataset.tag ??
+        el.dataset.kind ??
+        (el.dataset.bio ? `${el.dataset.bio} · ${el.dataset.stage ?? ""}` : "Participant");
 
       tipEl.replaceChildren();
       const strong = createEl("strong", undefined, `Life #${pid.toLocaleString("en-US")} · ${tag}`);
-      const detail = createEl(
-        "div",
-        undefined,
-        `Age ${age}: ${val}${trueVal && trueVal !== val ? ` (true ${trueVal})` : ""}`,
-      );
+      let msg = `Entry / study age ${age}`;
+      if (slopeMeas) {
+        msg = `Entry ${age}y • Slope ${slopeMeas}/yr (true ${slopeTrue}/yr)`;
+      } else if (xVal && val) {
+        msg = `Age ${age}: X=${xVal}, Y=${val}`;
+      } else if (val) {
+        msg = `Age ${age}: ${val}${trueVal && trueVal !== val ? ` (true ${trueVal})` : ""}`;
+      }
+      const detail = createEl("div", undefined, msg);
       tipEl.append(strong, detail);
       tipEl.hidden = false;
 
@@ -967,8 +1132,8 @@ class BcasWebApp {
         const rect = card.getBoundingClientRect();
         const px = (ev as PointerEvent).clientX - rect.left;
         const py = (ev as PointerEvent).clientY - rect.top;
-        tipEl.style.left = `${Math.max(8, Math.min(rect.width - 190, px + 12))}px`;
-        tipEl.style.top = `${Math.max(8, py - 42)}px`;
+        tipEl.style.left = `${Math.max(8, Math.min(rect.width - 210, px + 12))}px`;
+        tipEl.style.top = `${Math.max(8, py - 44)}px`;
       }
     });
     svgHost.addEventListener("pointerleave", () => {
@@ -977,10 +1142,10 @@ class BcasWebApp {
     svgHost.addEventListener("click", (ev) => {
       const target = ev.target;
       if (!(target instanceof Element)) return;
-      const circle = target.closest<SVGElement>("circle[data-person-id]");
-      if (!circle) return;
-      const pid = Number(circle.dataset.personId);
-      const age = Number(circle.dataset.age ?? "70");
+      const el = target.closest<SVGElement>("[data-person-id]");
+      if (!el) return;
+      const pid = Number(el.dataset.personId);
+      const age = Number(el.dataset.age ?? el.dataset.entryAge ?? "70");
       if (Number.isInteger(pid) && pid >= 0) {
         onPick(pid, Number.isFinite(age) ? age : 70);
       }
@@ -2725,6 +2890,7 @@ class BcasWebApp {
   }
 
   private renderPipelineResults(pipeline: RunPipelinePayload): void {
+    this.latestPipeline = pipeline;
     const e = pipeline.enrollment;
     const s = pipeline.selection;
     const m = pipeline.measurement;
@@ -2906,6 +3072,18 @@ class BcasWebApp {
     }
 
     // 5. Stage 5: Analysis
+    byId<HTMLSelectElement>("analysis-quick-mode").value = a.mode;
+    byId<HTMLSelectElement>("analysis-quick-y").value = a.yVar;
+    byId<HTMLSelectElement>("analysis-quick-x").value = a.xVar;
+    byId<HTMLSelectElement>("analysis-quick-color").value = a.color;
+    byId<HTMLInputElement>("analysis-adj-age").checked = a.adjAge;
+    byId<HTMLInputElement>("analysis-adj-sex").checked = a.adjSex;
+    byId<HTMLInputElement>("analysis-adj-tiv").checked = a.adjTiv;
+    byId<HTMLInputElement>("analysis-adj-e4").checked = a.adjE4;
+    byId<HTMLInputElement>("analysis-quick-meas").checked = a.meas;
+    byId<HTMLInputElement>("analysis-quick-fit").checked = a.fit;
+    byId<HTMLInputElement>("analysis-quick-truth").checked = a.truth;
+
     renderKpiCards(byId("analysis-kpi-grid"), [
       {
         label: `Vars (${a.xVar} → ${a.yVar})`,
@@ -2924,7 +3102,10 @@ class BcasWebApp {
     ]);
     mountSvg(byId("analysis-svg-host"), renderPipelineSummarySvg(pipeline, "analysis"));
     const scatterHost = byId<HTMLElement>("analysis-scatter-host");
-    if (a.scatterPoints.length > 0) {
+    if (a.mode === "split") {
+      scatterHost.hidden = false;
+      mountSvg(scatterHost, renderAnalysisSplitBarsSvg(pipeline));
+    } else if (a.scatterPoints.length > 0) {
       scatterHost.hidden = false;
       mountSvg(scatterHost, renderAnalysisScatterSvg(pipeline));
     } else {
@@ -2965,6 +3146,16 @@ class BcasWebApp {
     appendAnalysisRows("Age Band (Measured)", a.byAgeBand.measuredSample);
 
     // 6. Stage 6: Follow-up
+    byId<HTMLSelectElement>("follow-quick-view").value = f.lview;
+    byId<HTMLSelectElement>("follow-quick-time").value = f.ltime;
+    byId<HTMLSelectElement>("follow-quick-ly").value = f.outcome;
+    byId<HTMLSelectElement>("follow-quick-lx").value = f.predictorVar;
+    byId<HTMLSelectElement>("follow-quick-yrs").value = String(f.years);
+    byId<HTMLSelectElement>("follow-quick-step").value = String(f.stepMonths);
+    byId<HTMLInputElement>("follow-quick-meas").checked = f.lmeas;
+    byId<HTMLInputElement>("follow-quick-prac").checked = f.lprac;
+    byId<HTMLInputElement>("follow-quick-truth").checked = f.ltruth;
+
     renderKpiCards(byId("follow-kpi-grid"), [
       {
         label: `Outcome (${f.outcome})`,
@@ -2978,6 +3169,10 @@ class BcasWebApp {
         value: `${fmtOpt(f.practiceAndErrorBias, 4)}/y (${f.attendanceRatePct.toFixed(0)}%)`,
       },
     ]);
+    mountSvg(
+      byId("follow-courses-host"),
+      f.lview === "chg" ? renderFollowupSlopesSvg(pipeline) : renderFollowupCoursesSvg(pipeline),
+    );
     mountSvg(byId("follow-svg-host"), renderPipelineSummarySvg(pipeline, "followup"));
     const followTable = byId<HTMLTableElement>("follow-table");
     followTable.style.setProperty("--label-2", '"Count"');
@@ -3005,10 +3200,18 @@ class BcasWebApp {
         `SD ${fmtOpt(f.trueAllAliveSlopeSd, 4)}`,
       ],
       [
+        "Cross-Sectional Age Slope (Pop)",
+        String(a.truePopulationN),
+        `${fmtOpt(f.crossSectionalAgeSlope, 4)}/y`,
+        f.crossSectionalAgeSlope !== null
+          ? `Gap vs all-alive: ${f.meanTrueAllAliveSlope - f.crossSectionalAgeSlope >= 0 ? "+" : ""}${(f.meanTrueAllAliveSlope - f.crossSectionalAgeSlope).toFixed(4)}/y`
+          : "Matched ages",
+      ],
+      [
         "Practice & Error Bias",
         String(f.nWithSlope),
         `${fmtOpt(f.practiceAndErrorBias, 4)}/y`,
-        `Total bias ${fmtOpt(f.totalSlopeBias, 4)}/y`,
+        `Attrition ${fmtOpt(f.attritionBias, 4)}/y · Total ${fmtOpt(f.totalSlopeBias, 4)}/y`,
       ],
       [
         "Attendance Breakdown",
@@ -3028,6 +3231,33 @@ class BcasWebApp {
         createEl("td", undefined, det),
       );
       followTbody.appendChild(tr);
+    }
+
+    const attTable = byId<HTMLTableElement>("follow-attendance-table");
+    attTable.style.setProperty("--label-2", '"Seen (N / %)"');
+    attTable.style.setProperty("--label-3", '"Alive %"');
+    attTable.style.setProperty("--label-4", '"Left Study %"');
+    const attTbody = byId("follow-attendance-body");
+    clearElement(attTbody);
+    for (const vr of f.visitAttendanceMatrix) {
+      const tr = createEl("tr");
+      const th = createEl(
+        "th",
+        undefined,
+        `V${vr.visitIndex + 1} (${vr.yearsFromEntry.toFixed(1)}y)`,
+      );
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, `${vr.seenCount} (${vr.seenPct.toFixed(1)}%)`),
+        createEl("td", undefined, `${vr.alivePct.toFixed(1)}%`),
+        createEl(
+          "td",
+          undefined,
+          `${vr.leftStudyPct.toFixed(1)}% (miss ${vr.missedPct.toFixed(1)}%)`,
+        ),
+      );
+      attTbody.appendChild(tr);
     }
 
     // 7. Stage 7: Intervention

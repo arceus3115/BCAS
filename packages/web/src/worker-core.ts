@@ -2,6 +2,7 @@ import {
   A_POS_CL,
   AGE_MAX,
   AGE_MIN,
+  type AnalysisConfig,
   CdrStageCode,
   ClinicalStageCode,
   classifySuperAgersNwRule,
@@ -49,14 +50,25 @@ import {
   type StagePlugin,
   selectionStage,
   settingsToStageConfigs,
+  studentTTwoSidedPValue,
   type WorldStageOutput,
 } from "@bcas/stages";
 import {
+  type AnalysisColorMode,
+  type AnalysisLinearFit,
+  type AnalysisPopulationTrendPoint,
   type AnalysisScatterPoint,
+  type AnalysisSplitBarGroup,
+  type AnalysisSplitGroupStat,
+  type AnalysisSplitSummary,
+  type AnalysisViewMode,
   type AttritionCurvePoint,
   type EnrollmentComparisonRow,
   type EvaluateLifePayload,
   type ExportCsvPayload,
+  type FollowupAgeBandCurve,
+  type FollowupCourseTrace,
+  type FollowupVisitAttendancePct,
   type LifeEventMarker,
   type LifePoint,
   type MeasurementPhenoRow,
@@ -1833,6 +1845,785 @@ function computeMeasurementDetails(
   };
 }
 
+function solveSmallLinearSystem(matrix: number[][], rhs: number[]): number[] | null {
+  const n = rhs.length;
+  const a = matrix.map((row, rIdx) => [...row, rhs[rIdx] ?? 0]);
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let pivotAbs = Math.abs(a[col]?.[col] ?? 0);
+    for (let r = col + 1; r < n; r++) {
+      const cand = Math.abs(a[r]?.[col] ?? 0);
+      if (cand > pivotAbs) {
+        pivotAbs = cand;
+        pivotRow = r;
+      }
+    }
+    if (pivotAbs < 1e-12) return null;
+    if (pivotRow !== col) {
+      const tmp = a[col];
+      const swp = a[pivotRow];
+      if (tmp && swp) {
+        a[col] = swp;
+        a[pivotRow] = tmp;
+      }
+    }
+    const pivotRowArr = a[col];
+    const pivotVal = pivotRowArr?.[col] ?? 1;
+    if (!pivotRowArr) continue;
+    for (let c = col; c <= n; c++) {
+      pivotRowArr[c] = (pivotRowArr[c] ?? 0) / pivotVal;
+    }
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const row = a[r];
+      if (!row) continue;
+      const factor = row[col] ?? 0;
+      if (factor === 0) continue;
+      for (let c = col; c <= n; c++) {
+        row[c] = (row[c] ?? 0) - factor * (pivotRowArr[c] ?? 0);
+      }
+    }
+  }
+  return a.map((row) => row[n] ?? 0);
+}
+
+function residualizePreservingMean(
+  values: readonly number[],
+  covariates: readonly (readonly number[])[],
+): number[] {
+  const n = values.length;
+  const out = [...values];
+  const pCov = covariates.length;
+  if (pCov === 0 || n <= pCov + 2) return out;
+
+  const validIdx: number[] = [];
+  let sumV = 0;
+  for (let i = 0; i < n; i++) {
+    const v = values[i];
+    if (v === undefined || !Number.isFinite(v)) continue;
+    let ok = true;
+    for (let c = 0; c < pCov; c++) {
+      const cv = covariates[c]?.[i];
+      if (cv === undefined || !Number.isFinite(cv)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      validIdx.push(i);
+      sumV += v;
+    }
+  }
+  const m = validIdx.length;
+  const cols = pCov + 1;
+  if (m <= cols + 1) return out;
+  const meanV = sumV / m;
+
+  const ztz: number[][] = Array.from({ length: cols }, () => new Array<number>(cols).fill(0));
+  const ztv = new Array<number>(cols).fill(0);
+  const rowBuf = new Array<number>(cols).fill(1);
+  for (const idx of validIdx) {
+    rowBuf[0] = 1;
+    for (let c = 0; c < pCov; c++) {
+      rowBuf[c + 1] = covariates[c]?.[idx] ?? 0;
+    }
+    const val = values[idx] ?? 0;
+    for (let i = 0; i < cols; i++) {
+      const ri = rowBuf[i] ?? 0;
+      ztv[i] = (ztv[i] ?? 0) + ri * val;
+      const matRow = ztz[i];
+      if (!matRow) continue;
+      for (let j = i; j < cols; j++) {
+        matRow[j] = (matRow[j] ?? 0) + ri * (rowBuf[j] ?? 0);
+      }
+    }
+  }
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < i; j++) {
+      const row = ztz[i];
+      if (row) row[j] = ztz[j]?.[i] ?? 0;
+    }
+  }
+  const beta = solveSmallLinearSystem(ztz, ztv);
+  if (!beta) return out;
+
+  for (const idx of validIdx) {
+    let pred = beta[0] ?? 0;
+    for (let c = 0; c < pCov; c++) {
+      pred += (beta[c + 1] ?? 0) * (covariates[c]?.[idx] ?? 0);
+    }
+    out[idx] = meanV + ((values[idx] ?? 0) - pred);
+  }
+  return out;
+}
+
+function medianOfNumbers(values: readonly number[]): number | null {
+  const clean = values.filter((v) => Number.isFinite(v)).toSorted((a, b) => a - b);
+  if (clean.length === 0) return null;
+  const mid = Math.floor(clean.length / 2);
+  if (clean.length % 2 === 1) return clean[mid] ?? null;
+  const a = clean[mid - 1];
+  const b = clean[mid];
+  return a !== undefined && b !== undefined ? (a + b) / 2 : null;
+}
+
+function buildSplitCellStat(
+  label: string,
+  measVals: readonly number[],
+  trueVals: readonly number[],
+): {
+  readonly stat: AnalysisSplitGroupStat;
+  readonly varMeas: number;
+  readonly varTrue: number;
+} {
+  const mStats = computeDescriptiveStats(measVals);
+  const tStats = computeDescriptiveStats(trueVals);
+  const ciHalfM = mStats.n >= 2 ? (1.96 * mStats.sd) / Math.sqrt(mStats.n) : null;
+  const ciHalfT = tStats.n >= 2 ? (1.96 * tStats.sd) / Math.sqrt(tStats.n) : null;
+  const strideM = Math.max(1, Math.ceil(measVals.length / 60));
+  const jitterMeas: number[] = [];
+  for (let i = 0; i < measVals.length && jitterMeas.length < 60; i += strideM) {
+    const v = measVals[i];
+    if (v !== undefined && Number.isFinite(v)) jitterMeas.push(v);
+  }
+  const strideT = Math.max(1, Math.ceil(trueVals.length / 60));
+  const jitterTrue: number[] = [];
+  for (let i = 0; i < trueVals.length && jitterTrue.length < 60; i += strideT) {
+    const v = trueVals[i];
+    if (v !== undefined && Number.isFinite(v)) jitterTrue.push(v);
+  }
+  return {
+    stat: {
+      label,
+      n: Math.max(mStats.n, tStats.n),
+      meanMeas: mStats.n >= 1 ? mStats.mean : null,
+      ciLoMeas: ciHalfM !== null ? mStats.mean - ciHalfM : null,
+      ciHiMeas: ciHalfM !== null ? mStats.mean + ciHalfM : null,
+      meanTrue: tStats.n >= 1 ? tStats.mean : null,
+      ciLoTrue: ciHalfT !== null ? tStats.mean - ciHalfT : null,
+      ciHiTrue: ciHalfT !== null ? tStats.mean + ciHalfT : null,
+      jitterMeas,
+      jitterTrue,
+    },
+    varMeas: mStats.n >= 2 ? mStats.sd * mStats.sd : Number.NaN,
+    varTrue: tStats.n >= 2 ? tStats.sd * tStats.sd : Number.NaN,
+  };
+}
+
+function twoByTwoInteractionP(
+  m00: number | null,
+  v00: number,
+  n00: number,
+  m01: number | null,
+  v01: number,
+  n01: number,
+  m10: number | null,
+  v10: number,
+  n10: number,
+  m11: number | null,
+  v11: number,
+  n11: number,
+): number | null {
+  if (
+    m00 === null ||
+    m01 === null ||
+    m10 === null ||
+    m11 === null ||
+    n00 < 2 ||
+    n01 < 2 ||
+    n10 < 2 ||
+    n11 < 2
+  ) {
+    return null;
+  }
+  const seSq = [v00 / n00, v01 / n01, v10 / n10, v11 / n11];
+  const ns = [n00, n01, n10, n11];
+  let sumSe = 0;
+  let denom = 0;
+  for (let i = 0; i < 4; i++) {
+    const s = seSq[i] ?? 0;
+    const n = ns[i] ?? 2;
+    if (!Number.isFinite(s) || s < 0) return null;
+    sumSe += s;
+    denom += (s * s) / Math.max(1, n - 1);
+  }
+  if (sumSe <= 1e-18 || denom <= 1e-24) return null;
+  const diff = m11 - m10 - (m01 - m00);
+  const tStat = diff / Math.sqrt(sumSe);
+  const df = Math.max(1, (sumSe * sumSe) / denom);
+  const p = studentTTwoSidedPValue(tStat, df);
+  return Number.isFinite(p) ? p : null;
+}
+
+function computeAnalysisDetails(
+  world: WorldState,
+  measure: MeasurementStageOutput,
+  analysis: AnalysisStageOutput,
+  analysisCfg: AnalysisConfig,
+): {
+  readonly populationFit: AnalysisLinearFit | null;
+  readonly sampleTrueFit: AnalysisLinearFit | null;
+  readonly sampleMeasFit: AnalysisLinearFit | null;
+  readonly splitSummary: AnalysisSplitSummary;
+  readonly populationTrendPoints: readonly AnalysisPopulationTrendPoint[];
+  readonly scatterPoints: readonly AnalysisScatterPoint[];
+} {
+  const snap = world.snapshot;
+  const pop = world.population;
+  const totalMeas = measure.personIds.length;
+  const xVar = analysis.xVar;
+  const yVar = analysis.yVar;
+
+  const xTrueAll: number[] = [];
+  const yTrueAll: number[] = [];
+  const xMeasAll: number[] = [];
+  const yMeasAll: number[] = [];
+  const ageCov: number[] = [];
+  const sexCov: number[] = [];
+  const tivTrueCov: number[] = [];
+  const tivMeasCov: number[] = [];
+  const e4Cov: number[] = [];
+
+  for (let k = 0; k < totalMeas; k++) {
+    const pid = measure.personIds[k] ?? 0;
+    const age = snap.ageAtStudyYear[pid] ?? Number.NaN;
+    xTrueAll.push(xVar === "age" ? age : (measure.trueValues[xVar][k] ?? Number.NaN));
+    xMeasAll.push(xVar === "age" ? age : (measure.measured.byPhenotype[xVar][k] ?? Number.NaN));
+    yTrueAll.push(measure.trueValues[yVar][k] ?? Number.NaN);
+    yMeasAll.push(measure.measured.byPhenotype[yVar][k] ?? Number.NaN);
+    ageCov.push(age);
+    sexCov.push(pop.sex[pid] ?? 0);
+    tivTrueCov.push(measure.trueValues.tiv[k] ?? Number.NaN);
+    tivMeasCov.push(measure.measured.byPhenotype.tiv[k] ?? Number.NaN);
+    e4Cov.push(pop.apoeE4[pid] ?? 0);
+  }
+
+  const trueCovs: number[][] = [];
+  const measCovs: number[][] = [];
+  if (analysisCfg.adjAge && xVar !== "age") {
+    trueCovs.push(ageCov);
+    measCovs.push(ageCov);
+  }
+  if (analysisCfg.adjSex) {
+    trueCovs.push(sexCov);
+    measCovs.push(sexCov);
+  }
+  if (analysisCfg.adjTiv && xVar !== "tiv" && yVar !== "tiv") {
+    trueCovs.push(tivTrueCov);
+    measCovs.push(tivMeasCov);
+  }
+  if (analysisCfg.adjE4) {
+    trueCovs.push(e4Cov);
+    measCovs.push(e4Cov);
+  }
+
+  const xTrueAdjAll = residualizePreservingMean(xTrueAll, trueCovs);
+  const yTrueAdjAll = residualizePreservingMean(yTrueAll, trueCovs);
+  const xMeasAdjAll = residualizePreservingMean(xMeasAll, measCovs);
+  const yMeasAdjAll = residualizePreservingMean(yMeasAll, measCovs);
+
+  const scatterPoints: AnalysisScatterPoint[] = [];
+  const stride = Math.max(1, Math.ceil(totalMeas / 600));
+  for (let k = 0; k < totalMeas && scatterPoints.length < 600; k += stride) {
+    const pid = measure.personIds[k] ?? 0;
+    const age = snap.ageAtStudyYear[pid] ?? 70;
+    const xTrue = xTrueAll[k] ?? Number.NaN;
+    const yTrue = yTrueAll[k] ?? Number.NaN;
+    const xMeas = xMeasAll[k] ?? Number.NaN;
+    const yMeas = yMeasAll[k] ?? Number.NaN;
+    if (
+      !Number.isFinite(xTrue) ||
+      !Number.isFinite(yTrue) ||
+      !Number.isFinite(xMeas) ||
+      !Number.isFinite(yMeas)
+    ) {
+      continue;
+    }
+    const stCode = snap.clinicalStage[pid] ?? 0;
+    const stage: AnalysisScatterPoint["stage"] =
+      stCode === ClinicalStageCode.DEMENTIA
+        ? "Dementia"
+        : stCode === ClinicalStageCode.MCI
+          ? "MCI"
+          : "CU";
+    const amyPos = (snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL;
+    const tauPos = (snap.tauSuvr[pid] ?? 0) >= T_POS_SUVR;
+    const bioGroup: AnalysisScatterPoint["bioGroup"] = amyPos
+      ? tauPos
+        ? "A+T+"
+        : "A+T-"
+      : tauPos
+        ? "A-T+"
+        : "A-T-";
+    scatterPoints.push({
+      personId: pid,
+      xTrue,
+      yTrue,
+      xMeas,
+      yMeas,
+      xTrueAdj: xTrueAdjAll[k] ?? xTrue,
+      yTrueAdj: yTrueAdjAll[k] ?? yTrue,
+      xMeasAdj: xMeasAdjAll[k] ?? xMeas,
+      yMeasAdj: yMeasAdjAll[k] ?? yMeas,
+      age,
+      sex: pop.sex[pid] === 1 ? "female" : "male",
+      apoeE4: pop.apoeE4[pid] ?? 0,
+      ses: pop.familySes[pid] ?? 0,
+      tiv: measure.trueValues.tiv[k] ?? snap.tivMl[pid] ?? 1400,
+      mem: measure.trueValues.mem[k] ?? snap.episodic[pid] ?? 0,
+      stage,
+      bioGroup,
+    });
+  }
+
+  // Age-matched 1-year population truth mean curve
+  const [ageLo, ageHi] = analysis.ageRangeMatched;
+  const ageBinsSum = new Map<number, { sum: number; n: number }>();
+  const ySnapArr = snap.byPhenotype[yVar];
+  for (let i = 0; i < world.count; i++) {
+    if (snap.aliveAtStudyYear[i] !== 1) continue;
+    const age = snap.ageAtStudyYear[i] ?? -1;
+    if (age < ageLo || age > ageHi) continue;
+    const yv = ySnapArr[i] ?? Number.NaN;
+    if (!Number.isFinite(yv)) continue;
+    const bin = Math.round(age);
+    const entry = ageBinsSum.get(bin);
+    if (entry) {
+      entry.sum += yv;
+      entry.n++;
+    } else {
+      ageBinsSum.set(bin, { sum: yv, n: 1 });
+    }
+  }
+  const populationTrendPoints: AnalysisPopulationTrendPoint[] = [...ageBinsSum.entries()]
+    .toSorted((a, b) => a[0] - b[0])
+    .filter(([, entry]) => entry.n >= 3)
+    .map(([age, entry]) => ({ age, meanY: entry.sum / entry.n }));
+
+  // 2x2 split bar summary
+  const color = analysisCfg.color as AnalysisColorMode;
+  const bandA = analysisCfg.gA;
+  const bandB = analysisCfg.gB;
+  const medAge = medianOfNumbers(ageCov);
+  const splitAge = medAge !== null ? Math.round(medAge) : Math.round((ageLo + ageHi) * 0.5);
+  const ageBounds: readonly [
+    { label: string; lo: number; hi: number },
+    { label: string; lo: number; hi: number },
+  ] =
+    bandA && bandB
+      ? [
+          { label: `${bandA[0]}–${bandA[1]}y`, lo: bandA[0], hi: bandA[1] },
+          { label: `${bandB[0]}–${bandB[1]}y`, lo: bandB[0], hi: bandB[1] },
+        ]
+      : [
+          { label: `< ${splitAge}y`, lo: AGE_MIN, hi: splitAge - 0.001 },
+          { label: `${splitAge}+y`, lo: splitAge, hi: AGE_MAX },
+        ];
+
+  let splitByLabel = "APOE ε4";
+  let thresholdLabel = "ε4− vs ε4+";
+  let lowLabel = "Low";
+  let highLabel = "High";
+  const featureVals: number[] = [];
+  if (color === "ses") {
+    splitByLabel = "SES";
+    lowLabel = "Low SES";
+    highLabel = "High SES";
+    for (let k = 0; k < totalMeas; k++)
+      featureVals.push(pop.familySes[measure.personIds[k] ?? 0] ?? 0);
+  } else if (color === "mem") {
+    splitByLabel = "Episodic Memory";
+    lowLabel = "Low Mem";
+    highLabel = "High Mem";
+    for (let k = 0; k < totalMeas; k++)
+      featureVals.push(measure.measured.byPhenotype.mem[k] ?? Number.NaN);
+  } else if (color === "none" || color === "age") {
+    splitByLabel = xVar === "age" ? "Hippocampus" : xVar.toUpperCase();
+    lowLabel = `Low ${splitByLabel}`;
+    highLabel = `High ${splitByLabel}`;
+    for (let k = 0; k < totalMeas; k++) {
+      featureVals.push(
+        xVar === "age"
+          ? (measure.measured.byPhenotype.hip[k] ?? Number.NaN)
+          : (measure.measured.byPhenotype[xVar][k] ?? Number.NaN),
+      );
+    }
+  }
+  const featureMed = medianOfNumbers(featureVals) ?? 0;
+  if (color === "ses" || color === "mem" || color === "none" || color === "age") {
+    thresholdLabel = `Median split (${featureMed.toFixed(2)})`;
+  } else if (color === "sex") {
+    splitByLabel = "Sex";
+    lowLabel = "Female";
+    highLabel = "Male";
+    thresholdLabel = "Female vs Male";
+  } else if (color === "bio") {
+    splitByLabel = "Amyloid";
+    lowLabel = "Aβ−";
+    highLabel = "Aβ+";
+    thresholdLabel = `Aβ < ${A_POS_CL} CL vs ≥ ${A_POS_CL} CL`;
+  } else if (color === "dem") {
+    splitByLabel = "Clinical Stage";
+    lowLabel = "CU";
+    highLabel = "MCI / Dem";
+    thresholdLabel = "Cognitively Unimpaired vs Impaired";
+  } else {
+    splitByLabel = "APOE ε4";
+    lowLabel = "ε4−";
+    highLabel = "ε4+";
+    thresholdLabel = "0 vs 1+ APOE ε4 alleles";
+  }
+
+  const isHighGroup = (k: number): boolean => {
+    const pid = measure.personIds[k] ?? 0;
+    if (color === "sex") return (pop.sex[pid] ?? 0) === 0;
+    if (color === "bio") return (snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL;
+    if (color === "dem") return (snap.clinicalStage[pid] ?? 0) > 0;
+    if (color === "e4") return (pop.apoeE4[pid] ?? 0) > 0;
+    return (featureVals[k] ?? 0) >= featureMed;
+  };
+
+  const cellMeas: [number[], number[], number[], number[]] = [[], [], [], []];
+  const cellTrue: [number[], number[], number[], number[]] = [[], [], [], []];
+  for (let k = 0; k < totalMeas; k++) {
+    const age = ageCov[k] ?? Number.NaN;
+    const ym = yMeasAll[k] ?? Number.NaN;
+    const yt = yTrueAll[k] ?? Number.NaN;
+    if (!Number.isFinite(age)) continue;
+    let bIdx = -1;
+    if (age >= ageBounds[0].lo && age <= ageBounds[0].hi) bIdx = 0;
+    else if (age >= ageBounds[1].lo && age <= ageBounds[1].hi) bIdx = 1;
+    if (bIdx < 0) continue;
+    const gIdx = isHighGroup(k) ? 1 : 0;
+    const cIdx = bIdx * 2 + gIdx;
+    if (Number.isFinite(ym)) cellMeas[cIdx]?.push(ym);
+    if (Number.isFinite(yt)) cellTrue[cIdx]?.push(yt);
+  }
+
+  const bandTruthMean = (lo: number, hi: number): number | null => {
+    let s = 0;
+    let c = 0;
+    for (let i = 0; i < world.count; i++) {
+      if (snap.aliveAtStudyYear[i] !== 1) continue;
+      const a = snap.ageAtStudyYear[i] ?? -1;
+      if (a < lo || a > hi) continue;
+      const yv = ySnapArr[i] ?? Number.NaN;
+      if (!Number.isFinite(yv)) continue;
+      s += yv;
+      c++;
+    }
+    return c >= 1 ? s / c : null;
+  };
+
+  const c00 = buildSplitCellStat(lowLabel, cellMeas[0], cellTrue[0]);
+  const c01 = buildSplitCellStat(highLabel, cellMeas[1], cellTrue[1]);
+  const c10 = buildSplitCellStat(lowLabel, cellMeas[2], cellTrue[2]);
+  const c11 = buildSplitCellStat(highLabel, cellMeas[3], cellTrue[3]);
+
+  const g0: AnalysisSplitBarGroup = {
+    ageLabel: ageBounds[0].label,
+    low: c00.stat,
+    high: c01.stat,
+    meanAllAliveTrue: bandTruthMean(ageBounds[0].lo, ageBounds[0].hi),
+  };
+  const g1: AnalysisSplitBarGroup = {
+    ageLabel: ageBounds[1].label,
+    low: c10.stat,
+    high: c11.stat,
+    meanAllAliveTrue: bandTruthMean(ageBounds[1].lo, ageBounds[1].hi),
+  };
+
+  const interactionPMeas = twoByTwoInteractionP(
+    c00.stat.meanMeas,
+    c00.varMeas,
+    cellMeas[0].length,
+    c01.stat.meanMeas,
+    c01.varMeas,
+    cellMeas[1].length,
+    c10.stat.meanMeas,
+    c10.varMeas,
+    cellMeas[2].length,
+    c11.stat.meanMeas,
+    c11.varMeas,
+    cellMeas[3].length,
+  );
+  const interactionPTrue = twoByTwoInteractionP(
+    c00.stat.meanTrue,
+    c00.varTrue,
+    cellTrue[0].length,
+    c01.stat.meanTrue,
+    c01.varTrue,
+    cellTrue[1].length,
+    c10.stat.meanTrue,
+    c10.varTrue,
+    cellTrue[2].length,
+    c11.stat.meanTrue,
+    c11.varTrue,
+    cellTrue[3].length,
+  );
+
+  const hasSplitData = c00.stat.n > 0 || c01.stat.n > 0 || c10.stat.n > 0 || c11.stat.n > 0;
+
+  const toFit = (s: AnalysisStageOutput["trueSample"]): AnalysisLinearFit | null =>
+    s.slope !== null && s.intercept !== null
+      ? { slope: s.slope, intercept: s.intercept, n: s.n, r: s.r }
+      : null;
+
+  return {
+    populationFit: toFit(analysis.truePopulation),
+    sampleTrueFit: toFit(analysis.trueSample),
+    sampleMeasFit: toFit(analysis.measuredSample),
+    splitSummary: {
+      enabled: hasSplitData,
+      splitByLabel,
+      thresholdLabel,
+      interactionPMeas,
+      interactionPTrue,
+      groups: hasSplitData ? [g0, g1] : null,
+    },
+    populationTrendPoints,
+    scatterPoints,
+  };
+}
+
+function computeFollowupDetails(
+  world: WorldState,
+  followup: FollowupStageOutput,
+  analysis: AnalysisStageOutput,
+  analysisCfg: AnalysisConfig,
+): {
+  readonly crossSectionalAgeSlope: number | null;
+  readonly slopeVsPredictorFitMeas: AnalysisLinearFit | null;
+  readonly slopeVsPredictorFitTrue: AnalysisLinearFit | null;
+  readonly courses: readonly FollowupCourseTrace[];
+  readonly ageBandCurves: readonly FollowupAgeBandCurve[];
+  readonly visitAttendanceMatrix: readonly FollowupVisitAttendancePct[];
+} {
+  const snap = world.snapshot;
+  const outcome = followup.outcome;
+  const predictorVar = analysisCfg.lx;
+  const nPeople = followup.trueCohort.count;
+  const nVisits = followup.visitsPerParticipant;
+  const dtYears = followup.stepMonths / 12;
+
+  const courses: FollowupCourseTrace[] = [];
+  const stride = Math.max(1, Math.ceil(nPeople / 300));
+
+  const bandMap = new Map<
+    number,
+    {
+      nPeople: number;
+      ageSums: number[];
+      ageCounts: number[];
+      measAcc: number[][];
+      trueAttAcc: number[][];
+      trueAllAcc: number[][];
+    }
+  >();
+
+  const visitSeen = new Int32Array(nVisits);
+  const visitMissed = new Int32Array(nVisits);
+  const visitDropped = new Int32Array(nVisits);
+  const visitDead = new Int32Array(nVisits);
+  const visitAlive = new Int32Array(nVisits);
+
+  const predForMeas: number[] = [];
+  const slopeMeasForFit: number[] = [];
+  const predForTrue: number[] = [];
+  const slopeTrueForFit: number[] = [];
+
+  for (let idx = 0; idx < nPeople; idx++) {
+    const pid = followup.trueCohort.personIds[idx] ?? 0;
+    const traj = followup.trueCohort.trajectories[idx];
+    const meas = followup.measuredVisits.byPerson[idx];
+    const att = followup.measuredVisits.attendance.byPerson[idx];
+    if (!traj || !meas || !att) continue;
+
+    const entryAge = traj.ages[0] ?? 70;
+    const bandStart = Math.floor(entryAge / 5) * 5;
+    let band = bandMap.get(bandStart);
+    if (!band) {
+      band = {
+        nPeople: 0,
+        ageSums: new Array<number>(nVisits).fill(0),
+        ageCounts: new Array<number>(nVisits).fill(0),
+        measAcc: Array.from({ length: nVisits }, () => []),
+        trueAttAcc: Array.from({ length: nVisits }, () => []),
+        trueAllAcc: Array.from({ length: nVisits }, () => []),
+      };
+      bandMap.set(bandStart, band);
+    }
+    band.nPeople++;
+
+    const trueArr = traj.byPhenotype[outcome];
+    const measArr = meas.byPhenotype[outcome];
+    for (let v = 0; v < nVisits; v++) {
+      const status = att.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+      const alive = traj.alive[v] === 1;
+      const tv = trueArr[v] ?? Number.NaN;
+      const mv = measArr[v] ?? Number.NaN;
+      const ageAtV = traj.ages[v] ?? entryAge + v * dtYears;
+      band.ageSums[v] = (band.ageSums[v] ?? 0) + ageAtV;
+      band.ageCounts[v] = (band.ageCounts[v] ?? 0) + 1;
+
+      if (alive) {
+        visitAlive[v] = (visitAlive[v] ?? 0) + 1;
+        if (Number.isFinite(tv)) band.trueAllAcc[v]?.push(tv);
+      }
+      if (status === VisitAttendanceCode.ATTENDED) {
+        visitSeen[v] = (visitSeen[v] ?? 0) + 1;
+        if (Number.isFinite(mv)) band.measAcc[v]?.push(mv);
+        if (Number.isFinite(tv)) band.trueAttAcc[v]?.push(tv);
+      } else if (status === VisitAttendanceCode.MISSED) {
+        visitMissed[v] = (visitMissed[v] ?? 0) + 1;
+      } else if (status === VisitAttendanceCode.DROPPED) {
+        visitDropped[v] = (visitDropped[v] ?? 0) + 1;
+      } else {
+        visitDead[v] = (visitDead[v] ?? 0) + 1;
+      }
+    }
+
+    const entryPred =
+      predictorVar === "age" ? entryAge : (snap.byPhenotype[predictorVar][pid] ?? Number.NaN);
+    const sm = followup.measuredSlopes[idx] ?? Number.NaN;
+    const st = followup.trueAttendedSlopes[idx] ?? Number.NaN;
+    const sta = followup.trueAllAliveSlopes[idx] ?? Number.NaN;
+    if (Number.isFinite(entryPred) && Number.isFinite(sm)) {
+      predForMeas.push(entryPred);
+      slopeMeasForFit.push(sm);
+    }
+    if (Number.isFinite(entryPred) && Number.isFinite(st)) {
+      predForTrue.push(entryPred);
+      slopeTrueForFit.push(st);
+    }
+
+    if (idx % stride === 0 && courses.length < 300) {
+      const ages: number[] = [];
+      const years: number[] = [];
+      const measVals: (number | null)[] = [];
+      const trueVals: (number | null)[] = [];
+      const attended: boolean[] = [];
+      for (let v = 0; v < nVisits; v++) {
+        const ageV = traj.ages[v] ?? entryAge + v * dtYears;
+        const stCode = att.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+        const isAtt = stCode === VisitAttendanceCode.ATTENDED;
+        const tv = traj.alive[v] === 1 ? (trueArr[v] ?? Number.NaN) : Number.NaN;
+        const mv = isAtt ? (measArr[v] ?? Number.NaN) : Number.NaN;
+        ages.push(ageV);
+        years.push(Number((v * dtYears).toFixed(3)));
+        measVals.push(Number.isFinite(mv) ? mv : null);
+        trueVals.push(Number.isFinite(tv) ? tv : null);
+        attended.push(isAtt);
+      }
+      courses.push({
+        personId: pid,
+        entryAge,
+        ageBandLabel: `${bandStart}-${bandStart + 4}`,
+        ages,
+        years,
+        measVals,
+        trueVals,
+        attended,
+        slopeMeas: Number.isFinite(sm) ? sm : null,
+        slopeTrue: Number.isFinite(st) ? st : null,
+        slopeTrueAll: Number.isFinite(sta) ? sta : null,
+        entryPredictor: Number.isFinite(entryPred) ? entryPred : null,
+        dropped: att.droppedOut,
+        died: nVisits > 0 && traj.alive[nVisits - 1] === 0,
+      });
+    }
+  }
+
+  const ageBandCurves: FollowupAgeBandCurve[] = [...bandMap.entries()]
+    .toSorted((a, b) => a[0] - b[0])
+    .filter(([, b]) => b.nPeople >= 2)
+    .map(([bandStart, b]) => ({
+      label: `${bandStart}–${bandStart + 4}`,
+      minAge: bandStart,
+      maxAge: bandStart + 4,
+      nPeople: b.nPeople,
+      points: Array.from({ length: nVisits }, (_, v) => {
+        const mS = computeDescriptiveStats(b.measAcc[v] ?? []);
+        const taS = computeDescriptiveStats(b.trueAttAcc[v] ?? []);
+        const allS = computeDescriptiveStats(b.trueAllAcc[v] ?? []);
+        const cnt = b.ageCounts[v] ?? 1;
+        return {
+          visitIndex: v,
+          yearsFromEntry: Number((v * dtYears).toFixed(3)),
+          meanAge: (b.ageSums[v] ?? 0) / Math.max(1, cnt),
+          meanMeas: mS.n >= 1 ? mS.mean : null,
+          meanTrueAttended: taS.n >= 1 ? taS.mean : null,
+          meanTrueAllAlive: allS.n >= 1 ? allS.mean : null,
+        };
+      }),
+    }));
+
+  const denom = Math.max(1, nPeople);
+  const visitAttendanceMatrix: FollowupVisitAttendancePct[] = Array.from(
+    { length: nVisits },
+    (_, v) => {
+      const seenCount = visitSeen[v] ?? 0;
+      const aliveCount = visitAlive[v] ?? 0;
+      const droppedCount = visitDropped[v] ?? 0;
+      const missedCount = visitMissed[v] ?? 0;
+      const deadCount = visitDead[v] ?? 0;
+      return {
+        visitIndex: v,
+        yearsFromEntry: Number((v * dtYears).toFixed(3)),
+        scheduledCount: nPeople,
+        seenCount,
+        aliveCount,
+        seenPct: (100 * seenCount) / denom,
+        alivePct: (100 * aliveCount) / denom,
+        leftStudyPct: (100 * droppedCount) / denom,
+        missedPct: (100 * missedCount) / denom,
+        deadPct: (100 * deadCount) / denom,
+      };
+    },
+  );
+
+  // Cross-sectional population age slope across matched cohort age range for comparison
+  const [ageLo, ageHi] = analysis.ageRangeMatched;
+  const popAges: number[] = [];
+  const popYs: number[] = [];
+  const snapYArr = snap.byPhenotype[outcome];
+  for (let i = 0; i < world.count; i++) {
+    if (snap.aliveAtStudyYear[i] !== 1) continue;
+    const a = snap.ageAtStudyYear[i] ?? -1;
+    if (a < ageLo || a > ageHi) continue;
+    const yv = snapYArr[i] ?? Number.NaN;
+    if (!Number.isFinite(yv)) continue;
+    popAges.push(a);
+    popYs.push(yv);
+  }
+  const csFit = fitSimpleLinear(popAges, popYs);
+  const measFit = fitSimpleLinear(predForMeas, slopeMeasForFit);
+  const trueFit = fitSimpleLinear(predForTrue, slopeTrueForFit);
+
+  return {
+    crossSectionalAgeSlope: csFit?.slope ?? null,
+    slopeVsPredictorFitMeas: measFit
+      ? {
+          slope: measFit.slope,
+          intercept: measFit.intercept,
+          n: predForMeas.length,
+          r: measFit.r,
+        }
+      : null,
+    slopeVsPredictorFitTrue: trueFit
+      ? {
+          slope: trueFit.slope,
+          intercept: trueFit.intercept,
+          n: predForTrue.length,
+          r: trueFit.r,
+        }
+      : null,
+    courses,
+    ageBandCurves,
+    visitAttendanceMatrix,
+  };
+}
+
 const CACHED_STAGE_ORDER: readonly PipelineCachedStageName[] = [
   "enrollment",
   "selection",
@@ -1977,46 +2768,9 @@ function executeRunPipeline(
     selCfg,
   );
   const measureDetails = computeMeasurementDetails(ensured.world, measure, followup);
-
-  // Deterministically strided scatter points (up to 350) for Cross-Sectional Analysis
-  const scatterPoints: AnalysisScatterPoint[] = [];
-  const totalMeas = measure.personIds.length;
-  const stride = Math.max(1, Math.ceil(totalMeas / 350));
-  const xVar = analysis.xVar;
-  const yVar = analysis.yVar;
-  for (let k = 0; k < totalMeas && scatterPoints.length < 350; k += stride) {
-    const pid = measure.personIds[k] ?? 0;
-    const age = snap.ageAtStudyYear[pid] ?? 70;
-    const xTrue = xVar === "age" ? age : (measure.trueValues[xVar][k] ?? Number.NaN);
-    const xMeas = xVar === "age" ? age : (measure.measured.byPhenotype[xVar][k] ?? Number.NaN);
-    const yTrue = measure.trueValues[yVar][k] ?? Number.NaN;
-    const yMeas = measure.measured.byPhenotype[yVar][k] ?? Number.NaN;
-    if (
-      !Number.isFinite(xTrue) ||
-      !Number.isFinite(yTrue) ||
-      !Number.isFinite(xMeas) ||
-      !Number.isFinite(yMeas)
-    ) {
-      continue;
-    }
-    const stCode = snap.clinicalStage[pid] ?? 0;
-    const stage: AnalysisScatterPoint["stage"] =
-      stCode === ClinicalStageCode.DEMENTIA
-        ? "Dementia"
-        : stCode === ClinicalStageCode.MCI
-          ? "MCI"
-          : "CU";
-    const amyPos = (snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL;
-    const tauPos = (snap.tauSuvr[pid] ?? 0) >= T_POS_SUVR;
-    const bioGroup: AnalysisScatterPoint["bioGroup"] = amyPos
-      ? tauPos
-        ? "A+T+"
-        : "A+T-"
-      : tauPos
-        ? "A-T+"
-        : "A-T-";
-    scatterPoints.push({ xTrue, yTrue, xMeas, yMeas, age, stage, bioGroup });
-  }
+  const analysisCfg = stageConfigs.analysis as AnalysisConfig;
+  const analysisDetails = computeAnalysisDetails(ensured.world, measure, analysis, analysisCfg);
+  const followupDetails = computeFollowupDetails(ensured.world, followup, analysis, analysisCfg);
 
   return {
     elapsedMs: result.elapsedMs + ensured.worldMs,
@@ -2080,6 +2834,17 @@ function executeRunPipeline(
     analysis: {
       xVar: analysis.xVar,
       yVar: analysis.yVar,
+      mode: analysisCfg.mode as AnalysisViewMode,
+      color: analysisCfg.color as AnalysisColorMode,
+      meas: analysisCfg.meas,
+      fit: analysisCfg.fit,
+      truth: analysisCfg.truth,
+      adjAge: analysisCfg.adjAge,
+      adjSex: analysisCfg.adjSex,
+      adjTiv: analysisCfg.adjTiv,
+      adjE4: analysisCfg.adjE4,
+      gA: analysisCfg.gA,
+      gB: analysisCfg.gB,
       ageRangeMatched: analysis.ageRangeMatched,
       truePopulationR: analysis.truePopulation.r,
       truePopulationN: analysis.truePopulation.n,
@@ -2093,6 +2858,11 @@ function executeRunPipeline(
       attenuationRatio: analysis.bias.attenuationRatio,
       selectionMeanDeltaY: analysis.bias.selectionMeanDeltaY,
       measurementMeanDeltaY: analysis.bias.measurementMeanDeltaY,
+      populationFit: analysisDetails.populationFit,
+      sampleTrueFit: analysisDetails.sampleTrueFit,
+      sampleMeasFit: analysisDetails.sampleMeasFit,
+      splitSummary: analysisDetails.splitSummary,
+      populationTrendPoints: analysisDetails.populationTrendPoints,
       byAgeBand: {
         trueSample: analysis.byAgeBand.trueSample.map((sub) => ({
           label: sub.label,
@@ -2121,13 +2891,21 @@ function executeRunPipeline(
           pValue: sub.stats.pValue,
         })),
       },
-      scatterPoints,
+      scatterPoints: analysisDetails.scatterPoints,
     },
     followup: {
       outcome: followup.outcome,
+      predictorVar: analysisCfg.lx,
       years: followup.years,
       stepMonths: followup.stepMonths,
       visitsPerParticipant: followup.visitsPerParticipant,
+      lview: analysisCfg.lview === "chg" ? "chg" : "traj",
+      ltime: analysisCfg.ltime === "years" ? "years" : "age",
+      lmeas: analysisCfg.lmeas,
+      lprac: analysisCfg.lprac,
+      lmean: analysisCfg.lmean,
+      lfit: analysisCfg.lfit,
+      ltruth: analysisCfg.ltruth,
       nWithSlope: followup.measuredSlopeStats.n,
       meanMeasuredSlope: followup.measuredSlopeStats.mean,
       measuredSlopeSd: followup.measuredSlopeStats.sd,
@@ -2138,6 +2916,9 @@ function executeRunPipeline(
       practiceAndErrorBias: followup.practiceAndErrorBias,
       attritionBias: followup.attritionBias,
       totalSlopeBias: followup.totalSlopeBias,
+      crossSectionalAgeSlope: followupDetails.crossSectionalAgeSlope,
+      slopeVsPredictorFitMeas: followupDetails.slopeVsPredictorFitMeas,
+      slopeVsPredictorFitTrue: followupDetails.slopeVsPredictorFitTrue,
       attendanceRatePct: followup.attendance.attendanceRatePct,
       dropoutParticipantPct: followup.attendance.dropoutParticipantPct,
       attendance: {
@@ -2148,6 +2929,9 @@ function executeRunPipeline(
         insufficientVisitsCount: followup.attendance.insufficientVisitsCount,
       },
       meanByVisit: followup.meanByVisit,
+      courses: followupDetails.courses,
+      ageBandCurves: followupDetails.ageBandCurves,
+      visitAttendanceMatrix: followupDetails.visitAttendanceMatrix,
     },
     intervention: {
       kind: interv.config.kind,

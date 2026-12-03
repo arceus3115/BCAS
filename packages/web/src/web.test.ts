@@ -31,9 +31,12 @@ import {
   type RunPipelinePayload,
   type RunWorldPayload,
   renderAnalysisScatterSvg,
+  renderAnalysisSplitBarsSvg,
   renderAttritionRetentionSvg,
   renderCohortCurveSvg,
   renderCompactRealityChecksStripSvg,
+  renderFollowupCoursesSvg,
+  renderFollowupSlopesSvg,
   renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
   renderMeasurementScatterSvg,
@@ -379,6 +382,26 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.ok(cohortSvg.startsWith("<svg "));
     const scatterSvg = renderAnalysisScatterSvg(pipeData);
     assert.ok(scatterSvg.startsWith("<svg "));
+    assert.ok(scatterSvg.includes("data-person-id="));
+    assert.ok(pipeData.analysis.splitSummary.enabled);
+    assert.ok(pipeData.analysis.splitSummary.groups !== null);
+    assert.ok(pipeData.analysis.populationFit !== null);
+    assert.ok(pipeData.analysis.populationTrendPoints.length > 0);
+    assert.ok(Number.isFinite(pipeData.analysis.scatterPoints[0]?.xMeasAdj ?? Number.NaN));
+    assert.ok(pipeData.followup.courses.length > 0);
+    assert.ok(pipeData.followup.ageBandCurves.length > 0);
+    assert.equal(
+      pipeData.followup.visitAttendanceMatrix.length,
+      pipeData.followup.visitsPerParticipant,
+    );
+    assert.ok(Number.isFinite(pipeData.followup.crossSectionalAgeSlope ?? Number.NaN));
+
+    const splitSvg = renderAnalysisSplitBarsSvg(pipeData);
+    assert.ok(splitSvg.startsWith("<svg ") && splitSvg.includes("Interaction p"));
+    const fuCoursesSvg = renderFollowupCoursesSvg(pipeData);
+    assert.ok(fuCoursesSvg.startsWith("<svg ") && fuCoursesSvg.includes("data-person-id="));
+    const fuSlopesSvg = renderFollowupSlopesSvg(pipeData);
+    assert.ok(fuSlopesSvg.startsWith("<svg ") && fuSlopesSvg.includes("data-person-id="));
     const customTracksLifeSvg = renderLifeTrajectorySvg(syntheticLife, [
       "mem",
       "ptau",

@@ -204,14 +204,113 @@ export interface AnalysisSubgroupSummary {
   readonly pValue: number | null;
 }
 
+export type AnalysisColorMode = "none" | "sex" | "e4" | "bio" | "dem" | "age" | "ses" | "mem";
+export type AnalysisViewMode = "age" | "split" | "xy";
+
 export interface AnalysisScatterPoint {
+  readonly personId: number;
   readonly xTrue: number;
   readonly yTrue: number;
   readonly xMeas: number;
   readonly yMeas: number;
+  readonly xTrueAdj: number;
+  readonly yTrueAdj: number;
+  readonly xMeasAdj: number;
+  readonly yMeasAdj: number;
   readonly age: number;
+  readonly sex: "female" | "male";
+  readonly apoeE4: number;
+  readonly ses: number;
+  readonly tiv: number;
+  readonly mem: number;
   readonly stage: "CU" | "MCI" | "Dementia";
   readonly bioGroup: "A-T-" | "A+T-" | "A-T+" | "A+T+";
+}
+
+export interface AnalysisLinearFit {
+  readonly slope: number;
+  readonly intercept: number;
+  readonly n: number;
+  readonly r: number | null;
+}
+
+export interface AnalysisSplitGroupStat {
+  readonly label: string;
+  readonly n: number;
+  readonly meanMeas: number | null;
+  readonly ciLoMeas: number | null;
+  readonly ciHiMeas: number | null;
+  readonly meanTrue: number | null;
+  readonly ciLoTrue: number | null;
+  readonly ciHiTrue: number | null;
+  readonly jitterMeas: readonly number[];
+  readonly jitterTrue: readonly number[];
+}
+
+export interface AnalysisSplitBarGroup {
+  readonly ageLabel: string;
+  readonly low: AnalysisSplitGroupStat;
+  readonly high: AnalysisSplitGroupStat;
+  readonly meanAllAliveTrue: number | null;
+}
+
+export interface AnalysisSplitSummary {
+  readonly enabled: boolean;
+  readonly splitByLabel: string;
+  readonly thresholdLabel: string;
+  readonly interactionPMeas: number | null;
+  readonly interactionPTrue: number | null;
+  readonly groups: readonly [AnalysisSplitBarGroup, AnalysisSplitBarGroup] | null;
+}
+
+export interface AnalysisPopulationTrendPoint {
+  readonly age: number;
+  readonly meanY: number;
+}
+
+export interface FollowupCourseTrace {
+  readonly personId: number;
+  readonly entryAge: number;
+  readonly ageBandLabel: string;
+  readonly ages: readonly number[];
+  readonly years: readonly number[];
+  readonly measVals: readonly (number | null)[];
+  readonly trueVals: readonly (number | null)[];
+  readonly attended: readonly boolean[];
+  readonly slopeMeas: number | null;
+  readonly slopeTrue: number | null;
+  readonly slopeTrueAll: number | null;
+  readonly entryPredictor: number | null;
+  readonly dropped: boolean;
+  readonly died: boolean;
+}
+
+export interface FollowupAgeBandCurve {
+  readonly label: string;
+  readonly minAge: number;
+  readonly maxAge: number;
+  readonly nPeople: number;
+  readonly points: readonly {
+    readonly visitIndex: number;
+    readonly yearsFromEntry: number;
+    readonly meanAge: number;
+    readonly meanMeas: number | null;
+    readonly meanTrueAttended: number | null;
+    readonly meanTrueAllAlive: number | null;
+  }[];
+}
+
+export interface FollowupVisitAttendancePct {
+  readonly visitIndex: number;
+  readonly yearsFromEntry: number;
+  readonly scheduledCount: number;
+  readonly seenCount: number;
+  readonly aliveCount: number;
+  readonly seenPct: number;
+  readonly alivePct: number;
+  readonly leftStudyPct: number;
+  readonly missedPct: number;
+  readonly deadPct: number;
 }
 
 export type PipelineCachedStageName =
@@ -372,6 +471,17 @@ export interface RunPipelinePayload {
   readonly analysis: {
     readonly xVar: AnalysisVarId;
     readonly yVar: PhenotypeId;
+    readonly mode: AnalysisViewMode;
+    readonly color: AnalysisColorMode;
+    readonly meas: boolean;
+    readonly fit: boolean;
+    readonly truth: boolean;
+    readonly adjAge: boolean;
+    readonly adjSex: boolean;
+    readonly adjTiv: boolean;
+    readonly adjE4: boolean;
+    readonly gA: readonly [number, number] | null;
+    readonly gB: readonly [number, number] | null;
     readonly ageRangeMatched: readonly [number, number];
     readonly truePopulationR: number | null;
     readonly truePopulationN: number;
@@ -385,6 +495,11 @@ export interface RunPipelinePayload {
     readonly attenuationRatio: number | null;
     readonly selectionMeanDeltaY: number;
     readonly measurementMeanDeltaY: number;
+    readonly populationFit: AnalysisLinearFit | null;
+    readonly sampleTrueFit: AnalysisLinearFit | null;
+    readonly sampleMeasFit: AnalysisLinearFit | null;
+    readonly splitSummary: AnalysisSplitSummary;
+    readonly populationTrendPoints: readonly AnalysisPopulationTrendPoint[];
     readonly byAgeBand: {
       readonly trueSample: readonly AnalysisSubgroupSummary[];
       readonly measuredSample: readonly AnalysisSubgroupSummary[];
@@ -397,9 +512,17 @@ export interface RunPipelinePayload {
   };
   readonly followup: {
     readonly outcome: LongitudinalVarId;
+    readonly predictorVar: AnalysisVarId;
     readonly years: number;
     readonly stepMonths: number;
     readonly visitsPerParticipant: number;
+    readonly lview: "traj" | "chg";
+    readonly ltime: "age" | "years";
+    readonly lmeas: boolean;
+    readonly lprac: boolean;
+    readonly lmean: boolean;
+    readonly lfit: boolean;
+    readonly ltruth: boolean;
     readonly nWithSlope: number;
     readonly meanMeasuredSlope: number;
     readonly measuredSlopeSd: number;
@@ -410,6 +533,9 @@ export interface RunPipelinePayload {
     readonly practiceAndErrorBias: number;
     readonly attritionBias: number;
     readonly totalSlopeBias: number;
+    readonly crossSectionalAgeSlope: number | null;
+    readonly slopeVsPredictorFitMeas: AnalysisLinearFit | null;
+    readonly slopeVsPredictorFitTrue: AnalysisLinearFit | null;
     readonly attendanceRatePct: number;
     readonly dropoutParticipantPct: number;
     readonly attendance: {
@@ -420,6 +546,9 @@ export interface RunPipelinePayload {
       readonly insufficientVisitsCount: number;
     };
     readonly meanByVisit: readonly FollowupVisitMeanPoint[];
+    readonly courses: readonly FollowupCourseTrace[];
+    readonly ageBandCurves: readonly FollowupAgeBandCurve[];
+    readonly visitAttendanceMatrix: readonly FollowupVisitAttendancePct[];
   };
   readonly intervention: {
     readonly kind: InterventionKind;

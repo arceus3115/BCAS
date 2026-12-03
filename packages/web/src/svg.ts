@@ -9,6 +9,8 @@ import {
   type RealityCheckScorecard,
 } from "@bcas/core";
 import type {
+  AnalysisColorMode,
+  AnalysisScatterPoint,
   EvaluateLifePayload,
   LifeEventMarker,
   LifePoint,
@@ -1292,61 +1294,175 @@ export function renderCohortCurveSvg(curveKey: CohortCurveKey, curveData: Cohort
 /**
  * Pure SVG side-by-side True vs. Measured Cross-Sectional Scatter Plot colored by biomarker status.
  */
-export function renderAnalysisScatterSvg(pipeline: RunPipelinePayload): string {
+export interface AnalysisScatterRenderOptions {
+  readonly mode?: "age" | "xy";
+  readonly color?: AnalysisColorMode;
+  readonly useAdjusted?: boolean;
+  readonly showFit?: boolean;
+  readonly showTruth?: boolean;
+}
+
+function analysisPointColor(
+  pt: AnalysisScatterPoint,
+  color: AnalysisColorMode,
+  contMin: number,
+  contMax: number,
+): string {
+  switch (color) {
+    case "none":
+      return "#2563eb";
+    case "sex":
+      return pt.sex === "female" ? "#db2777" : "#2563eb";
+    case "e4":
+      return pt.apoeE4 >= 2 ? "#dc2626" : pt.apoeE4 === 1 ? "#ea580c" : "#2563eb";
+    case "dem":
+      return pt.stage === "Dementia" ? "#dc2626" : pt.stage === "MCI" ? "#d97706" : "#059669";
+    case "bio":
+      switch (pt.bioGroup) {
+        case "A-T-":
+          return "#16a34a";
+        case "A+T-":
+          return "#d97706";
+        case "A-T+":
+          return "#7c3aed";
+        case "A+T+":
+          return "#dc2626";
+      }
+      break;
+    case "age":
+    case "ses":
+    case "mem": {
+      const val = color === "age" ? pt.age : color === "ses" ? pt.ses : pt.mem;
+      const span = Math.max(1e-6, contMax - contMin);
+      const t = Math.max(0, Math.min(1, (val - contMin) / span));
+      if (t < 0.35) return "#2563eb";
+      if (t < 0.7) return "#d97706";
+      return "#dc2626";
+    }
+  }
+  return "#2563eb";
+}
+
+export function renderAnalysisScatterSvg(
+  pipeline: RunPipelinePayload,
+  options?: AnalysisScatterRenderOptions,
+): string {
   const a = pipeline.analysis;
   const pts = a.scatterPoints;
-  const width = 880;
-  const height = 340;
-  const panelW = 365;
-  const panelH = 215;
-  const padT = 70;
-  const leftPanelX = 60;
-  const rightPanelX = 485;
+  const width = 920;
+  const height = 365;
+  const panelW = 376;
+  const panelH = 228;
+  const padT = 72;
+  const leftPanelX = 64;
+  const rightPanelX = 508;
 
-  const allX = pts.flatMap((p) => [p.xTrue, p.xMeas]);
-  const allY = pts.flatMap((p) => [p.yTrue, p.yMeas]);
+  const isAgeMode = (options?.mode ?? (a.mode === "age" ? "age" : "xy")) === "age";
+  const colorMode = options?.color ?? a.color;
+  const hasAdj = !isAgeMode && (a.adjAge || a.adjSex || a.adjTiv || a.adjE4);
+  const useAdjusted = options?.useAdjusted ?? hasAdj;
+  const showFit = options?.showFit ?? a.fit;
+  const showTruth = options?.showTruth ?? a.truth;
+
+  const getTrueX = (p: AnalysisScatterPoint): number =>
+    isAgeMode ? p.age : useAdjusted ? p.xTrueAdj : p.xTrue;
+  const getTrueY = (p: AnalysisScatterPoint): number =>
+    useAdjusted && !isAgeMode ? p.yTrueAdj : p.yTrue;
+  const getMeasX = (p: AnalysisScatterPoint): number =>
+    isAgeMode ? p.age : useAdjusted ? p.xMeasAdj : p.xMeas;
+  const getMeasY = (p: AnalysisScatterPoint): number =>
+    useAdjusted && !isAgeMode ? p.yMeasAdj : p.yMeas;
+
+  const allX = pts.flatMap((p) => [getTrueX(p), getMeasX(p)]);
+  const allY = pts.flatMap((p) => [getTrueY(p), getMeasY(p)]);
+  if (isAgeMode && a.populationTrendPoints.length > 0) {
+    for (const tp of a.populationTrendPoints) {
+      allX.push(tp.age);
+      allY.push(tp.meanY);
+    }
+  }
   const { min: xMin, max: xMax } = computeNiceRange(allX);
   const { min: yMin, max: yMax } = computeNiceRange(allY);
 
-  const bioColor = (grp: RunPipelinePayload["analysis"]["scatterPoints"][number]["bioGroup"]) => {
-    switch (grp) {
-      case "A-T-":
-        return "#16a34a";
-      case "A+T-":
-        return "#d97706";
-      case "A-T+":
-        return "#7c3aed";
-      case "A+T+":
-        return "#dc2626";
+  let contMin = 0;
+  let contMax = 1;
+  if (colorMode === "age" || colorMode === "ses" || colorMode === "mem") {
+    const vals = pts.map((p) =>
+      colorMode === "age" ? p.age : colorMode === "ses" ? p.ses : p.mem,
+    );
+    if (vals.length > 0) {
+      contMin = Math.min(...vals);
+      contMax = Math.max(...vals);
     }
-  };
+  }
+
+  const adjTags: string[] = [];
+  if (useAdjusted) {
+    if (a.adjAge && a.xVar !== "age") adjTags.push("age");
+    if (a.adjSex) adjTags.push("sex");
+    if (a.adjTiv && a.xVar !== "tiv" && a.yVar !== "tiv") adjTags.push("tiv");
+    if (a.adjE4) adjTags.push("e4");
+  }
+  const xLabel = isAgeMode ? "age (yrs)" : a.xVar;
+  const subtitle = `n=${pts.length} plotted (${a.measuredSampleN} selected) • Population r=${a.truePopulationR !== null ? a.truePopulationR.toFixed(3) : "N/A"}${adjTags.length > 0 ? ` • FWL adj: ${adjTags.join(", ")}` : " • unadjusted"}`;
 
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="True vs Measured Cross-Sectional Scatter Plot">`,
-    `<title>${escapeXml(`True vs Measured Scatter: ${a.xVar} vs ${a.yVar}`)}</title>`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="True vs Measured Cross-Sectional Scatter Plot">`,
+    `<title>${escapeXml(`True vs Measured Scatter: ${xLabel} vs ${a.yVar}`)}</title>`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
-    `<text x="24" y="30" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="var(--svg-text, #0f172a)">${escapeXml(`Selected Cohort Scatter: ${a.xVar} vs ${a.yVar}`)}</text>`,
-    `<text x="24" y="48" font-family="system-ui, sans-serif" font-size="11.5" fill="var(--svg-muted, #475569)">${escapeXml(`Up to 350 strided participants • True r=${a.trueSampleR !== null ? a.trueSampleR.toFixed(3) : "N/A"} vs Measured r=${a.measuredSampleR !== null ? a.measuredSampleR.toFixed(3) : "N/A"}`)}</text>`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escapeXml(`${isAgeMode ? "Age Relationship" : "Selected Cohort Scatter"}: ${xLabel} vs ${a.yVar}`)}</text>`,
+    `<text x="24" y="46" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escapeXml(subtitle)}</text>`,
   ];
 
   const panels = [
     {
       title: `True Selected Sample (r=${a.trueSampleR !== null ? a.trueSampleR.toFixed(3) : "N/A"})`,
       x0: leftPanelX,
-      getX: (p: (typeof pts)[number]) => p.xTrue,
-      getY: (p: (typeof pts)[number]) => p.yTrue,
+      getX: getTrueX,
+      getY: getTrueY,
+      fit: !isAgeMode ? a.sampleTrueFit : null,
+      isMeasured: false,
     },
     {
       title: `Measured Selected Sample (r=${a.measuredSampleR !== null ? a.measuredSampleR.toFixed(3) : "N/A"})`,
       x0: rightPanelX,
-      getX: (p: (typeof pts)[number]) => p.xMeas,
-      getY: (p: (typeof pts)[number]) => p.yMeas,
+      getX: getMeasX,
+      getY: getMeasY,
+      fit: !isAgeMode ? a.sampleMeasFit : null,
+      isMeasured: true,
     },
   ];
 
+  const computePanelOls = (
+    xs: readonly number[],
+    ys: readonly number[],
+  ): { slope: number; intercept: number } | null => {
+    if (xs.length < 3) return null;
+    let sx = 0;
+    let sy = 0;
+    for (let i = 0; i < xs.length; i++) {
+      sx += xs[i] ?? 0;
+      sy += ys[i] ?? 0;
+    }
+    const mx = sx / xs.length;
+    const my = sy / xs.length;
+    let sxx = 0;
+    let sxy = 0;
+    for (let i = 0; i < xs.length; i++) {
+      const dx = (xs[i] ?? 0) - mx;
+      const dy = (ys[i] ?? 0) - my;
+      sxx += dx * dx;
+      sxy += dx * dy;
+    }
+    if (sxx <= 1e-12) return null;
+    const slope = sxy / sxx;
+    return { slope, intercept: my - slope * mx };
+  };
+
   for (const pan of panels) {
-    const toX = (v: number): number => pan.x0 + ((v - xMin) / (xMax - xMin)) * panelW;
-    const toY = (v: number): number => padT + (1 - (v - yMin) / (yMax - yMin)) * panelH;
+    const toX = (v: number): number => pan.x0 + ((v - xMin) / Math.max(1e-6, xMax - xMin)) * panelW;
+    const toY = (v: number): number =>
+      padT + (1 - (v - yMin) / Math.max(1e-6, yMax - yMin)) * panelH;
     parts.push(
       `<text x="${pan.x0}" y="${padT - 8}" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="var(--svg-text, #0f172a)">${escapeXml(pan.title)}</text>`,
       `<rect x="${pan.x0}" y="${padT}" width="${panelW}" height="${panelH}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
@@ -1354,31 +1470,106 @@ export function renderAnalysisScatterSvg(pipeline: RunPipelinePayload): string {
       `<text x="${pan.x0 - 6}" y="${padT + panelH}" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.5" fill="var(--svg-muted, #64748b)">${yMin.toFixed(1)}</text>`,
       `<text x="${pan.x0}" y="${padT + panelH + 14}" font-family="ui-monospace, monospace" font-size="9.5" fill="var(--svg-muted, #64748b)">${xMin.toFixed(1)}</text>`,
       `<text x="${pan.x0 + panelW}" y="${padT + panelH + 14}" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.5" fill="var(--svg-muted, #64748b)">${xMax.toFixed(1)}</text>`,
+      `<text x="${pan.x0 + panelW / 2}" y="${padT + panelH + 16}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-muted, #475569)">${escapeXml(xLabel)}</text>`,
     );
 
+    const xs: number[] = [];
+    const ys: number[] = [];
     for (const pt of pts) {
-      const cx = toX(pan.getX(pt));
-      const cy = toY(pan.getY(pt));
+      const xv = pan.getX(pt);
+      const yv = pan.getY(pt);
+      xs.push(xv);
+      ys.push(yv);
+      const cx = toX(xv);
+      const cy = toY(yv);
+      const fill = analysisPointColor(pt, colorMode, contMin, contMax);
       parts.push(
-        `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="2.8" fill="${bioColor(pt.bioGroup)}" opacity="0.65" />`,
+        `<circle class="study-dot" data-person-id="${pt.personId}" data-x-val="${xv.toFixed(2)}" data-y-val="${yv.toFixed(2)}" data-age="${pt.age.toFixed(1)}" data-stage="${pt.stage}" data-bio="${pt.bioGroup}" data-apoe="${pt.apoeE4}" data-sex="${pt.sex}" data-kind="${pan.isMeasured ? "Measured" : "True"}" cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="2.9" fill="${fill}" opacity="0.68" />`,
       );
+    }
+
+    if (showTruth) {
+      if (isAgeMode && a.populationTrendPoints.length >= 2) {
+        const polyPts = a.populationTrendPoints
+          .map((tp) => `${fmtCoord(toX(tp.age))},${fmtCoord(toY(tp.meanY))}`)
+          .join(" ");
+        parts.push(
+          `<polyline fill="none" stroke="#15803d" stroke-width="2.2" stroke-dasharray="5,3" points="${polyPts}" />`,
+        );
+      } else if (!isAgeMode && a.populationFit && !useAdjusted) {
+        const y0 = a.populationFit.intercept + a.populationFit.slope * xMin;
+        const y1 = a.populationFit.intercept + a.populationFit.slope * xMax;
+        parts.push(
+          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+        );
+      }
+    }
+
+    if (showFit) {
+      const lineFit = !isAgeMode && !useAdjusted && pan.fit ? pan.fit : computePanelOls(xs, ys);
+      if (lineFit) {
+        const y0 = lineFit.intercept + lineFit.slope * xMin;
+        const y1 = lineFit.intercept + lineFit.slope * xMax;
+        parts.push(
+          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="var(--svg-text, #0f172a)" stroke-width="1.9" />`,
+        );
+      }
     }
   }
 
-  const bioLegend = [
-    { label: "A-T-", color: "#16a34a" },
-    { label: "A+T-", color: "#d97706" },
-    { label: "A-T+", color: "#7c3aed" },
-    { label: "A+T+", color: "#dc2626" },
-  ];
+  const legendItems: { label: string; color: string }[] =
+    colorMode === "sex"
+      ? [
+          { label: "Female", color: "#db2777" },
+          { label: "Male", color: "#2563eb" },
+        ]
+      : colorMode === "e4"
+        ? [
+            { label: "ε4− (0)", color: "#2563eb" },
+            { label: "ε4 het (1)", color: "#ea580c" },
+            { label: "ε4/ε4 (2)", color: "#dc2626" },
+          ]
+        : colorMode === "dem"
+          ? [
+              { label: "CU", color: "#059669" },
+              { label: "MCI", color: "#d97706" },
+              { label: "Dementia", color: "#dc2626" },
+            ]
+          : colorMode === "none"
+            ? [{ label: "Participant", color: "#2563eb" }]
+            : colorMode === "age" || colorMode === "ses" || colorMode === "mem"
+              ? [
+                  { label: `Low ${colorMode}`, color: "#2563eb" },
+                  { label: `Mid ${colorMode}`, color: "#d97706" },
+                  { label: `High ${colorMode}`, color: "#dc2626" },
+                ]
+              : [
+                  { label: "A-T-", color: "#16a34a" },
+                  { label: "A+T-", color: "#d97706" },
+                  { label: "A-T+", color: "#7c3aed" },
+                  { label: "A+T+", color: "#dc2626" },
+                ];
+
   const ly = height - 14;
-  for (let i = 0; i < bioLegend.length; i++) {
-    const item = bioLegend[i];
+  for (let i = 0; i < legendItems.length; i++) {
+    const item = legendItems[i];
     if (!item) continue;
-    const lx = 26 + i * 110;
+    const lx = 26 + i * 105;
     parts.push(
       `<circle cx="${lx}" cy="${ly - 3}" r="4" fill="${item.color}" />`,
-      `<text x="${lx + 10}" y="${ly}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${item.label}</text>`,
+      `<text x="${lx + 9}" y="${ly}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">${escapeXml(item.label)}</text>`,
+    );
+  }
+  if (showTruth) {
+    parts.push(
+      `<line x1="480" y1="${ly - 3}" x2="500" y2="${ly - 3}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+      `<text x="506" y="${ly}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Population truth</text>`,
+    );
+  }
+  if (showFit) {
+    parts.push(
+      `<line x1="628" y1="${ly - 3}" x2="648" y2="${ly - 3}" stroke="var(--svg-text, #0f172a)" stroke-width="1.9" />`,
+      `<text x="654" y="${ly}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Sample OLS fit</text>`,
     );
   }
 
