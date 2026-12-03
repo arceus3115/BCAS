@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-commit] Running Biome lint/format check, TypeScript typecheck, and tests..."
+npm run check
