@@ -26,6 +26,8 @@ export interface MountLifeDetailOptions {
   readonly context?: LifeDetailContext;
   readonly initialScaleMode?: LifeDetailScaleMode;
   readonly restAge?: number;
+  readonly onScaleModeChange?: (mode: LifeDetailScaleMode) => void;
+  readonly onRestAgeChange?: (age: number) => void;
 }
 
 function parseSvgFragment(markup: string): SVGElement | null {
@@ -244,8 +246,14 @@ export function mountLifeDetailInteractive(
     const pts = life.points;
     const minAgePt = pts[0]?.age ?? x0;
     const maxAgePt = pts[pts.length - 1]?.age ?? minAgePt;
+    if (pts.length === 0) {
+      headerEl.textContent = "No alive observations in age range";
+      return;
+    }
+    restAge = Math.max(minAgePt, Math.min(maxAgePt, Math.round(restAge)));
+    let isPinnedAge = false;
 
-    const updateCursor = (targetAge: number): void => {
+    const updateCursor = (targetAge: number, pinned = false): void => {
       if (pts.length === 0) return;
       const clamped = Math.max(minAgePt, Math.min(maxAgePt, Math.round(targetAge)));
       let ptIdx = pts.findIndex((p) => p.age === clamped);
@@ -260,7 +268,7 @@ export function mountLifeDetailInteractive(
         curLine.setAttribute("x1", xx.toFixed(1));
         curLine.setAttribute("x2", xx.toFixed(1));
       }
-      headerEl.textContent = `Age ${pt.age} (${life.birthYear + pt.age}) · vs age ${x0} (worse +)`;
+      headerEl.textContent = `Age ${pt.age} (${life.birthYear + pt.age}) · vs age ${x0} (worse +)${pinned ? " · pinned" : ""}`;
 
       for (const tr of activeTracks) {
         const dep = depMap.get(tr.key)?.[ptIdx] ?? Number.NaN;
@@ -290,25 +298,32 @@ export function mountLifeDetailInteractive(
     };
 
     svgNode.addEventListener("pointermove", (ev) => {
-      updateCursor(ageFromPointer(ev as PointerEvent));
+      updateCursor(ageFromPointer(ev as PointerEvent), false);
     });
     svgNode.addEventListener("pointerleave", () => {
-      updateCursor(restAge);
+      updateCursor(restAge, isPinnedAge);
     });
     svgNode.addEventListener("click", (ev) => {
-      restAge = Math.round(ageFromPointer(ev as PointerEvent));
-      updateCursor(restAge);
+      restAge = Math.max(
+        minAgePt,
+        Math.min(maxAgePt, Math.round(ageFromPointer(ev as PointerEvent))),
+      );
+      isPinnedAge = true;
+      options.onRestAgeChange?.(restAge);
+      updateCursor(restAge, true);
     });
 
-    updateCursor(restAge);
+    updateCursor(restAge, false);
   };
 
   btnSd.addEventListener("click", () => {
     scaleMode = "sd_worse_up";
+    options.onScaleModeChange?.(scaleMode);
     renderChart();
   });
   btnNorm.addEventListener("click", () => {
     scaleMode = "normalized";
+    options.onScaleModeChange?.(scaleMode);
     renderChart();
   });
 

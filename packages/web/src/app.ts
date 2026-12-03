@@ -29,7 +29,11 @@ import {
   type SpaghettiHighlightId,
   WorldSpaghettiGridController,
 } from "./charts-canvas.ts";
-import { mountAggregateCausalDial, mountLifeDetailInteractive } from "./charts-interactive.ts";
+import {
+  type LifeDetailScaleMode,
+  mountAggregateCausalDial,
+  mountLifeDetailInteractive,
+} from "./charts-interactive.ts";
 import {
   renderAnalysisSplitBarsSvg,
   renderAttritionRetentionSvg,
@@ -253,6 +257,9 @@ class BcasWebApp {
     "hip",
     "wba",
   ]);
+  private lifeScaleMode: LifeDetailScaleMode = "sd_worse_up";
+  private lifeRestAge: number | undefined = undefined;
+  private selectionAutoRunTimer: number | null = null;
   private selectedCohortKey: CohortCurveKey = "edu";
   private selectedCohortSex: "w" | "m" | "both" = "w";
 
@@ -721,9 +728,12 @@ class BcasWebApp {
       hlSelect.appendChild(opt);
     }
     this.spaghettiGrid = new WorldSpaghettiGridController(byId("world-spag-host"), {
-      onOpenLifeInDetail: (personId) => {
+      onOpenLifeInDetail: (personId, clickedAge) => {
         this.selectTabById("tab-life");
         byId<HTMLInputElement>("life-person-id").value = String(personId);
+        byId<HTMLInputElement>("life-age-min").value = "40";
+        byId<HTMLInputElement>("life-age-max").value = "110";
+        this.lifeRestAge = Number.isFinite(clickedAge) ? Math.round(clickedAge) : undefined;
         void this.evaluateLifeAction(personId, 40, 110);
       },
     });
@@ -805,38 +815,68 @@ class BcasWebApp {
     }
 
     // Life in Detail controls
-    const inspectWithBounds = (personId: number): void => {
-      const minAge = Number(byId<HTMLInputElement>("life-age-min").value);
-      const maxAge = Number(byId<HTMLInputElement>("life-age-max").value);
-      void this.evaluateLifeAction(
-        personId,
-        Number.isFinite(minAge) ? minAge : 40,
-        Number.isFinite(maxAge) ? maxAge : 110,
-      );
+    const readBoundedAges = (): { readonly minAge: number; readonly maxAge: number } => {
+      const minInput = byId<HTMLInputElement>("life-age-min");
+      const maxInput = byId<HTMLInputElement>("life-age-max");
+      const rawMin = Math.round(Number(minInput.value));
+      const rawMax = Math.round(Number(maxInput.value));
+      const minAge = Number.isFinite(rawMin) ? Math.max(18, Math.min(109, rawMin)) : 40;
+      const maxAge = Number.isFinite(rawMax)
+        ? Math.max(minAge + 1, Math.min(110, rawMax))
+        : Math.max(minAge + 1, 110);
+      minInput.value = String(minAge);
+      maxInput.value = String(maxAge);
+      return { minAge, maxAge };
     };
+    const inspectWithBounds = (personId: number, resetRestAge = true): void => {
+      const maxId = Math.max(0, (this.latestWorld?.overview.count ?? 1) - 1);
+      const safeId = Number.isFinite(personId)
+        ? Math.max(0, Math.min(maxId, Math.round(personId)))
+        : 0;
+      if (resetRestAge) this.lifeRestAge = undefined;
+      const { minAge, maxAge } = readBoundedAges();
+      void this.evaluateLifeAction(safeId, minAge, maxAge);
+    };
+    const lifeIdInput = byId<HTMLInputElement>("life-person-id");
+    const lifeMinInput = byId<HTMLInputElement>("life-age-min");
+    const lifeMaxInput = byId<HTMLInputElement>("life-age-max");
     byId<HTMLButtonElement>("btn-inspect-life").addEventListener("click", () => {
-      const idVal = Number(byId<HTMLInputElement>("life-person-id").value);
-      inspectWithBounds(idVal);
+      inspectWithBounds(Number(lifeIdInput.value));
+    });
+    lifeIdInput.addEventListener("change", () => {
+      inspectWithBounds(Number(lifeIdInput.value));
+    });
+    lifeIdInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") inspectWithBounds(Number(lifeIdInput.value));
+    });
+    lifeMinInput.addEventListener("change", () => {
+      inspectWithBounds(Number(lifeIdInput.value), false);
+    });
+    lifeMaxInput.addEventListener("change", () => {
+      inspectWithBounds(Number(lifeIdInput.value), false);
     });
     byId<HTMLButtonElement>("btn-life-prev").addEventListener("click", () => {
-      const cur = Number(byId<HTMLInputElement>("life-person-id").value);
-      inspectWithBounds(Math.max(0, cur - 1));
+      inspectWithBounds(Math.max(0, Number(lifeIdInput.value) - 1));
     });
     byId<HTMLButtonElement>("btn-life-next").addEventListener("click", () => {
       const maxId = Math.max(0, (this.latestWorld?.overview.count ?? 1) - 1);
-      const cur = Number(byId<HTMLInputElement>("life-person-id").value);
-      inspectWithBounds(Math.min(maxId, cur + 1));
+      inspectWithBounds(Math.min(maxId, Number(lifeIdInput.value) + 1));
     });
     byId<HTMLButtonElement>("btn-life-random").addEventListener("click", () => {
+      const spagIds = this.latestWorld?.spaghetti.samplePersonIds;
+      if (spagIds && spagIds.length > 0) {
+        const pick = spagIds[Math.floor(Math.random() * spagIds.length)] ?? 0;
+        inspectWithBounds(pick);
+        return;
+      }
       const count = this.latestWorld?.overview.count ?? 1;
-      const randId = Math.floor(Math.random() * count);
-      inspectWithBounds(randId);
+      inspectWithBounds(Math.floor(Math.random() * count));
     });
     byId<HTMLSelectElement>("life-sample-select").addEventListener("change", (ev) => {
       const sel = ev.currentTarget as HTMLSelectElement;
       const idVal = Number(sel.value);
       if (Number.isInteger(idVal) && idVal >= 0) {
-        byId<HTMLInputElement>("life-person-id").value = String(idVal);
+        lifeIdInput.value = String(idVal);
         inspectWithBounds(idVal);
       }
     });
@@ -905,7 +945,9 @@ class BcasWebApp {
     }
     selStratSelect.addEventListener("change", () => {
       this.selectionPreset = selStratSelect.value as SelectionPresetId;
-      this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
+      const canonical = getCanonicalSelectionStrategyId(this.selectionPreset);
+      this.settings.select.strat = canonical;
+      this.settings.select.y = this.defaultYForSelectionStrategy(canonical);
       this.renderStageControls();
       this.syncHudBadges();
       void this.runPipelineAction("selection");
@@ -1437,13 +1479,76 @@ class BcasWebApp {
         }
         btn.setAttribute("aria-pressed", this.activeLifeTracks.has(spec.key) ? "true" : "false");
         if (this.latestLife) {
-          mountLifeDetailInteractive(byId("life-svg-host"), this.latestLife, {
-            activeTracks: Array.from(this.activeLifeTracks),
-          });
+          this.mountLifeDetailChart(this.latestLife);
         }
       });
       bar.appendChild(btn);
     }
+  }
+
+  private defaultYForSelectionStrategy(canonical: string): LongitudinalVarId {
+    switch (canonical) {
+      case "a4":
+      case "resist":
+        return "amy";
+      case "taupos":
+        return "tau";
+      case "mci":
+      case "dementia":
+        return "cdr";
+      case "nondem":
+        return "mmse";
+      default:
+        return "mem";
+    }
+  }
+
+  private scheduleSelectionRefresh(): void {
+    if (this.selectionAutoRunTimer !== null) {
+      window.clearTimeout(this.selectionAutoRunTimer);
+    }
+    this.selectionAutoRunTimer = window.setTimeout(() => {
+      this.selectionAutoRunTimer = null;
+      if (this.latestWorld) {
+        void this.runPipelineAction("selection");
+      }
+    }, 220);
+  }
+
+  private mountLifeDetailChart(life: EvaluateLifePayload): void {
+    mountLifeDetailInteractive(byId("life-svg-host"), life, {
+      activeTracks: Array.from(this.activeLifeTracks),
+      initialScaleMode: this.lifeScaleMode,
+      ...(this.lifeRestAge !== undefined ? { restAge: this.lifeRestAge } : {}),
+      onScaleModeChange: (mode) => {
+        this.lifeScaleMode = mode;
+      },
+      onRestAgeChange: (age) => {
+        this.lifeRestAge = age;
+      },
+    });
+  }
+
+  private syncLifeSampleDropdown(personId: number): void {
+    const select = byId<HTMLSelectElement>("life-sample-select");
+    const targetVal = String(personId);
+    const existingCustom = select.querySelector<HTMLOptionElement>('option[data-custom="true"]');
+    const hasMatch = Array.from(select.options).some(
+      (o) => o.dataset.custom !== "true" && o.value === targetVal,
+    );
+    if (hasMatch) {
+      existingCustom?.remove();
+      select.value = targetVal;
+      return;
+    }
+    const customOpt = existingCustom ?? createEl("option");
+    customOpt.dataset.custom = "true";
+    customOpt.value = "";
+    customOpt.textContent = `Custom — Person #${personId.toLocaleString("en-US")}`;
+    if (!existingCustom) {
+      select.prepend(customOpt);
+    }
+    select.value = "";
   }
 
   private async loadBaselineFromDist(): Promise<void> {
@@ -2243,12 +2348,17 @@ class BcasWebApp {
             } else if (sec.stageId === "selection") {
               if (def.key === "strat") {
                 this.selectionPreset = String(nextVal) as SelectionPresetId;
-                this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
+                const canonical = getCanonicalSelectionStrategyId(this.selectionPreset);
+                this.settings.select.strat = canonical;
+                this.settings.select.y = this.defaultYForSelectionStrategy(canonical);
                 this.renderStageControls();
+                this.scheduleSelectionRefresh();
               } else if (def.key === "seed") {
                 this.settings.select.seed = Number(nextVal);
+                this.scheduleSelectionRefresh();
               } else if (def.key === "meas") {
                 this.settings.select.meas = Boolean(nextVal);
+                this.scheduleSelectionRefresh();
               }
             } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
               setAnalysisParamValue(
@@ -2310,6 +2420,7 @@ class BcasWebApp {
       resetSelectionPresetCriteria(this.settings, this.selectionPreset, this.baselineSettings);
       this.renderStageControls();
       this.syncHudBadges();
+      this.scheduleSelectionRefresh();
     });
     hdr.appendChild(rstBtn);
     out.push(hdr);
@@ -2406,6 +2517,7 @@ class BcasWebApp {
             (this.settings.select.q[canonical]?.[cDef.key] ?? null) !== baseRawVal,
           );
           this.syncHudBadges();
+          this.scheduleSelectionRefresh();
         });
         wrap.appendChild(input);
         grid.appendChild(wrap);
@@ -2417,6 +2529,7 @@ class BcasWebApp {
       grid.appendChild(
         this.buildControlNode(`selcrit-${canonical}`, cDef, numVal, baseNumVal, (nextVal) => {
           setSelectionCriteriaValue(this.settings, this.selectionPreset, cDef.key, Number(nextVal));
+          this.scheduleSelectionRefresh();
         }),
       );
     }
@@ -2465,6 +2578,7 @@ class BcasWebApp {
                   item.k,
                   Boolean(nextVal),
                 );
+                this.scheduleSelectionRefresh();
               },
             ),
           );
@@ -2494,6 +2608,7 @@ class BcasWebApp {
                   item.k,
                   nextVal as string | number,
                 );
+                this.scheduleSelectionRefresh();
               },
             ),
           );
@@ -2523,6 +2638,7 @@ class BcasWebApp {
                   item.k,
                   Number(nextVal),
                 );
+                this.scheduleSelectionRefresh();
               },
             ),
           );
@@ -3105,6 +3221,7 @@ class BcasWebApp {
 
   private renderLifeResults(life: EvaluateLifePayload): void {
     byId<HTMLInputElement>("life-person-id").value = String(life.personId);
+    this.syncLifeSampleDropdown(life.personId);
     renderKpiCards(byId("life-meta-strip"), [
       { label: "Person ID", value: `#${life.personId}` },
       { label: "Demographics", value: `${life.sex}, b.${life.birthYear}` },
@@ -3127,9 +3244,7 @@ class BcasWebApp {
       },
     ]);
 
-    mountLifeDetailInteractive(byId("life-svg-host"), life, {
-      activeTracks: Array.from(this.activeLifeTracks),
-    });
+    this.mountLifeDetailChart(life);
 
     const table = byId<HTMLTableElement>("life-table");
     table.style.setProperty("--label-2", '"Stage"');
@@ -3250,7 +3365,15 @@ class BcasWebApp {
     if (s.misclassification) {
       const ms = s.misclassification;
       misBanner.hidden = false;
-      misBanner.textContent = `Misclassification under noisy entry screening: ${ms.fpEligibleCount} false-positive seekers qualify on noise (${ms.selectedWrongCount} of ${s.selectedCount} selected fail true criteria); ${ms.fnEligibleCount} of ${ms.trueEligibleCount} true-eligible seekers were missed. True vs. measured selected overlap (Jaccard): ${ms.jaccardOverlapPct.toFixed(1)}%.`;
+      if (
+        ms.fpEligibleCount === 0 &&
+        ms.fnEligibleCount === 0 &&
+        (s.strategy === "random" || s.strategy === "escape" || s.strategy === "dementia")
+      ) {
+        misBanner.textContent = `No phenotype-threshold misclassification under "${s.preset}" (selection uses demographics/genotype/diagnosis rather than noisy continuous cutoffs). Switch to SuperAgers, A4-like, Non-demented, Maintainers, or Resilience to observe false positives and missed cases.`;
+      } else {
+        misBanner.textContent = `Misclassification under noisy entry screening: ${ms.fpEligibleCount} false-positive seekers qualify on noise (${ms.selectedWrongCount} of ${s.selectedCount} selected fail true criteria); ${ms.fnEligibleCount} of ${ms.trueEligibleCount} true-eligible seekers were missed. True vs. measured selected overlap (Jaccard): ${ms.jaccardOverlapPct.toFixed(1)}%.`;
+      }
     } else {
       misBanner.hidden = true;
     }

@@ -1570,14 +1570,71 @@ function computeSelectionDetails(
   }
 
   const thresholds: SelectionThresholdLine[] = [];
+  const critNum = (key: string, fallback: number): number => {
+    const v = resolved.criteria[key];
+    return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  };
   if (yVar === "amy") {
-    thresholds.push({ value: A_POS_CL, label: `Aβ+ (${A_POS_CL} CL)` });
+    const amyCut =
+      resolved.canonical === "a4" || resolved.canonical === "resist"
+        ? critNum("amy", A_POS_CL)
+        : resolved.canonical === "nondem" && resolved.criteria.bneg === true
+          ? critNum("bAmy", 12)
+          : resolved.canonical === "mci" && resolved.criteria.bpos === true
+            ? critNum("bAmy", A_POS_CL)
+            : A_POS_CL;
+    thresholds.push({
+      value: amyCut,
+      label:
+        resolved.canonical === "resist" ||
+        (resolved.canonical === "nondem" && resolved.criteria.bneg === true)
+          ? `Aβ < ${amyCut} CL`
+          : `Aβ ≥ ${amyCut} CL`,
+    });
   } else if (yVar === "tau") {
-    thresholds.push({ value: T_POS_SUVR, label: `Tau+ (${T_POS_SUVR.toFixed(2)} SUVR)` });
-  }
-  if (resolved.canonical === "mci" && yVar === "cdr") {
-    thresholds.push({ value: 0.5, label: "CDR 0.5" }, { value: 2.5, label: "CDR 2.5" });
+    const tauCut =
+      resolved.canonical === "taupos"
+        ? critNum("tau", T_POS_SUVR)
+        : resolved.canonical === "nondem" && resolved.criteria.bneg === true
+          ? critNum("bTau", 1.25)
+          : T_POS_SUVR;
+    thresholds.push({
+      value: tauCut,
+      label: `Tau ${resolved.canonical === "nondem" ? "<" : "≥"} ${tauCut.toFixed(2)} SUVR`,
+    });
+  } else if (yVar === "mmse") {
+    if (
+      resolved.canonical === "nondem" &&
+      resolved.criteria.by !== "cdr" &&
+      resolved.criteria.by !== "stage"
+    ) {
+      const mmCut = critNum("mmse", 24);
+      thresholds.push({ value: mmCut, label: `MMSE ≥ ${mmCut}` });
+    } else if (resolved.canonical === "mci") {
+      const mmLo = critNum("mmLo", 24);
+      const mmHi = critNum("mmHi", 30);
+      thresholds.push({ value: mmLo, label: `MMSE ≥ ${mmLo}` });
+      if (mmHi < 30) thresholds.push({ value: mmHi, label: `MMSE ≤ ${mmHi}` });
+    }
+  } else if (yVar === "cdr") {
+    if (resolved.canonical === "mci") {
+      const cdrLo = critNum("cdrLo", 0.5);
+      const cdrHi = critNum("cdrHi", 2.5);
+      thresholds.push(
+        { value: cdrLo, label: `CDR ≥ ${cdrLo}` },
+        { value: cdrHi, label: `CDR ≤ ${cdrHi}` },
+      );
+    } else if (resolved.canonical === "nondem" && resolved.criteria.by === "cdr") {
+      const cdrCut = critNum("cdr", 2.5);
+      thresholds.push({ value: cdrCut, label: `CDR ≤ ${cdrCut}` });
+    } else if (resolved.canonical === "a4" || resolved.canonical === "taupos") {
+      const cdrCut = critNum("cdr", 0);
+      thresholds.push({ value: cdrCut, label: `CDR ≤ ${cdrCut}` });
+    } else if (resolved.canonical === "dementia") {
+      thresholds.push({ value: 3, label: "Dementia (CDR ≥ 3)" });
+    }
   } else if (resolved.canonical === "super" && yVar === "mem") {
+    const thr = critNum("thr", world.config.p.saThr);
     const saRes = classifySuperAgersNwRule(
       {
         count: world.count,
@@ -1588,7 +1645,7 @@ function computeSelectionDetails(
         exe: snap.executive,
         sem: snap.semantic,
       },
-      world.config.p.saThr,
+      thr,
     );
     if (Number.isFinite(saRes.memThreshold)) {
       thresholds.push({ value: saRes.memThreshold, label: "SuperAger cut" });
@@ -1596,38 +1653,53 @@ function computeSelectionDetails(
   }
 
   const measSnap = select.screeningMeasured;
-  const measIdxByPid = new Map<number, number>();
-  if (measSnap) {
+  const directPidIndex = measSnap !== null && measSnap.personIds.length === world.count;
+  const measIdxByPid = directPidIndex ? null : new Map<number, number>();
+  if (measSnap && measIdxByPid) {
     for (let k = 0; k < measSnap.personIds.length; k++) {
       const pid = measSnap.personIds[k];
       if (pid !== undefined) measIdxByPid.set(pid, k);
     }
   }
+  const readMeasAtPid = (arr: Float32Array | null, pid: number, fallback: number): number => {
+    if (!arr) return fallback;
+    const idx = directPidIndex ? pid : measIdxByPid?.get(pid);
+    if (idx === undefined) return fallback;
+    const v = arr[idx];
+    return v !== undefined && Number.isFinite(v) ? v : fallback;
+  };
 
   const loAge = select.ageMin;
   const hiAge = select.ageMax;
   const inWindowSeekers: number[] = [];
+  const fnSeekers: number[] = [];
   const prioritizedSet = new Set<number>();
-  for (let k = 0; k < select.selectedIds.length && prioritizedSet.size < 450; k++) {
+
+  // Unbiased strided sample across ALL selectedIds (avoids women-first quota bias)
+  const selStride = Math.max(1, Math.ceil(select.selectedIds.length / 450));
+  for (let k = 0; k < select.selectedIds.length && prioritizedSet.size < 450; k += selStride) {
     const pid = select.selectedIds[k];
     if (pid !== undefined) prioritizedSet.add(pid);
-  }
-  if (select.criterionBasis === "measured") {
-    for (let k = 0; k < enroll.enrolledIds.length; k++) {
-      const pid = enroll.enrolledIds[k] ?? -1;
-      if (pid >= 0 && trueEligMask[pid] === 1 && measEligMask[pid] !== 1) {
-        prioritizedSet.add(pid);
-        if (prioritizedSet.size >= 700) break;
-      }
-    }
   }
   for (let k = 0; k < enroll.enrolledIds.length; k++) {
     const pid = enroll.enrolledIds[k] ?? -1;
     if (pid < 0) continue;
     const age = snap.ageAtStudyYear[pid] ?? 0;
-    if (age >= loAge && age <= hiAge && !prioritizedSet.has(pid)) {
+    if (age < loAge || age > hiAge) continue;
+    if (
+      select.criterionBasis === "measured" &&
+      trueEligMask[pid] === 1 &&
+      measEligMask[pid] !== 1
+    ) {
+      fnSeekers.push(pid);
+    } else if (!prioritizedSet.has(pid)) {
       inWindowSeekers.push(pid);
     }
+  }
+  const fnStride = Math.max(1, Math.ceil(fnSeekers.length / 250));
+  for (let k = 0; k < fnSeekers.length && prioritizedSet.size < 700; k += fnStride) {
+    const pid = fnSeekers[k];
+    if (pid !== undefined) prioritizedSet.add(pid);
   }
 
   const remainingSlots = Math.max(0, 1200 - prioritizedSet.size);
@@ -1642,23 +1714,48 @@ function computeSelectionDetails(
   const tauTrueArr = snap.tauSuvr;
   const yMeasArr = measSnap ? measSnap.byPhenotype[yVar] : null;
   const tauMeasArr = measSnap ? measSnap.byPhenotype.tau : null;
+  const memMeasArr = measSnap ? measSnap.byPhenotype.mem : null;
 
-  const resilTaus: number[] = [];
-  const resilMems: number[] = [];
+  // Compute unbiased Resilience OLS fit across ALL enrolled Aβ+ seekers in the age window
+  let resilienceFit: SelectionResilienceFit | null = null;
+  if (resolved.canonical === "resil") {
+    const resilTaus: number[] = [];
+    const resilMems: number[] = [];
+    const apos = resolved.criteria.apos !== false;
+    for (let k = 0; k < enroll.enrolledIds.length; k++) {
+      const pid = enroll.enrolledIds[k] ?? -1;
+      if (pid < 0 || snap.aliveAtStudyYear[pid] !== 1 || snap.dementiaFlag[pid] === 1) continue;
+      const age = snap.ageAtStudyYear[pid] ?? -1;
+      if (age < loAge || age > hiAge) continue;
+      if (apos && (snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) < A_POS_CL) continue;
+      const tv = readMeasAtPid(tauMeasArr, pid, tauTrueArr[pid] ?? Number.NaN);
+      const mv = readMeasAtPid(memMeasArr, pid, snap.episodic[pid] ?? Number.NaN);
+      if (Number.isFinite(tv) && Number.isFinite(mv)) {
+        resilTaus.push(tv);
+        resilMems.push(mv);
+      }
+    }
+    const fit = fitSimpleLinear(resilTaus, resilMems);
+    if (fit) {
+      const cutRaw = resolved.criteria.cut;
+      const cutSd = typeof cutRaw === "number" ? cutRaw : 1;
+      resilienceFit = {
+        slope: fit.slope,
+        intercept: fit.intercept,
+        cutSd,
+        residSd: fit.residSd,
+      };
+    }
+  }
+
   const points: SelectionPlotPoint[] = [];
-
   for (const pid of plotIds) {
     const age = snap.ageAtStudyYear[pid] ?? 70;
     const yTrue = yTrueArr[pid] ?? Number.NaN;
-    const mIdx = measIdxByPid.get(pid);
-    const yMeas = mIdx !== undefined && yMeasArr ? (yMeasArr[mIdx] ?? yTrue) : yTrue;
+    const yMeas = readMeasAtPid(yMeasArr, pid, yTrue);
     const tauT = tauTrueArr[pid] ?? Number.NaN;
-    const tauVal = mIdx !== undefined && tauMeasArr ? (tauMeasArr[mIdx] ?? tauT) : tauT;
+    const tauVal = readMeasAtPid(tauMeasArr, pid, tauT);
     if (!Number.isFinite(yTrue)) continue;
-    if (resolved.canonical === "resil" && (snap.amyloidCl[pid] ?? 0) >= A_POS_CL) {
-      resilTaus.push(tauVal);
-      resilMems.push(snap.episodic[pid] ?? Number.NaN);
-    }
     const apoeCode = pop.apoeGenotype[pid] ?? 3;
     points.push({
       personId: pid,
@@ -1672,21 +1769,6 @@ function computeSelectionDetails(
       apoeLabel: APOE_LABELS[apoeCode] ?? "e3/e3",
       sex: pop.sex[pid] === 1 ? "female" : "male",
     });
-  }
-
-  let resilienceFit: SelectionResilienceFit | null = null;
-  if (resolved.canonical === "resil") {
-    const fit = fitSimpleLinear(resilTaus, resilMems);
-    if (fit) {
-      const cutRaw = resolved.criteria.cut;
-      const cutSd = typeof cutRaw === "number" ? cutRaw : 1;
-      resilienceFit = {
-        slope: fit.slope,
-        intercept: fit.intercept,
-        cutSd,
-        residSd: fit.residSd,
-      };
-    }
   }
 
   return { yVar, resilienceFit, misclassification, thresholds, points };
@@ -3020,7 +3102,7 @@ function executeRunPipeline(
 
   const worldKey = state.worldConfigKey ?? JSON.stringify(settings.world);
   const enrollKey = JSON.stringify([worldKey, stageConfigs.enrollment]);
-  const selectKey = JSON.stringify([enrollKey, stageConfigs.selection]);
+  const selectKey = JSON.stringify([enrollKey, stageConfigs.selection, stageConfigs.measurement]);
   const measureKey = JSON.stringify([worldKey, selectKey, stageConfigs.measurement]);
   const analysisKey = JSON.stringify([
     worldKey,

@@ -1874,10 +1874,29 @@ export function renderLifeDetailV104Svg(
   const activeTracks = tracks.length > 0 ? tracks : LIFE_DETAIL_TRACKS.slice(0, 1);
 
   const pts = life.points;
+  const width = 760;
+  if (pts.length === 0) {
+    const height = 220;
+    const deathMsg =
+      life.deathAge !== null
+        ? `Person #${life.personId} died at age ${life.deathAge.toFixed(1)}, before the selected Min age (${life.baseAge}).`
+        : `No alive trajectory points available for Person #${life.personId} in the selected age range.`;
+    return [
+      `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeXml(deathMsg)}">`,
+      `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+      `<text x="${width / 2}" y="${height / 2 - 8}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600" fill="var(--svg-text, #0f172a)">${escapeXml(deathMsg)}</text>`,
+      `<text x="${width / 2}" y="${height / 2 + 14}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11.5" fill="var(--svg-muted, #64748b)">Lower Min age (e.g., 18) or inspect another individual to view full curves.</text>`,
+      "</svg>",
+    ].join("\n");
+  }
+
   const x0 = pts[0]?.age ?? life.baseAge ?? 40;
   const lastAge = pts[pts.length - 1]?.age ?? 90;
-  const deathOrLast = life.deathAge ?? lastAge;
-  const x1 = Math.min(105, Math.max(x0 + 20, Math.ceil((deathOrLast + 1) / 5) * 5));
+  const deathOrLast = life.deathAge !== null ? Math.min(lastAge + 1, life.deathAge) : lastAge;
+  const x1 = Math.min(
+    110,
+    Math.max(x0 + 10, Math.ceil((Math.max(lastAge, deathOrLast) + 1) / 5) * 5),
+  );
 
   const depsByKey = new Map<LifeTrackKey, number[]>();
   let yLo = -0.25;
@@ -1899,7 +1918,6 @@ export function renderLifeDetailV104Svg(
   yLo -= pad;
   yHi += pad;
 
-  const width = 760;
   const L0 = 44;
   const R0 = width - 16;
   const xMap = (a: number): number => L0 + ((a - x0) / Math.max(1, x1 - x0)) * (R0 - L0);
@@ -1942,7 +1960,7 @@ export function renderLifeDetailV104Svg(
   const yMap = (v: number): number => bot - ((v - yLo) / Math.max(1e-6, yHi - yLo)) * plotH;
 
   const parts: string[] = [
-    `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-x0="${x0}" data-x1="${x1}" data-l0="${L0}" data-r0="${R0}" data-top="${top}" data-bot="${bot}" data-ylo="${yLo}" data-yhi="${yHi}" data-base-age="${x0}" role="img" aria-label="${escapeXml(`Person #${life.personId} trajectory: SD departure from age ${x0}, worse upward`)}">`,
+    `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="100%" data-x0="${x0}" data-x1="${x1}" data-l0="${L0}" data-r0="${R0}" data-top="${top}" data-bot="${bot}" data-ylo="${yLo}" data-yhi="${yHi}" data-base-age="${x0}" role="img" aria-label="${escapeXml(`Person #${life.personId} trajectory: SD departure from age ${x0}, worse upward`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
   ];
 
