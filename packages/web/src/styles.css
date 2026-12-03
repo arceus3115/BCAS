@@ -11,6 +11,7 @@
 }
 
 :root {
+  /* Okabe-Ito / Paul Tol Colorblind-Safe Light Palette (deuteranopia, protanopia, tritanopia safe) */
   --bg-light: #f1f5f9;
   --surface-light: #ffffff;
   --surface-alt-light: #f8fafc;
@@ -19,18 +20,35 @@
   --border-soft-light: #e2e8f0;
   --text-light: #0f172a;
   --muted-light: #475569;
-  --accent-light: #1d4ed8;
-  --accent-soft-light: #dbeafe;
-  --accent-text-light: #ffffff;
-  --band-light: #ecfdf5;
-  --danger-bg-light: #fee2e2;
-  --danger-text-light: #991b1b;
-  --pass-bg-light: #dcfce7;
-  --pass-text-light: #166534;
-  --warn-bg-light: #fef3c7;
-  --warn-text-light: #92400e;
-  --focus-light: #c026d3;
 
+  --cb-blue-light: #005ab5;
+  --cb-sky-light: #0072b2;
+  --cb-teal-light: #00876c;
+  --cb-amber-light: #c47d00;
+  --cb-vermilion-light: #c84b00;
+  --cb-purple-light: #7a378b;
+  --cb-magenta-light: #aa3377;
+  --cb-indigo-light: #332288;
+  --cb-olive-light: #8c7a00;
+  --cb-slate-light: #475569;
+
+  --accent-light: var(--cb-blue-light);
+  --accent-soft-light: #dcebfd;
+  --accent-text-light: #ffffff;
+  --util-accent-light: var(--cb-purple-light);
+  --util-soft-light: #f3e8f6;
+  --util-surface-light: #f8f2fa;
+  --util-border-light: #d2b2dc;
+  --band-light: #e3f5f0;
+  --danger-bg-light: #fde7da;
+  --danger-text-light: #9e3400;
+  --pass-bg-light: #dff5ee;
+  --pass-text-light: #005e4b;
+  --warn-bg-light: #fef2d2;
+  --warn-text-light: #7c4500;
+  --focus-light: var(--cb-magenta-light);
+
+  /* Okabe-Ito / Paul Tol Colorblind-Safe Dark Palette */
   --bg-dark: #090d16;
   --surface-dark: #111827;
   --surface-alt-dark: #1a2234;
@@ -39,17 +57,33 @@
   --border-soft-dark: #1f2937;
   --text-dark: #f1f5f9;
   --muted-dark: #94a3b8;
-  --accent-dark: #60a5fa;
-  --accent-soft-dark: #1e3a8a;
+
+  --cb-blue-dark: #56b4e9;
+  --cb-sky-dark: #7cc6f2;
+  --cb-teal-dark: #4dd4ac;
+  --cb-amber-dark: #f0b429;
+  --cb-vermilion-dark: #ff8547;
+  --cb-purple-dark: #d689b8;
+  --cb-magenta-dark: #e08bb8;
+  --cb-indigo-dark: #8f9bff;
+  --cb-olive-dark: #d8c858;
+  --cb-slate-dark: #94a3b8;
+
+  --accent-dark: var(--cb-blue-dark);
+  --accent-soft-dark: #123452;
   --accent-text-dark: #090d16;
-  --band-dark: #064e3b;
-  --danger-bg-dark: #450a0a;
-  --danger-text-dark: #fecaca;
-  --pass-bg-dark: #052e16;
-  --pass-text-dark: #bbf7d0;
-  --warn-bg-dark: #451a03;
-  --warn-text-dark: #fde68a;
-  --focus-dark: #f472b6;
+  --util-accent-dark: var(--cb-purple-dark);
+  --util-soft-dark: #371e3f;
+  --util-surface-dark: #21162a;
+  --util-border-dark: #633b72;
+  --band-dark: #0b352d;
+  --danger-bg-dark: #3e1705;
+  --danger-text-dark: #ffa06e;
+  --pass-bg-dark: #092d25;
+  --pass-text-dark: #6ce5c2;
+  --warn-bg-dark: #3b2604;
+  --warn-text-dark: #f9ce63;
+  --focus-dark: var(--cb-magenta-dark);
 
   --bg: var(--bg-light);
   --surface: var(--surface-light);
@@ -59,9 +93,25 @@
   --border-soft: var(--border-soft-light);
   --text: var(--text-light);
   --muted: var(--muted-light);
+
+  --cb-blue: var(--cb-blue-light);
+  --cb-sky: var(--cb-sky-light);
+  --cb-teal: var(--cb-teal-light);
+  --cb-amber: var(--cb-amber-light);
+  --cb-vermilion: var(--cb-vermilion-light);
+  --cb-purple: var(--cb-purple-light);
+  --cb-magenta: var(--cb-magenta-light);
+  --cb-indigo: var(--cb-indigo-light);
+  --cb-olive: var(--cb-olive-light);
+  --cb-slate: var(--cb-slate-light);
+
   --accent: var(--accent-light);
   --accent-soft: var(--accent-soft-light);
   --accent-text: var(--accent-text-light);
+  --util-accent: var(--util-accent-light);
+  --util-soft: var(--util-soft-light);
+  --util-surface: var(--util-surface-light);
+  --util-border: var(--util-border-light);
   --danger-bg: var(--danger-bg-light);
   --danger-text: var(--danger-text-light);
   --pass-bg: var(--pass-bg-light);
@@ -94,9 +144,25 @@
     --border-soft: var(--border-soft-dark);
     --text: var(--text-dark);
     --muted: var(--muted-dark);
+
+    --cb-blue: var(--cb-blue-dark);
+    --cb-sky: var(--cb-sky-dark);
+    --cb-teal: var(--cb-teal-dark);
+    --cb-amber: var(--cb-amber-dark);
+    --cb-vermilion: var(--cb-vermilion-dark);
+    --cb-purple: var(--cb-purple-dark);
+    --cb-magenta: var(--cb-magenta-dark);
+    --cb-indigo: var(--cb-indigo-dark);
+    --cb-olive: var(--cb-olive-dark);
+    --cb-slate: var(--cb-slate-dark);
+
     --accent: var(--accent-dark);
     --accent-soft: var(--accent-soft-dark);
     --accent-text: var(--accent-text-dark);
+    --util-accent: var(--util-accent-dark);
+    --util-soft: var(--util-soft-dark);
+    --util-surface: var(--util-surface-dark);
+    --util-border: var(--util-border-dark);
     --danger-bg: var(--danger-bg-dark);
     --danger-text: var(--danger-text-dark);
     --pass-bg: var(--pass-bg-dark);
@@ -127,9 +193,25 @@
     --border-soft: light-dark(var(--border-soft-light), var(--border-soft-dark));
     --text: light-dark(var(--text-light), var(--text-dark));
     --muted: light-dark(var(--muted-light), var(--muted-dark));
+
+    --cb-blue: light-dark(var(--cb-blue-light), var(--cb-blue-dark));
+    --cb-sky: light-dark(var(--cb-sky-light), var(--cb-sky-dark));
+    --cb-teal: light-dark(var(--cb-teal-light), var(--cb-teal-dark));
+    --cb-amber: light-dark(var(--cb-amber-light), var(--cb-amber-dark));
+    --cb-vermilion: light-dark(var(--cb-vermilion-light), var(--cb-vermilion-dark));
+    --cb-purple: light-dark(var(--cb-purple-light), var(--cb-purple-dark));
+    --cb-magenta: light-dark(var(--cb-magenta-light), var(--cb-magenta-dark));
+    --cb-indigo: light-dark(var(--cb-indigo-light), var(--cb-indigo-dark));
+    --cb-olive: light-dark(var(--cb-olive-light), var(--cb-olive-dark));
+    --cb-slate: light-dark(var(--cb-slate-light), var(--cb-slate-dark));
+
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
     --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+    --util-accent: light-dark(var(--util-accent-light), var(--util-accent-dark));
+    --util-soft: light-dark(var(--util-soft-light), var(--util-soft-dark));
+    --util-surface: light-dark(var(--util-surface-light), var(--util-surface-dark));
+    --util-border: light-dark(var(--util-border-light), var(--util-border-dark));
     --danger-bg: light-dark(var(--danger-bg-light), var(--danger-bg-dark));
     --danger-text: light-dark(var(--danger-text-light), var(--danger-text-dark));
     --pass-bg: light-dark(var(--pass-bg-light), var(--pass-bg-dark));
@@ -148,6 +230,16 @@
     --scrollbar-track: light-dark(#e2e8f0, #1e293b);
     --scrollbar-thumb: light-dark(#64748b, #94a3b8);
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --accent: Highlight;
+    --util-accent: LinkText;
+    --border: CanvasText;
+    --border-soft: GrayText;
+    --focus-ring: Highlight;
   }
 }
 
@@ -1393,8 +1485,8 @@ details:not([open])::details-content {
 
 .spag-swatch-sy {
   block-size: 10px;
-  background: var(--band-light);
-  border: 1px solid var(--border);
+  background: var(--svg-band);
+  border: 1px solid var(--cb-teal);
 }
 
 .spag-swatch-ctx {
@@ -1402,11 +1494,11 @@ details:not([open])::details-content {
 }
 
 .spag-swatch-dem {
-  background: var(--danger-text);
+  background: var(--cb-vermilion);
 }
 
 .spag-swatch-hl {
-  background: var(--accent);
+  background: var(--cb-blue);
 }
 
 /* Interactive v104 Life in Detail Scrubber & Side Readout */
@@ -2031,9 +2123,9 @@ details:not([open])::details-content {
 }
 
 .eq-token-modified {
-  border-color: var(--warn-border, #d97706);
-  background: color-mix(in srgb, #f59e0b 18%, var(--surface));
-  color: #b45309;
+  border-color: var(--cb-amber);
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 /* Accessible Copy Button & live-region bubble (copy-button guide) */
@@ -2063,19 +2155,19 @@ details:not([open])::details-content {
 }
 
 .copy-button[data-copied] {
-  border-color: #16a34a;
-  color: #15803d;
+  border-color: var(--cb-teal);
+  color: var(--pass-text);
 }
 
 .copy-button[data-failed] {
-  border-color: #dc2626;
-  color: #dc2626;
+  border-color: var(--cb-vermilion);
+  color: var(--danger-text);
 }
 
 .copy-tip {
   font-size: 0.72rem;
   font-weight: 600;
-  color: #15803d;
+  color: var(--pass-text);
   opacity: 0;
   transition: opacity 0.15s ease;
   white-space: nowrap;
@@ -2087,7 +2179,7 @@ details:not([open])::details-content {
 }
 
 .copy-button[data-failed] + .copy-tip {
-  color: #dc2626;
+  color: var(--danger-text);
 }
 
 .copyable {
@@ -2214,21 +2306,21 @@ details:not([open])::details-content {
 }
 
 .changelog-tag-puzzle {
-  background: color-mix(in srgb, #f59e0b 18%, var(--surface));
-  color: #b45309;
-  border: 1px solid color-mix(in srgb, #d97706 45%, transparent);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border: 1px solid color-mix(in oklab, var(--cb-amber) 55%, transparent);
 }
 
 .changelog-tag-calibration {
-  background: color-mix(in srgb, #2563eb 14%, var(--surface));
-  color: #1d4ed8;
-  border: 1px solid color-mix(in srgb, #2563eb 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in oklab, var(--cb-blue) 45%, transparent);
 }
 
 .changelog-tag-mechanic {
-  background: color-mix(in srgb, #10b981 16%, var(--surface));
-  color: #047857;
-  border: 1px solid color-mix(in srgb, #10b981 40%, transparent);
+  background: var(--pass-bg);
+  color: var(--pass-text);
+  border: 1px solid color-mix(in oklab, var(--cb-teal) 45%, transparent);
 }
 
 .changelog-lead {

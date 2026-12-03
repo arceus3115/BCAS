@@ -1,4 +1,5 @@
 import { A_POS_CL, MEASUREMENT_PHENOTYPE_SPECS, type PhenotypeId, T_POS_SUVR } from "@bcas/core";
+import { CB_DARK, CB_LIGHT } from "./palette.ts";
 import { SPAGHETTI_FLAG_BITS, type WorldSpaghettiData } from "./protocol.ts";
 
 export type SpaghettiHighlightId =
@@ -139,19 +140,20 @@ function readCanvasTheme(): CanvasTheme {
     const v = cs.getPropertyValue(name).trim();
     return v || fallback;
   };
+  const pal = isDark ? CB_DARK : CB_LIGHT;
   return {
     surface: prop("--surface", isDark ? "#111827" : "#ffffff"),
     text: prop("--text", isDark ? "#f1f5f9" : "#0f172a"),
     muted: prop("--muted", isDark ? "#94a3b8" : "#475569"),
     border: prop("--border", isDark ? "#334155" : "#cbd5e1"),
     grid: isDark ? "rgba(148, 163, 184, 0.16)" : "rgba(148, 163, 184, 0.28)",
-    band: isDark ? "rgba(16, 185, 129, 0.08)" : "rgba(16, 185, 129, 0.09)",
-    spread: isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(29, 78, 216, 0.11)",
-    accent: prop("--accent", isDark ? "#60a5fa" : "#1d4ed8"),
+    band: isDark ? "rgba(77, 212, 172, 0.11)" : "rgba(0, 135, 108, 0.10)",
+    spread: isDark ? "rgba(86, 180, 233, 0.15)" : "rgba(0, 90, 181, 0.11)",
+    accent: prop("--cb-blue", pal.blue),
     context: isDark ? "rgba(148, 163, 184, 0.52)" : "rgba(100, 116, 139, 0.48)",
-    superColor: isDark ? "#34d399" : "#059669",
-    dementia: isDark ? "#f87171" : "#dc2626",
-    pinStroke: isDark ? "#f472b6" : "#7c3aed",
+    superColor: prop("--cb-teal", pal.teal),
+    dementia: prop("--cb-vermilion", pal.vermilion),
+    pinStroke: prop("--cb-purple", pal.purple),
   };
 }
 

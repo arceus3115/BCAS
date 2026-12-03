@@ -3734,13 +3734,16 @@ class BcasWebApp {
     };
     selLegend.append(
       makeSelSwatch("Seekers (outside criteria)", "var(--muted)"),
-      makeSelSwatch("Eligible (unselected)", "color-mix(in srgb, var(--accent) 45%, transparent)"),
-      makeSelSwatch("Selected cohort", "var(--accent)"),
+      makeSelSwatch(
+        "Eligible (unselected)",
+        "color-mix(in oklab, var(--cb-blue) 45%, transparent)",
+      ),
+      makeSelSwatch("Selected cohort", "var(--cb-blue)"),
     );
     if (s.misclassification) {
       selLegend.append(
-        makeSelSwatch("False positive (selected, fails true)", "#dc2626", true),
-        makeSelSwatch("Missed (meets true, fails measured)", "#10b981"),
+        makeSelSwatch("False positive (selected, fails true)", "var(--cb-vermilion)", true),
+        makeSelSwatch("Missed (meets true, fails measured)", "var(--cb-teal)"),
       );
     }
 
