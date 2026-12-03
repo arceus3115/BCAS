@@ -1618,6 +1618,64 @@ details:not([open])::details-content {
   }
 }
 
+.agg-cap {
+  margin-block-end: 0.65rem;
+}
+
+.agg-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-end: 0.55rem;
+}
+
+.agg-bar-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-inline-end: 0.2rem;
+}
+
+.agg-chip-swatch {
+  display: inline-block;
+  inline-size: 14px;
+  border-top: 2.5px solid var(--accent);
+  vertical-align: middle;
+  margin-inline-end: 0.35rem;
+}
+
+.agg-dial-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0.7rem;
+  margin-block-end: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--surface-alt);
+}
+
+.agg-dial-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.agg-dial-slider {
+  flex: 1 1 200px;
+  max-inline-size: 360px;
+  accent-color: var(--accent);
+}
+
+.agg-dial-output {
+  min-inline-size: 9rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
 .row-clickable:hover {
   background: var(--surface-elev);
 }

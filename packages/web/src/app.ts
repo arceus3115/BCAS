@@ -29,7 +29,7 @@ import {
   type SpaghettiHighlightId,
   WorldSpaghettiGridController,
 } from "./charts-canvas.ts";
-import { mountLifeDetailInteractive } from "./charts-interactive.ts";
+import { mountAggregateCausalDial, mountLifeDetailInteractive } from "./charts-interactive.ts";
 import {
   renderAnalysisSplitBarsSvg,
   renderAttritionRetentionSvg,
@@ -43,6 +43,9 @@ import {
 } from "./charts-study.ts";
 import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
+  AggregateCausalPayload,
+  AggregateChainId,
+  AggregatePhenoKey,
   AnalysisColorMode,
   AnalysisViewMode,
   EvaluateLifePayload,
@@ -122,7 +125,8 @@ type RequestWithoutId =
       readonly settings: SettingsDocument;
       readonly selectionPreset?: SelectionPresetId;
     }
-  | { readonly type: "getEquations"; readonly world: SettingsDocument["world"] };
+  | { readonly type: "getEquations"; readonly world: SettingsDocument["world"] }
+  | { readonly type: "evaluateAggregateChains"; readonly chains: readonly AggregateChainId[] };
 
 interface PendingRequest {
   readonly resolve: (res: WorkerResponse) => void;
@@ -234,6 +238,10 @@ class BcasWebApp {
   private worldChartStratify: "percentiles" | "sex" | "apoe" | "stage" = "percentiles";
   private spaghettiSampleSize = 500;
   private spaghettiGrid: WorldSpaghettiGridController | null = null;
+  private readonly aggSelectedChains = new Set<AggregateChainId>(["ad"]);
+  private readonly aggActivePhenos = new Set<AggregatePhenoKey>(["amy", "tau", "hip", "mem"]);
+  private aggDialPct = 100;
+  private latestAgg: AggregateCausalPayload | null = null;
   private checksStatusFilter: "all" | "pass" | "warn" | "fail" = "all";
   private readonly activeLifeTracks = new Set<LifeTrackKey>([
     "globalCog",
@@ -795,6 +803,13 @@ class BcasWebApp {
     byId<HTMLInputElement>("eq-filter").addEventListener("input", () => {
       if (this.latestEquations) {
         this.renderEquations(this.latestEquations);
+      }
+    });
+
+    // World Aggregate Causal Chain Dial (lazy-loads on open)
+    byId<HTMLDetailsElement>("world-agg-details").addEventListener("toggle", (ev) => {
+      if ((ev.currentTarget as HTMLDetailsElement).open && this.latestWorld) {
+        void this.refreshAggregateCausalDial();
       }
     });
 
@@ -2678,6 +2693,10 @@ class BcasWebApp {
 
       this.renderWorldResults(res.data);
       this.renderWorldPopulationChart();
+      this.latestAgg = null;
+      if (byId<HTMLDetailsElement>("world-agg-details").open) {
+        void this.refreshAggregateCausalDial();
+      }
       this.renderRealityChecks(res.data.scorecard);
       this.renderEquations(res.data.equations);
       this.renderLifeResults(res.data.defaultLife);
@@ -2836,6 +2855,52 @@ class BcasWebApp {
     await this.runWorldAction();
     await this.runPipelineAction();
     this.setStatus("Reset settings to locked v104 baseline.", true);
+  }
+
+  private async refreshAggregateCausalDial(): Promise<void> {
+    if (!this.latestWorld) return;
+    try {
+      const res = await this.callWorker({
+        type: "evaluateAggregateChains",
+        chains: Array.from(this.aggSelectedChains),
+      });
+      this.latestAgg = res.data;
+      this.renderAggregateCausalDial(res.data);
+    } catch (err: unknown) {
+      this.setStatus(
+        `Aggregate causal dial error: ${err instanceof Error ? err.message : String(err)}`,
+        true,
+      );
+    }
+  }
+
+  private renderAggregateCausalDial(data: AggregateCausalPayload): void {
+    const host = byId<HTMLElement>("world-agg-host");
+    mountAggregateCausalDial(host, data, {
+      activePhenos: Array.from(this.aggActivePhenos),
+      dialPct: this.aggDialPct,
+      onToggleChain: (chainId) => {
+        if (this.aggSelectedChains.has(chainId)) {
+          this.aggSelectedChains.delete(chainId);
+        } else {
+          this.aggSelectedChains.add(chainId);
+        }
+        void this.refreshAggregateCausalDial();
+      },
+      onTogglePheno: (pheno) => {
+        if (this.aggActivePhenos.has(pheno)) {
+          this.aggActivePhenos.delete(pheno);
+        } else {
+          this.aggActivePhenos.add(pheno);
+        }
+        if (this.latestAgg) {
+          this.renderAggregateCausalDial(this.latestAgg);
+        }
+      },
+      onDialChange: (pct) => {
+        this.aggDialPct = pct;
+      },
+    });
   }
 
   private renderWorldResults(payload: RunWorldPayload): void {

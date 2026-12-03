@@ -30,6 +30,7 @@ import {
   PIPELINE_STAGES,
   type RunPipelinePayload,
   type RunWorldPayload,
+  renderAggregateCausalSvg,
   renderAnalysisScatterSvg,
   renderAnalysisSplitBarsSvg,
   renderAttritionRetentionSvg,
@@ -415,6 +416,39 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.ok(ivCoursesSvg.startsWith("<svg ") && ivCoursesSvg.includes("Counterfactual"));
     const ivSlopesSvg = renderInterventionSlopesBarSvg(pipeData);
     assert.ok(ivSlopesSvg.startsWith("<svg ") && ivSlopesSvg.includes("Welch p"));
+
+    // Branch 7: Aggregate Causal Chain Effects Dial (0%-200%)
+    const aggRes = handleWorkerRequest(
+      { id: 90, type: "evaluateAggregateChains", chains: ["ad"] },
+      state,
+    );
+    assert.equal(aggRes.type, "result");
+    assert.equal(aggRes.action, "evaluateAggregateChains");
+    assert.equal(aggRes.data.ages.length, 61);
+    assert.equal(aggRes.data.ages[0], 40);
+    assert.equal(aggRes.data.ages[60], 100);
+    assert.ok(aggRes.data.worldActiveChains.includes("ad"));
+    assert.ok(aggRes.data.worldActiveChains.includes("aging"));
+    const amyWith90 = aggRes.data.withChains.amy[50] ?? 0;
+    const amyWithout90 = aggRes.data.withoutChains.amy[50] ?? 0;
+    assert.ok(
+      amyWith90 - amyWithout90 > 20,
+      `Expected AD chain amyloid divergence at age 90, got ${amyWith90} vs ${amyWithout90}`,
+    );
+    const memWith90 = aggRes.data.withChains.mem[50] ?? 0;
+    const memWithout90 = aggRes.data.withoutChains.mem[50] ?? 0;
+    assert.ok(
+      memWithout90 - memWith90 > 0.1,
+      `Expected AD chain memory divergence at age 90, got ${memWith90} vs ${memWithout90}`,
+    );
+    const aggSvg = renderAggregateCausalSvg(aggRes.data, {
+      activePhenos: ["amy", "tau", "hip", "mem"],
+      dialPct: 150,
+    });
+    assert.ok(aggSvg.startsWith("<svg "));
+    assert.ok(aggSvg.endsWith("</svg>"));
+    assert.ok(aggSvg.includes('data-agg-pheno="amy"'));
+    assert.ok(aggSvg.includes('class="agg-base"'));
     const customTracksLifeSvg = renderLifeTrajectorySvg(syntheticLife, [
       "mem",
       "ptau",

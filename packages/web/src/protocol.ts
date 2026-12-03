@@ -653,6 +653,28 @@ export interface RunPipelinePayload {
   };
 }
 
+export type AggregateChainId =
+  | "aging"
+  | "mets"
+  | "ad"
+  | "adx"
+  | "late"
+  | "part"
+  | "sleep"
+  | "engage";
+
+export type AggregatePhenoKey = Exclude<PhenotypeId, "tiv">;
+
+export interface AggregateCausalPayload {
+  readonly ages: readonly number[];
+  readonly selectedChains: readonly AggregateChainId[];
+  readonly worldActiveChains: readonly AggregateChainId[];
+  readonly cogFloor: number;
+  readonly sdAt85: Readonly<Record<PhenotypeId, number>>;
+  readonly withChains: Readonly<Record<AggregatePhenoKey, readonly number[]>>;
+  readonly withoutChains: Readonly<Record<AggregatePhenoKey, readonly number[]>>;
+}
+
 export interface ExportCsvPayload {
   readonly studyyearCsv: string;
   readonly visitsCsv: string;
@@ -700,6 +722,11 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: "getEquations";
       readonly world: WorldConfig;
+    }
+  | {
+      readonly id: number;
+      readonly type: "evaluateAggregateChains";
+      readonly chains: readonly AggregateChainId[];
     };
 
 export type WorkerResponse =
@@ -739,6 +766,12 @@ export type WorkerResponse =
       readonly type: "result";
       readonly action: "getEquations";
       readonly data: WorldEquationsSummary;
+    }
+  | {
+      readonly id: number;
+      readonly type: "result";
+      readonly action: "evaluateAggregateChains";
+      readonly data: AggregateCausalPayload;
     }
   | {
       readonly id: number;
