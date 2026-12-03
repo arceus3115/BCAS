@@ -223,6 +223,8 @@ class BcasWebApp {
   private lastRunPipelineJson = "";
 
   private inspectorScope: "world" | "study" = "world";
+  private inspectorAutoFollow = true;
+  private activeTabId = "tab-world";
   private worldCategory: WorldCategory = "all";
   private studyCategory: StudyCategory = "all";
   private editedOnly = false;
@@ -445,7 +447,8 @@ class BcasWebApp {
       }
     }
 
-    // Automatically scope Left Settings Inspector to the active stage tab
+    this.activeTabId = selected.id;
+    // Automatically scope Left Settings Inspector to the active stage tab when Follow tab is enabled
     const stageCategoryMap: Readonly<Record<string, StudyCategory>> = {
       "tab-enroll": "enrollment",
       "tab-select": "selection",
@@ -455,19 +458,22 @@ class BcasWebApp {
       "tab-interv": "intervention",
     };
     const nextStudyCat = stageCategoryMap[selected.id];
-    if (selected.id === "tab-world") {
-      if (this.inspectorScope !== "world") {
-        this.setInspectorScope("world");
+    if (this.inspectorAutoFollow) {
+      if (selected.id === "tab-world") {
+        if (this.inspectorScope !== "world") {
+          this.setInspectorScope("world");
+        }
+      } else if (nextStudyCat !== undefined) {
+        this.studyCategory = nextStudyCat;
+        if (this.inspectorScope !== "study") {
+          this.setInspectorScope("study");
+        } else {
+          this.renderCategoryPills();
+        }
+        this.renderInspectorByScope();
       }
-    } else if (nextStudyCat !== undefined) {
-      this.studyCategory = nextStudyCat;
-      if (this.inspectorScope !== "study") {
-        this.setInspectorScope("study");
-      } else {
-        this.renderCategoryPills();
-      }
-      this.renderInspectorByScope();
     }
+    this.syncInspectorScopeHint();
 
     selected.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (moveFocus) {
@@ -557,6 +563,14 @@ class BcasWebApp {
     byId<HTMLButtonElement>("scope-btn-study").addEventListener("click", () => {
       this.setInspectorScope("study");
     });
+    byId<HTMLInputElement>("inspector-follow-tab").addEventListener("change", (ev) => {
+      this.inspectorAutoFollow = (ev.currentTarget as HTMLInputElement).checked;
+      if (this.inspectorAutoFollow) {
+        this.selectTabById(this.activeTabId);
+      } else {
+        this.syncInspectorScopeHint();
+      }
+    });
     byId<HTMLInputElement>("param-filter").addEventListener("input", () => {
       this.renderInspectorByScope();
     });
@@ -568,6 +582,47 @@ class BcasWebApp {
       this.toggleAllVisibleGroups();
     });
     this.renderCategoryPills();
+    this.syncInspectorScopeHint();
+  }
+
+  private isGlobalInspectorFilter(): boolean {
+    const q = byId<HTMLInputElement>("param-filter").value.trim();
+    return q.length > 0 || this.editedOnly;
+  }
+
+  private syncInspectorScopeHint(): void {
+    const hint = byId<HTMLElement>("inspector-scope-hint");
+    const isGlobal = this.isGlobalInspectorFilter();
+    byId<HTMLElement>("inspector-world-body").hidden = !isGlobal && this.inspectorScope !== "world";
+    byId<HTMLElement>("inspector-study-body").hidden = !isGlobal && this.inspectorScope !== "study";
+    if (isGlobal) {
+      hint.hidden = false;
+      hint.textContent = "Searching across both World Rules & Study Pipeline (all stages shown).";
+      return;
+    }
+
+    const tabScopeMap: Readonly<Record<string, { scope: "world" | "study"; label: string }>> = {
+      "tab-world": { scope: "world", label: "World" },
+      "tab-enroll": { scope: "study", label: "Enrollment" },
+      "tab-select": { scope: "study", label: "Selection" },
+      "tab-measure": { scope: "study", label: "Measurement" },
+      "tab-analysis": { scope: "study", label: "Analysis" },
+      "tab-follow": { scope: "study", label: "Follow-up" },
+      "tab-interv": { scope: "study", label: "Intervention" },
+    };
+    const tabMeta = tabScopeMap[this.activeTabId];
+    if (tabMeta && tabMeta.scope !== this.inspectorScope) {
+      hint.hidden = false;
+      hint.textContent =
+        this.inspectorScope === "world"
+          ? `Editing World Rules while viewing ${tabMeta.label} — press Run World to propagate.`
+          : `Editing Study Pipeline while viewing ${tabMeta.label} — press Run Study to update.`;
+    } else if (!this.inspectorAutoFollow) {
+      hint.hidden = false;
+      hint.textContent = "Sidebar unlocked from top tab — browse any stage freely.";
+    } else {
+      hint.hidden = true;
+    }
   }
 
   private setInspectorScope(scope: "world" | "study"): void {
@@ -580,9 +635,8 @@ class BcasWebApp {
       "aria-pressed",
       scope === "study" ? "true" : "false",
     );
-    byId<HTMLElement>("inspector-world-body").hidden = scope !== "world";
-    byId<HTMLElement>("inspector-study-body").hidden = scope !== "study";
     this.renderCategoryPills();
+    this.syncInspectorScopeHint();
     this.syncExpandAllButton();
   }
 
@@ -1451,12 +1505,17 @@ class BcasWebApp {
   }
 
   private renderInspectorByScope(): void {
-    if (this.inspectorScope === "world") {
+    if (this.isGlobalInspectorFilter()) {
+      this.renderWorldControls();
+      this.renderCohortControls();
+      this.renderStageControls();
+    } else if (this.inspectorScope === "world") {
       this.renderWorldControls();
       this.renderCohortControls();
     } else {
       this.renderStageControls();
     }
+    this.syncInspectorScopeHint();
     this.syncExpandAllButton();
   }
 
@@ -1734,15 +1793,16 @@ class BcasWebApp {
     const root = byId<HTMLElement>("world-controls-root");
     clearElement(root);
 
-    if (this.worldCategory === "cohorts") return;
-
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
+    const isGlobal = Boolean(filterText) || this.editedOnly;
+    if (!isGlobal && this.worldCategory === "cohorts") return;
+
     const sections = getWorldControlSections();
     const baseP = this.baselineSettings.world.p;
     const curP = this.settings.world.p;
 
     for (const sec of sections) {
-      if (this.worldCategory !== "all" && this.worldCategory !== sec.id) {
+      if (!isGlobal && this.worldCategory !== "all" && this.worldCategory !== sec.id) {
         continue;
       }
 
@@ -1909,9 +1969,9 @@ class BcasWebApp {
     const root = byId<HTMLElement>("cohort-controls-root");
     clearElement(root);
 
-    if (this.worldCategory !== "all" && this.worldCategory !== "cohorts") return;
-
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
+    const isGlobal = Boolean(filterText) || this.editedOnly;
+    if (!isGlobal && this.worldCategory !== "all" && this.worldCategory !== "cohorts") return;
     const curDef = COHORT_CURVE_MAP.get(this.selectedCohortKey) ?? COHORT_CURVE_DEFS[0];
     if (!curDef) return;
 
@@ -2077,8 +2137,9 @@ class BcasWebApp {
       | "intervention"
     )[] = ["enrollment", "selection", "measurement", "analysis", "followup", "intervention"];
 
+    const isGlobal = Boolean(filterText) || this.editedOnly;
     for (const catId of orderedOrder) {
-      if (this.studyCategory !== "all" && this.studyCategory !== catId) continue;
+      if (!isGlobal && this.studyCategory !== "all" && this.studyCategory !== catId) continue;
 
       if (catId === "measurement") {
         this.renderMeasurementGroupInto(root, measSections, filterText);

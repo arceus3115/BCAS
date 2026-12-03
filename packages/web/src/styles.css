@@ -420,16 +420,6 @@ select {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.rail-step-num {
-  position: absolute;
-  inset-block-start: 0.18rem;
-  inset-inline-end: 0.32rem;
-  font-size: 0.65rem;
-  font-weight: 800;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .rail-icon-wrap {
   flex: none;
   display: flex;
@@ -1674,6 +1664,31 @@ details:not([open])::details-content {
   font-size: 0.84rem;
   font-weight: 700;
   color: var(--accent);
+}
+
+.inspector-top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.inspector-top-row .scope-switch {
+  flex: 1 1 auto;
+}
+
+.inspector-follow-toggle {
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.inspector-scope-hint {
+  padding: 0.32rem 0.5rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
+  font-size: 0.74rem;
+  color: var(--muted);
 }
 
 .row-clickable:hover {

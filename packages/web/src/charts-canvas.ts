@@ -539,12 +539,23 @@ export class WorldSpaghettiGridController {
       H,
     };
 
-    // Study age window (80–89)
+    // Study age benchmark window (80–89; used for reality checks & SD-at-85 normalization)
     const s0 = Math.max(80, x0);
     const s1 = Math.min(90, x1);
     if (s1 > s0) {
+      const bx0 = xFn(s0);
+      const bw = xFn(s1) - bx0;
       ctx.fillStyle = theme.band;
-      ctx.fillRect(xFn(s0), m.t, xFn(s1) - xFn(s0), ph);
+      ctx.fillRect(bx0, m.t, bw, ph);
+      if (bw >= 30) {
+        ctx.save();
+        ctx.font = "600 9px system-ui, -apple-system, sans-serif";
+        ctx.fillStyle = theme.muted;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("80–89 ref", bx0 + bw * 0.5, m.t + 3);
+        ctx.restore();
+      }
     }
 
     // Y gridlines & ticks
