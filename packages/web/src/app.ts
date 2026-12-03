@@ -23,6 +23,7 @@ import {
   type SpaghettiHighlightId,
   WorldSpaghettiGridController,
 } from "./charts-canvas.ts";
+import { mountLifeDetailInteractive } from "./charts-interactive.ts";
 import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
   EvaluateLifePayload,
@@ -67,7 +68,6 @@ import {
   renderAnalysisScatterSvg,
   renderCohortCurveSvg,
   renderCompactRealityChecksStripSvg,
-  renderLifeTrajectorySvg,
   renderPipelineSummarySvg,
   renderRealityChecksChartSvg,
   renderWorldPhenotypeByAgeSvg,
@@ -795,10 +795,9 @@ class BcasWebApp {
         }
         btn.setAttribute("aria-pressed", this.activeLifeTracks.has(spec.key) ? "true" : "false");
         if (this.latestLife) {
-          mountSvg(
-            byId("life-svg-host"),
-            renderLifeTrajectorySvg(this.latestLife, Array.from(this.activeLifeTracks)),
-          );
+          mountLifeDetailInteractive(byId("life-svg-host"), this.latestLife, {
+            activeTracks: Array.from(this.activeLifeTracks),
+          });
         }
       });
       bar.appendChild(btn);
@@ -2429,10 +2428,9 @@ class BcasWebApp {
       },
     ]);
 
-    mountSvg(
-      byId("life-svg-host"),
-      renderLifeTrajectorySvg(life, Array.from(this.activeLifeTracks)),
-    );
+    mountLifeDetailInteractive(byId("life-svg-host"), life, {
+      activeTracks: Array.from(this.activeLifeTracks),
+    });
 
     const table = byId<HTMLTableElement>("life-table");
     table.style.setProperty("--label-2", '"Stage"');

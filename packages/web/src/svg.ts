@@ -10,6 +10,7 @@ import {
 } from "@bcas/core";
 import type {
   EvaluateLifePayload,
+  LifeEventMarker,
   LifePoint,
   RunPipelinePayload,
   WorldPopulationCurves,
@@ -192,21 +193,48 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function markerStrokeColor(kind: EvaluateLifePayload["markers"][number]["kind"]): string {
+function markerStrokeColor(kind: LifeEventMarker["kind"]): string {
   switch (kind) {
+    case "vascular":
+    case "wmh":
     case "amyloid":
+    case "late":
       return "#d97706";
     case "tau":
       return "#dc2626";
+    case "hippKnee":
+      return "#059669";
     case "mci":
-      return "#7c3aed";
+      return "#2563eb";
     case "dementia":
+    case "cdr1":
+    case "cdr2":
+    case "cdr3":
       return "#be123c";
+    case "superAger":
+      return "#10b981";
+    case "studyYear":
+      return "#1d4ed8";
     case "terminal":
       return "#0284c7";
     case "death":
       return "#475569";
   }
+}
+
+function niceLinearTicks(lo: number, hi: number, targetCount: number): number[] {
+  const span = hi - lo;
+  if (!(span > 0)) return [lo];
+  const raw = span / targetCount;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const err = raw / mag;
+  const mult = err >= 7 ? 10 : err >= 3 ? 5 : err >= 1.5 ? 2 : 1;
+  const step = mult * mag;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) {
+    out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+  }
+  return out;
 }
 
 export type LifeTrackKey = "globalCog" | PhenotypeId;
@@ -1355,5 +1383,473 @@ export function renderAnalysisScatterSvg(pipeline: RunPipelinePayload): string {
   }
 
   parts.push("</svg>");
+  return parts.join("\n");
+}
+
+export type LifeDetailDomainId = "cog" | "clin" | "struct" | "path";
+
+export interface LifeDetailTrackMeta {
+  readonly key: LifeTrackKey;
+  readonly domain: LifeDetailDomainId;
+  readonly domainTitle: string;
+  readonly label: string;
+  readonly unit: string;
+  readonly digits: number;
+  readonly color: string;
+  readonly dash: string;
+  readonly up: 1 | -1;
+  readonly log: boolean;
+}
+
+export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
+  {
+    key: "globalCog",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Global cognition (g)",
+    unit: "SD",
+    digits: 2,
+    color: "#1d4ed8",
+    dash: "",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "mem",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Episodic memory",
+    unit: "SD",
+    digits: 2,
+    color: "#0284c7",
+    dash: "6,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "sem",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Semantic memory",
+    unit: "SD",
+    digits: 2,
+    color: "#0ea5e9",
+    dash: "2,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "spd",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Processing speed",
+    unit: "SD",
+    digits: 2,
+    color: "#3b82f6",
+    dash: "8,3,2,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "exe",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Executive function",
+    unit: "SD",
+    digits: 2,
+    color: "#6366f1",
+    dash: "4,2",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "mot",
+    domain: "cog",
+    domainTitle: "Cognition",
+    label: "Motivation",
+    unit: "SD",
+    digits: 2,
+    color: "#8b5cf6",
+    dash: "1,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "mmse",
+    domain: "clin",
+    domainTitle: "Clinical Scales",
+    label: "MMSE",
+    unit: "pts",
+    digits: 0,
+    color: "#0d9488",
+    dash: "",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "cdr",
+    domain: "clin",
+    domainTitle: "Clinical Scales",
+    label: "CDR Sum of Boxes",
+    unit: "pts",
+    digits: 1,
+    color: "#e11d48",
+    dash: "6,3",
+    up: 1,
+    log: false,
+  },
+  {
+    key: "hip",
+    domain: "struct",
+    domainTitle: "Brain Structure",
+    label: "Hippocampal volume",
+    unit: "mL",
+    digits: 2,
+    color: "#15803d",
+    dash: "",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "wba",
+    domain: "struct",
+    domainTitle: "Brain Structure",
+    label: "Whole brain volume",
+    unit: "mL",
+    digits: 0,
+    color: "#059669",
+    dash: "6,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "ctx",
+    domain: "struct",
+    domainTitle: "Brain Structure",
+    label: "Cortical thickness",
+    unit: "mm",
+    digits: 2,
+    color: "#10b981",
+    dash: "2,3",
+    up: -1,
+    log: false,
+  },
+  {
+    key: "amy",
+    domain: "path",
+    domainTitle: "AD & Vascular Pathology",
+    label: "Amyloid PET",
+    unit: "CL",
+    digits: 0,
+    color: "#d97706",
+    dash: "",
+    up: 1,
+    log: false,
+  },
+  {
+    key: "ptau",
+    domain: "path",
+    domainTitle: "AD & Vascular Pathology",
+    label: "Plasma pTau217",
+    unit: "pg/mL",
+    digits: 2,
+    color: "#ea580c",
+    dash: "6,3",
+    up: 1,
+    log: true,
+  },
+  {
+    key: "tau",
+    domain: "path",
+    domainTitle: "AD & Vascular Pathology",
+    label: "Tau PET",
+    unit: "SUVR",
+    digits: 2,
+    color: "#dc2626",
+    dash: "2,3",
+    up: 1,
+    log: false,
+  },
+  {
+    key: "wmh",
+    domain: "path",
+    domainTitle: "AD & Vascular Pathology",
+    label: "WMH",
+    unit: "mL",
+    digits: 1,
+    color: "#9333ea",
+    dash: "8,3,2,3",
+    up: 1,
+    log: true,
+  },
+  {
+    key: "tiv",
+    domain: "struct",
+    domainTitle: "Brain Structure",
+    label: "Total intracranial vol.",
+    unit: "mL",
+    digits: 0,
+    color: "#64748b",
+    dash: "1,3",
+    up: -1,
+    log: false,
+  },
+];
+
+export interface LifeDetailContext {
+  readonly lockAge?: number;
+  readonly followupBand?: readonly [number, number];
+  readonly visitAges?: readonly number[];
+  readonly markPhenotypes?: readonly PhenotypeId[];
+}
+
+export function readLifePointValue(pt: LifePoint, tivMl: number, key: LifeTrackKey): number {
+  switch (key) {
+    case "globalCog":
+      return pt.globalCog;
+    case "mem":
+      return pt.mem;
+    case "sem":
+      return pt.sem;
+    case "spd":
+      return pt.spd;
+    case "exe":
+      return pt.exe;
+    case "mot":
+      return pt.mot;
+    case "mmse":
+      return pt.mmse;
+    case "cdr":
+      return pt.cdrSb;
+    case "amy":
+      return pt.amyloidCl;
+    case "tau":
+      return pt.tauSuvr;
+    case "ptau":
+      return pt.ptau217;
+    case "hip":
+      return pt.hippocampusMl;
+    case "wba":
+      return pt.wholeBrainMl;
+    case "ctx":
+      return pt.cortexMm;
+    case "wmh":
+      return pt.wmhMl;
+    case "tiv":
+      return tivMl;
+  }
+}
+
+/**
+ * Compute age-85 SD departure ("worse ↑") series from `life.baseAge` for each track.
+ */
+export function computeLifeDetailDepartures(
+  life: EvaluateLifePayload,
+  track: LifeDetailTrackMeta,
+): number[] {
+  const firstPt = life.points[0];
+  if (!firstPt) return [];
+  const raw0 = readLifePointValue(firstPt, life.tivMl, track.key);
+  const tr = (v: number): number => (track.log ? Math.log(Math.max(1e-6, v)) : v);
+  const b0 = Number.isFinite(raw0) ? tr(raw0) : 0;
+  const sdKey: PhenotypeId = track.key === "globalCog" ? "mem" : track.key;
+  const sd85 = Math.max(1e-3, life.sdAt85[sdKey] ?? 1);
+  return life.points.map((pt) => {
+    const val = readLifePointValue(pt, life.tivMl, track.key);
+    if (!Number.isFinite(val)) return Number.NaN;
+    return (track.up * (tr(val) - b0)) / sd85;
+  });
+}
+
+/**
+ * Pure v104-grade SVG renderer for Life in Detail:
+ * SD departure from `baseAge` scaled by age-85 population SD, oriented "worse ↑",
+ * collision-free multi-row milestone callout lanes, optional study context overlays,
+ * and scrubber hooks (`ld-cur`, `ld-dot`, `ld-hit`).
+ */
+export function renderLifeDetailV104Svg(
+  life: EvaluateLifePayload,
+  activeTrackKeys?: readonly LifeTrackKey[],
+  context?: LifeDetailContext,
+): string {
+  const keysToShow =
+    activeTrackKeys && activeTrackKeys.length > 0 ? activeTrackKeys : DEFAULT_LIFE_TRACK_KEYS;
+  const keySet = new Set<LifeTrackKey>(keysToShow);
+  const tracks = LIFE_DETAIL_TRACKS.filter((t) => keySet.has(t.key));
+  const activeTracks = tracks.length > 0 ? tracks : LIFE_DETAIL_TRACKS.slice(0, 1);
+
+  const pts = life.points;
+  const x0 = pts[0]?.age ?? life.baseAge ?? 40;
+  const lastAge = pts[pts.length - 1]?.age ?? 90;
+  const deathOrLast = life.deathAge ?? lastAge;
+  const x1 = Math.min(105, Math.max(x0 + 20, Math.ceil((deathOrLast + 1) / 5) * 5));
+
+  const depsByKey = new Map<LifeTrackKey, number[]>();
+  let yLo = -0.25;
+  let yHi = 1.25;
+  for (const track of activeTracks) {
+    const deps = computeLifeDetailDepartures(life, track);
+    depsByKey.set(track.key, deps);
+    for (const v of deps) {
+      if (Number.isFinite(v)) {
+        if (v < yLo) yLo = v;
+        if (v > yHi) yHi = v;
+      }
+    }
+  }
+  const yt = niceLinearTicks(yLo, yHi, 5);
+  yLo = Math.min(yLo, yt[0] ?? yLo);
+  yHi = Math.max(yHi, yt[yt.length - 1] ?? yHi);
+  const pad = Math.max(0.15, (yHi - yLo) * 0.05);
+  yLo -= pad;
+  yHi += pad;
+
+  const width = 760;
+  const L0 = 44;
+  const R0 = width - 16;
+  const xMap = (a: number): number => L0 + ((a - x0) / Math.max(1, x1 - x0)) * (R0 - L0);
+
+  // Pack milestone markers into collision-free rows
+  const sortedMarkers = life.markers
+    .filter((m) => m.age >= x0 && m.age <= Math.min(x1, deathOrLast + 1e-6))
+    .toSorted((a, b) => a.age - b.age);
+
+  const rowEnds: number[] = [];
+  const rowH = 14;
+  const placedMarkers = sortedMarkers.map((m) => {
+    const labelText =
+      m.kind === "studyYear" || m.kind === "vascular" || m.kind === "superAger"
+        ? m.label
+        : `${m.label} ${m.age.toFixed(0)}`;
+    const estW = labelText.length * 6.0 + 10;
+    const xl = xMap(m.age);
+    let anchor: "start" | "end" = "start";
+    let xs = xl + 3;
+    if (xs + estW > R0) {
+      anchor = "end";
+      xs = xl - 3;
+    }
+    const lft = anchor === "start" ? xs : xs - estW;
+    const rgt = anchor === "start" ? xs + estW : xs;
+    let r = rowEnds.findIndex((end) => lft > end + 6);
+    if (r < 0) {
+      r = Math.min(6, rowEnds.length);
+      if (r === rowEnds.length) rowEnds.push(-1e9);
+    }
+    rowEnds[r] = Math.max(rowEnds[r] ?? -1e9, rgt);
+    return { marker: m, labelText, xl, xs, anchor, row: r };
+  });
+
+  const top = Math.max(2, rowEnds.length) * rowH + 14;
+  const plotH = 290;
+  const bot = top + plotH;
+  const height = bot + 40;
+  const yMap = (v: number): number => bot - ((v - yLo) / Math.max(1e-6, yHi - yLo)) * plotH;
+
+  const parts: string[] = [
+    `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-x0="${x0}" data-x1="${x1}" data-l0="${L0}" data-r0="${R0}" data-top="${top}" data-bot="${bot}" data-ylo="${yLo}" data-yhi="${yHi}" data-base-age="${x0}" role="img" aria-label="${escapeXml(`Person #${life.personId} trajectory: SD departure from age ${x0}, worse upward`)}">`,
+    `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
+  ];
+
+  // Optional follow-up shaded band
+  if (context?.followupBand) {
+    const b0 = Math.max(x0, context.followupBand[0]);
+    const b1 = Math.min(x1, context.followupBand[1], deathOrLast);
+    if (b1 > b0) {
+      parts.push(
+        `<rect class="ld-fu" x="${fmtCoord(xMap(b0))}" y="${top}" width="${fmtCoord(xMap(b1) - xMap(b0))}" height="${plotH}" fill="var(--svg-band, #ecfdf5)" opacity="0.65" />`,
+      );
+    }
+  }
+
+  // Horizontal gridlines + zero baseline
+  for (const tv of yt) {
+    const py = yMap(tv);
+    const isZero = Math.abs(tv) < 1e-6;
+    parts.push(
+      `<line x1="${L0}" y1="${fmtCoord(py)}" x2="${R0}" y2="${fmtCoord(py)}" stroke="${isZero ? "var(--svg-border, #64748b)" : "var(--svg-border, #cbd5e1)"}" stroke-width="${isZero ? "1.3" : "0.7"}" stroke-dasharray="${isZero ? "" : "3,3"}" opacity="${isZero ? "0.75" : "0.45"}" />`,
+      `<text x="${L0 - 6}" y="${fmtCoord(py + 3.5)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${tv === 0 ? "0" : tv > 0 ? `+${tv.toFixed(1)}` : tv.toFixed(1)}</text>`,
+    );
+  }
+
+  // Collision-free milestone lanes
+  for (const pm of placedMarkers) {
+    const col = markerStrokeColor(pm.marker.kind);
+    const yl = top - 6 - pm.row * rowH;
+    parts.push(
+      `<line x1="${fmtCoord(pm.xl)}" y1="${fmtCoord(yl - 8)}" x2="${fmtCoord(pm.xl)}" y2="${bot}" stroke="${col}" stroke-width="1.1" stroke-dasharray="3,2" opacity="0.72" />`,
+      `<text x="${fmtCoord(pm.xs)}" y="${fmtCoord(yl)}" text-anchor="${pm.anchor}" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="${col}">${escapeXml(pm.labelText)}</text>`,
+    );
+  }
+
+  // Study measurement lock age vertical line
+  if (context?.lockAge !== undefined && context.lockAge >= x0 && context.lockAge <= x1) {
+    const lx = xMap(context.lockAge);
+    parts.push(
+      `<line x1="${fmtCoord(lx)}" y1="${top}" x2="${fmtCoord(lx)}" y2="${bot}" stroke="var(--accent, #1d4ed8)" stroke-width="1.8" opacity="0.85" />`,
+    );
+  }
+
+  parts.push(
+    `<text x="${L0 + 6}" y="${top + 14}" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="var(--svg-muted, #475569)">${escapeXml(`SD change from age ${x0} · worse ↑`)}</text>`,
+  );
+
+  // Phenotype trajectory paths
+  for (const track of activeTracks) {
+    const deps = depsByKey.get(track.key) ?? [];
+    const segs: string[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      const dv = deps[i];
+      if (!pt || dv === undefined || !Number.isFinite(dv)) continue;
+      segs.push(`${segs.length === 0 ? "M" : "L"}${fmtCoord(xMap(pt.age))} ${fmtCoord(yMap(dv))}`);
+    }
+    if (segs.length >= 2) {
+      const dashAttr = track.dash ? ` stroke-dasharray="${track.dash}"` : "";
+      parts.push(
+        `<path class="ld-ln" data-k="${track.key}" fill="none" stroke="${track.color}" stroke-width="2.1" stroke-linecap="round"${dashAttr} d="${segs.join(" ")}" />`,
+      );
+    }
+  }
+
+  // Age + calendar year X-axis ticks
+  parts.push(
+    `<line x1="${L0}" y1="${bot}" x2="${R0}" y2="${bot}" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+  );
+  for (let a = Math.ceil(x0 / 10) * 10; a <= x1; a += 10) {
+    const xx = xMap(a);
+    parts.push(
+      `<line x1="${fmtCoord(xx)}" y1="${bot}" x2="${fmtCoord(xx)}" y2="${bot + 4}" stroke="var(--svg-border, #94a3b8)" stroke-width="1" />`,
+      `<text x="${fmtCoord(xx)}" y="${bot + 16}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-text, #0f172a)">${a}</text>`,
+      `<text x="${fmtCoord(xx)}" y="${bot + 28}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9" fill="var(--svg-muted, #64748b)">${life.birthYear + a}</text>`,
+    );
+  }
+
+  // Optional longitudinal follow-up visit ticks
+  if (context?.visitAges) {
+    for (const va of context.visitAges) {
+      if (va >= x0 && va <= Math.min(x1, deathOrLast)) {
+        const vx = xMap(va);
+        parts.push(
+          `<line x1="${fmtCoord(vx)}" y1="${bot}" x2="${fmtCoord(vx)}" y2="${bot - 7}" stroke="var(--accent, #1d4ed8)" stroke-width="1.6" />`,
+        );
+      }
+    }
+  }
+
+  // Interactive cursor line, dots, and pointer hit rect
+  parts.push(
+    `<line class="ld-cur" x1="-99" y1="${top}" x2="-99" y2="${bot}" stroke="var(--accent, #1d4ed8)" stroke-width="1.5" stroke-dasharray="3,2" />`,
+  );
+  for (const track of activeTracks) {
+    parts.push(
+      `<circle class="ld-dot" data-k="${track.key}" cx="-99" cy="-99" r="3.6" fill="${track.color}" stroke="var(--svg-surface, #ffffff)" stroke-width="1.2" />`,
+    );
+  }
+  parts.push(
+    `<rect class="ld-hit" x="${L0}" y="0" width="${fmtCoord(R0 - L0)}" height="${bot}" fill="transparent" />`,
+    "</svg>",
+  );
+
   return parts.join("\n");
 }

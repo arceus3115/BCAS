@@ -33,6 +33,7 @@ import {
   renderAnalysisScatterSvg,
   renderCohortCurveSvg,
   renderCompactRealityChecksStripSvg,
+  renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
   renderPipelineStageIconSvg,
   renderPipelineSummarySvg,
@@ -208,6 +209,18 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     const lifeData: EvaluateLifePayload = lifeRes.data;
     assert.equal(lifeData.personId, worldData.defaultLife.personId);
     assert.ok(lifeData.points.length > 0);
+    assert.ok(lifeData.sdAt85.mem > 0);
+    assert.ok(lifeData.baseAge >= 18);
+
+    const v104LifeSvg = renderLifeDetailV104Svg(lifeData, ["globalCog", "mem", "amy", "tau"], {
+      lockAge: lifeData.studyYearAge ?? 75,
+      followupBand: [70, 78],
+      visitAges: [70, 72, 74, 76, 78],
+    });
+    assert.ok(v104LifeSvg.startsWith("<svg "));
+    assert.ok(v104LifeSvg.includes("worse ↑"));
+    assert.ok(v104LifeSvg.includes("ld-cur"));
+    assert.ok(v104LifeSvg.includes("ld-fu"));
 
     const badLife = handleWorkerRequest({ id: 5, type: "evaluateLife", personId: 999999 }, state);
     assert.equal(badLife.type, "error");

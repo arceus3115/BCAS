@@ -2,6 +2,7 @@ import {
   A_POS_CL,
   AGE_MAX,
   AGE_MIN,
+  CdrStageCode,
   ClinicalStageCode,
   classifySuperAgersNwRule,
   describeWorldEquations,
@@ -9,6 +10,7 @@ import {
   evaluateRealityChecks,
   PHENOTYPE_IDS,
   type PhenotypeId,
+  RARE_VARIANT_GENES,
   type RealityCheckScorecard,
   replayCohortSlots,
   runWorld,
@@ -219,18 +221,50 @@ function summarizeWorldOverview(
   };
 }
 
+function computeSnapshotSdAt85Fallback(world: WorldState): Readonly<Record<PhenotypeId, number>> {
+  const snap = world.snapshot;
+  const obj: Record<string, number> = {};
+  for (const pheno of PHENOTYPE_IDS) {
+    const arr = snap.byPhenotype[pheno];
+    const isLog = PHENO_HIST_SPECS[pheno].log;
+    let n = 0;
+    let sum = 0;
+    let sumSq = 0;
+    for (let i = 0; i < world.count; i++) {
+      if (snap.aliveAtStudyYear[i] !== 1) continue;
+      const age = snap.ageAtStudyYear[i] ?? 0;
+      if (age < 80 || age > 89) continue;
+      const raw = arr[i] ?? Number.NaN;
+      if (!Number.isFinite(raw)) continue;
+      const v = isLog ? Math.log(Math.max(1e-6, raw)) : raw;
+      n++;
+      sum += v;
+      sumSq += v * v;
+    }
+    const variance = n >= 2 ? Math.max(1e-6, (sumSq - (sum * sum) / n) / (n - 1)) : 1;
+    obj[pheno] = Math.sqrt(variance);
+  }
+  return obj as unknown as Readonly<Record<PhenotypeId, number>>;
+}
+
 function buildLifePayload(
   world: WorldState,
   personId: number,
-  minAge = 40,
+  minAge?: number,
   maxAge = AGE_MAX,
+  sdAt85Arg?: Readonly<Record<PhenotypeId, number>>,
 ): EvaluateLifePayload {
   if (!Number.isInteger(personId) || personId < 0 || personId >= world.count) {
     throw new RangeError(`personId ${personId} out of bounds [0, ${Math.max(0, world.count - 1)}]`);
   }
 
   const pop = world.population;
-  const loAge = Math.max(AGE_MIN, Math.min(AGE_MAX, Math.floor(minAge)));
+  const snap = world.snapshot;
+  const rareCode = pop.rareVariant[personId] ?? 0;
+  const rareVariantLabel = rareCode > 0 ? (RARE_VARIANT_GENES[rareCode - 1] ?? null) : null;
+  const earlyRare = rareCode > 0 && (pop.amyloidOnsetAge[personId] ?? 999) < 40;
+  const defaultMinAge = earlyRare ? AGE_MIN : 40;
+  const loAge = Math.max(AGE_MIN, Math.min(AGE_MAX, Math.floor(minAge ?? defaultMinAge)));
   const hiAge = Math.max(loAge, Math.min(AGE_MAX, Math.floor(maxAge)));
   const ages: number[] = [];
   for (let a = loAge; a <= hiAge; a++) {
@@ -263,17 +297,106 @@ function buildLifePayload(
     });
   }
 
+  const deathLimit = Number.isFinite(traj.deathAge) ? traj.deathAge + 1e-6 : hiAge;
   const markers: LifeEventMarker[] = [];
-  const pushMarker = (kind: LifeEventMarker["kind"], label: string, ageValue: number): void => {
-    if (Number.isFinite(ageValue)) {
+  const pushMarker = (
+    kind: LifeEventMarker["kind"],
+    label: string,
+    ageValue: number,
+    allowClampLo = false,
+  ): void => {
+    if (!Number.isFinite(ageValue)) return;
+    if (allowClampLo && ageValue < loAge && ageValue <= deathLimit) {
+      markers.push({ kind, label: `${label} <${loAge}`, age: loAge });
+      return;
+    }
+    if (ageValue >= loAge && ageValue <= Math.min(hiAge, deathLimit)) {
       markers.push({ kind, label, age: ageValue });
     }
   };
+
+  const cvOn = pop.cvRiskOnsetAge[personId] ?? Number.NaN;
+  if (Number.isFinite(cvOn) && cvOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
+    pushMarker("vascular", "Vascular", cvOn, true);
+  }
+  const wmhOn = pop.wmhOnsetAge[personId] ?? Number.NaN;
+  if (Number.isFinite(wmhOn) && wmhOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
+    pushMarker("wmh", "WMH", wmhOn);
+  }
+  const knee = pop.hippKneeAge[personId] ?? Number.NaN;
+  if (
+    world.config.p.aging &&
+    Number.isFinite(knee) &&
+    knee < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)
+  ) {
+    pushMarker("hippKnee", "Hipp. knee", knee);
+  }
   pushMarker("amyloid", "Aβ+", traj.amyloidOnsetAge);
   pushMarker("tau", "tau+", traj.tauOnsetAge);
+  const lateOn = pop.lateOnsetAge[personId] ?? Number.NaN;
+  if (Number.isFinite(lateOn) && lateOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
+    pushMarker("late", "LATE", lateOn);
+  }
   pushMarker("mci", "MCI", traj.mciOnsetAge);
   pushMarker("dementia", "Dementia", traj.dementiaOnsetAge);
+
+  // First CDR global stages 1, 2, 3 occurring after dementia diagnosis
+  let sawCdr1 = false;
+  let sawCdr2 = false;
+  let sawCdr3 = false;
+  const demThresholdAge = Number.isFinite(traj.dementiaOnsetAge) ? traj.dementiaOnsetAge : 999;
+  for (let idx = 0; idx < ages.length; idx++) {
+    if (traj.alive[idx] !== 1) continue;
+    const a = traj.ages[idx] ?? loAge + idx;
+    if (a <= demThresholdAge) continue;
+    const cdrCode = traj.cdrStage[idx] ?? CdrStageCode.UNIMPAIRED;
+    if (!sawCdr1 && cdrCode >= CdrStageCode.MILD) {
+      sawCdr1 = true;
+      pushMarker("cdr1", "CDR 1", a);
+    }
+    if (!sawCdr2 && cdrCode >= CdrStageCode.MODERATE) {
+      sawCdr2 = true;
+      pushMarker("cdr2", "CDR 2", a);
+    }
+    if (!sawCdr3 && cdrCode >= CdrStageCode.SEVERE) {
+      sawCdr3 = true;
+      pushMarker("cdr3", "CDR 3", a);
+    }
+  }
+
   pushMarker("terminal", "Terminal", traj.terminalOnsetAge);
+
+  const studyYearAgeRaw = world.studyYear - (pop.birthYear[personId] ?? 1950);
+  const studyYearAge =
+    snap.aliveAtStudyYear[personId] === 1 &&
+    studyYearAgeRaw >= AGE_MIN &&
+    studyYearAgeRaw <= AGE_MAX
+      ? studyYearAgeRaw
+      : null;
+
+  let isSuperAger = false;
+  if (studyYearAge !== null && studyYearAge >= 80 && snap.dementiaFlag[personId] !== 1) {
+    const saRes = classifySuperAgersNwRule(
+      {
+        count: world.count,
+        alive: snap.aliveAtStudyYear,
+        age: snap.ageAtStudyYear,
+        dementia: snap.dementiaFlag,
+        mem: snap.episodic,
+        exe: snap.executive,
+        sem: snap.semantic,
+      },
+      world.config.p.saThr,
+    );
+    isSuperAger = saRes.isSuperAger[personId] === 1;
+    if (isSuperAger) {
+      pushMarker("superAger", "SuperAger", studyYearAge);
+    }
+  }
+
+  if (studyYearAge !== null) {
+    pushMarker("studyYear", `${studyYearAge}y in ${world.studyYear}`, studyYearAge);
+  }
   pushMarker("death", "Death", traj.deathAge);
   markers.sort((a, b) => a.age - b.age);
 
@@ -285,6 +408,11 @@ function buildLifePayload(
     apoeLabel: APOE_LABELS[apoeCode] ?? "e3/e3",
     educationYears: pop.educationYears[personId] ?? 12,
     tivMl: pop.tivMl[personId] ?? 1500,
+    baseAge: points[0]?.age ?? loAge,
+    studyYearAge,
+    isSuperAger,
+    rareVariantLabel,
+    sdAt85: sdAt85Arg ?? computeSnapshotSdAt85Fallback(world),
     deathAge: nullableFinite(traj.deathAge),
     amyloidOnsetAge: nullableFinite(traj.amyloidOnsetAge),
     tauOnsetAge: nullableFinite(traj.tauOnsetAge),
@@ -1074,7 +1202,7 @@ function executeRunWorld(
   const samplePersons = selectSamplePersons(world);
   const overview = summarizeWorldOverview(world, worldMs, scorecard.elapsedMs, samplePersons);
   const firstId = samplePersons[0]?.personId ?? 0;
-  const defaultLife = buildLifePayload(world, firstId, 40, AGE_MAX);
+  const defaultLife = buildLifePayload(world, firstId, 40, AGE_MAX, sdAt85);
 
   return {
     overview,
@@ -1450,7 +1578,13 @@ export function handleWorkerRequest(req: WorkerRequest, state: WorkerSessionStat
         if (!state.world) {
           throw new Error("World simulation has not run yet. Run World first.");
         }
-        const data = buildLifePayload(state.world, req.personId, req.minAge, req.maxAge);
+        const data = buildLifePayload(
+          state.world,
+          req.personId,
+          req.minAge,
+          req.maxAge,
+          state.sdAt85 ?? undefined,
+        );
         return { id: req.id, type: "result", action: "evaluateLife", data };
       }
 
