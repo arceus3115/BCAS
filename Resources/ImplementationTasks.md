@@ -22,7 +22,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
   - **Deliverables**: Commit Phase 0 tooling (`package.json`, `tsconfig.json`, `biome.json`, `.githooks/pre-commit`, `.gitignore`, starter `@bcas/core`), `AGENTS.md`, `Resources/Blueprint.md`, `Resources/ImplementationTasks.md`, and existing `README.md` updates.
   - **Acceptance**: `npm run check` passes cleanly on `main`.
 
-- [ ] **Task 1 (`feat/t1-v104-reference-and-schemas`) — v104 Reference Extraction, Keyed PRNG & Schema System**
+- [x] **Task 1 (`feat/t1-v104-reference-and-schemas`) — v104 Reference Extraction, Keyed PRNG & Schema System**
   - **Deliverables**:
     - Download `AgingBrain_Simulator_v104_261115.html` to a scratch directory (do **not** commit the raw HTML), and extract exact v104 baseline parameters, SSA 2023 mortality table, CDR mortality multipliers, all 10 sex-specific cohort curves, chain equations, stage defaults, and dated insights into `configs/v104-baseline.json`, `configs/insights.json`, and `Resources/v104-equations-reference.md`.
     - Implement `@bcas/core` foundation:
