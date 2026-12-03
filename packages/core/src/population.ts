@@ -88,6 +88,9 @@ export interface PopulationStore {
   readonly wmhOnsetAge: Float32Array;
   readonly mciOnsetAge: Float32Array;
   readonly dementiaOnsetAge: Float32Array;
+
+  // Optional custom baseline/trait channels allocated for lab chain plugins
+  readonly extraChannels: Readonly<Record<string, Float32Array>>;
 }
 
 /** Tier 2 Structure-of-Arrays study-year snapshot for all `count` individuals. */
@@ -117,6 +120,7 @@ export interface StudyYearSnapshot {
   readonly mmse: Float32Array;
   readonly cdrSb: Float32Array;
   readonly byPhenotype: Readonly<Record<PhenotypeId, Float32Array>>;
+  readonly extraChannels: Readonly<Record<string, Float32Array>>;
 }
 
 function assertValidCount(count: number): void {
@@ -131,8 +135,26 @@ function nanFloat32(count: number): Float32Array {
   return arr;
 }
 
+function createExtraChannelBuffers(
+  count: number,
+  extraChannelIds: readonly string[],
+): Record<string, Float32Array> {
+  if (extraChannelIds.length === 0) return {};
+  const out: Record<string, Float32Array> = {};
+  for (let i = 0; i < extraChannelIds.length; i++) {
+    const id = extraChannelIds[i];
+    if (id && id.length > 0 && !(id in out)) {
+      out[id] = nanFloat32(count);
+    }
+  }
+  return out;
+}
+
 /** Allocate an initialized Tier 1 SoA `PopulationStore` for `count` individuals. */
-export function createPopulationStore(count: number): PopulationStore {
+export function createPopulationStore(
+  count: number,
+  extraChannelIds: readonly string[] = [],
+): PopulationStore {
   assertValidCount(count);
   return {
     count,
@@ -203,11 +225,15 @@ export function createPopulationStore(count: number): PopulationStore {
     wmhOnsetAge: nanFloat32(count),
     mciOnsetAge: nanFloat32(count),
     dementiaOnsetAge: nanFloat32(count),
+    extraChannels: createExtraChannelBuffers(count, extraChannelIds),
   };
 }
 
 /** Allocate an initialized Tier 2 SoA `StudyYearSnapshot` for `count` individuals. */
-export function createStudyYearSnapshot(count: number): StudyYearSnapshot {
+export function createStudyYearSnapshot(
+  count: number,
+  extraChannelIds: readonly string[] = [],
+): StudyYearSnapshot {
   assertValidCount(count);
   const ageAtStudyYear = new Int16Array(count);
   ageAtStudyYear.fill(-1);
@@ -269,5 +295,6 @@ export function createStudyYearSnapshot(count: number): StudyYearSnapshot {
       ptau: ptau217,
       tau: tauSuvr,
     },
+    extraChannels: createExtraChannelBuffers(count, extraChannelIds),
   };
 }

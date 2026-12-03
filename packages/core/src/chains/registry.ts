@@ -4,8 +4,17 @@
  * Strictly zero runtime dependencies.
  */
 
+import type { PopulationStore } from "../population.ts";
+import { streamIdFor } from "../prng.ts";
 import { validateParamDefValue, WORLD_PARAM_MAP } from "../schema.ts";
-import type { ParamDef, ValidationIssue, WorldConfig, WorldParams } from "../types.ts";
+import type {
+  CustomChainParamValues,
+  ExtraChannelSpec,
+  ParamDef,
+  ValidationIssue,
+  WorldConfig,
+  WorldParams,
+} from "../types.ts";
 
 export type CausalPhase = "baseline" | "annual";
 
@@ -21,6 +30,58 @@ export interface CausalVariableEdge {
   readonly description?: string;
 }
 
+export interface ChainBaselineContext {
+  readonly personId: number;
+  readonly seed: number;
+  readonly store: PopulationStore;
+  readonly config: WorldConfig;
+  readonly extParams: CustomChainParamValues;
+  streamId(varName: string): number;
+}
+
+export interface ChainAnnualState {
+  readonly personId: number;
+  readonly age: number;
+  readonly seed: number;
+  readonly female: boolean;
+  readonly store: PopulationStore;
+  readonly config: WorldConfig;
+  readonly extParams: CustomChainParamValues;
+  readonly amyloidCl: number;
+  readonly amyloidLoad: number;
+  readonly tauSuvr: number;
+  readonly wmhMl: number;
+  readonly hippocampusMl: number;
+  readonly cortexMm: number;
+  readonly wholeBrainFraction: number;
+  readonly vascularRisk: boolean;
+  readonly lateActive: boolean;
+  readonly dementia: boolean;
+  getExtraChannel(channelId: string): number;
+  streamId(varName: string): number;
+}
+
+export interface MutableChainAnnualDelta {
+  dMem: number;
+  dSpd: number;
+  dExe: number;
+  dMot: number;
+  dSem: number;
+  dHippPct: number;
+  dCtxPct: number;
+  dWbPct: number;
+  dWmhMl: number;
+  dAmyloidCl: number;
+  dTauSuvr: number;
+  mortalityHrMult: number;
+  setExtraChannel(channelId: string, value: number): void;
+}
+
+export interface CausalChainHooks {
+  initPerson?(ctx: ChainBaselineContext): void;
+  stepYear?(state: ChainAnnualState, delta: MutableChainAnnualDelta): void;
+}
+
 /** Declarative contract implemented by every biological causal chain module. */
 export interface CausalChainPlugin<TParams = WorldParams> {
   readonly id: string;
@@ -30,7 +91,10 @@ export interface CausalChainPlugin<TParams = WorldParams> {
   readonly paramsSchema: readonly ParamDef[];
   readonly variableNodes?: readonly CausalVariableNode[];
   readonly variableEdges?: readonly CausalVariableEdge[];
-  validate(params: TParams): ValidationIssue[];
+  readonly isCustom?: boolean | undefined;
+  readonly extraChannels?: readonly ExtraChannelSpec[] | undefined;
+  readonly hooks?: CausalChainHooks | undefined;
+  validate(params: TParams, config?: WorldConfig): ValidationIssue[];
   describeEquations(params: TParams, activeWorld: WorldConfig): string[];
 }
 
@@ -272,14 +336,135 @@ export function topologicalSortChains<TParams>(
   return ordered;
 }
 
+export interface DefineCausalChainOptions<TParams = WorldParams> {
+  readonly id: string;
+  readonly label: string;
+  readonly version?: number;
+  readonly dependsOn: readonly string[];
+  readonly paramsSchema: readonly ParamDef[];
+  readonly variableNodes?: readonly CausalVariableNode[];
+  readonly variableEdges?: readonly CausalVariableEdge[];
+  readonly extraChannels?: readonly ExtraChannelSpec[];
+  readonly hooks?: CausalChainHooks;
+  readonly validate?: (params: TParams, config?: WorldConfig) => ValidationIssue[];
+  readonly describeEquations: (params: TParams, activeWorld: WorldConfig) => string[];
+}
+
+/**
+ * Author a custom lab `CausalChainPlugin` with grounding validation (`basis`, `citation`,
+ * and channel `unit`) and automatic `WorldConfig.ext[id]` schema validation.
+ */
+export function defineCausalChain<TParams = WorldParams>(
+  spec: DefineCausalChainOptions<TParams>,
+): CausalChainPlugin<TParams> {
+  if (!spec.id || spec.id.trim().length === 0) {
+    throw new ChainDependencyError("Custom causal chain id must be non-empty.");
+  }
+  for (const def of spec.paramsSchema) {
+    if (!def.basis) {
+      throw new ChainDependencyError(
+        `Custom chain "${spec.id}" parameter "${def.key}" must specify scientific basis ("empirical" | "assumption" | "exploratory").`,
+      );
+    }
+    if (def.basis === "empirical" && (!def.citation || def.citation.trim().length === 0)) {
+      throw new ChainDependencyError(
+        `Custom chain "${spec.id}" empirical parameter "${def.key}" must include a citation.`,
+      );
+    }
+  }
+  if (spec.extraChannels) {
+    for (const ch of spec.extraChannels) {
+      if (!ch.id || ch.id.trim().length === 0) {
+        throw new ChainDependencyError(
+          `Custom chain "${spec.id}" extraChannel id must be non-empty.`,
+        );
+      }
+      if (!ch.unit || ch.unit.trim().length === 0) {
+        throw new ChainDependencyError(
+          `Custom chain "${spec.id}" extraChannel "${ch.id}" must declare a non-empty unit.`,
+        );
+      }
+      if (ch.basis === "empirical" && (!ch.citation || ch.citation.trim().length === 0)) {
+        throw new ChainDependencyError(
+          `Custom chain "${spec.id}" empirical extraChannel "${ch.id}" must include a citation.`,
+        );
+      }
+    }
+  }
+
+  return {
+    id: spec.id,
+    label: spec.label,
+    version: spec.version ?? 1,
+    dependsOn: spec.dependsOn,
+    paramsSchema: spec.paramsSchema,
+    ...(spec.variableNodes !== undefined ? { variableNodes: spec.variableNodes } : {}),
+    ...(spec.variableEdges !== undefined ? { variableEdges: spec.variableEdges } : {}),
+    isCustom: true,
+    ...(spec.extraChannels !== undefined ? { extraChannels: spec.extraChannels } : {}),
+    ...(spec.hooks !== undefined ? { hooks: spec.hooks } : {}),
+    validate(params: TParams, config?: WorldConfig): ValidationIssue[] {
+      const issues: ValidationIssue[] = [];
+      const extRecord = config?.ext?.[spec.id];
+      if (extRecord !== undefined) {
+        const allowed = new Set(spec.paramsSchema.map((d) => d.key));
+        for (const key of Object.keys(extRecord)) {
+          if (!allowed.has(key)) {
+            issues.push({
+              path: `ext.${spec.id}.${key}`,
+              code: "UNKNOWN_KEY",
+              message: `Unknown parameter "${key}" for custom causal chain "${spec.id}".`,
+              severity: "error",
+            });
+          }
+        }
+        for (const def of spec.paramsSchema) {
+          const val = keyValue(extRecord, def);
+          validateParamDefValue(val, def, `ext.${spec.id}.${def.key}`, issues);
+        }
+      }
+      if (spec.validate) {
+        issues.push(...spec.validate(params, config));
+      }
+      return issues;
+    },
+    describeEquations: spec.describeEquations,
+  };
+}
+
+function keyValue(
+  extRecord: CustomChainParamValues,
+  def: ParamDef,
+): number | boolean | string | undefined {
+  return Object.hasOwn(extRecord, def.key) ? extRecord[def.key] : def.default;
+}
+
+/** Resolve active custom parameter defaults + `config.ext[chainId]` overrides for a chain plugin. */
+export function resolveCustomChainParams<TParams>(
+  plugin: CausalChainPlugin<TParams>,
+  config: WorldConfig,
+): CustomChainParamValues {
+  const out: Record<string, number | boolean | string> = {};
+  for (const def of plugin.paramsSchema) {
+    out[def.key] = def.default;
+  }
+  const overrides = config.ext?.[plugin.id];
+  if (overrides) {
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v !== undefined) out[k] = v;
+    }
+  }
+  return out;
+}
+
 /**
  * Registry managing composable `CausalChainPlugin` modules with DAG verification.
  */
 export class ChainRegistry<TParams = WorldParams> {
   private readonly plugins = new Map<string, CausalChainPlugin<TParams>>();
 
-  register(plugin: CausalChainPlugin<TParams>): this {
-    if (this.plugins.has(plugin.id)) {
+  register(plugin: CausalChainPlugin<TParams>, options?: { readonly replace?: boolean }): this {
+    if (this.plugins.has(plugin.id) && options?.replace !== true) {
       throw new ChainDependencyError(`Causal chain "${plugin.id}" is already registered.`);
     }
     this.plugins.set(plugin.id, plugin);
@@ -306,10 +491,55 @@ export class ChainRegistry<TParams = WorldParams> {
     return topologicalSortChains(this.list());
   }
 
-  validateAll(params: TParams): ValidationIssue[] {
+  /** Return all registered chain IDs that transitively depend on `chainId` in topological order. */
+  getDownstreamImpact(chainId: string): readonly string[] {
+    if (!this.plugins.has(chainId)) {
+      throw new ChainDependencyError(`Unknown causal chain "${chainId}".`);
+    }
+    const ordered = this.getOrdered();
+    const impacted = new Set<string>([chainId]);
+    const downstream: string[] = [];
+    for (const plugin of ordered) {
+      if (plugin.id === chainId) continue;
+      if (plugin.dependsOn.some((dep) => impacted.has(dep))) {
+        impacted.add(plugin.id);
+        downstream.push(plugin.id);
+      }
+    }
+    return downstream;
+  }
+
+  /** Collect all declared `ExtraChannelSpec` descriptors across ordered chains. */
+  getExtraChannelSpecs(): Readonly<Record<string, ExtraChannelSpec>> {
+    const specs: Record<string, ExtraChannelSpec> = {};
+    for (const plugin of this.getOrdered()) {
+      if (!plugin.extraChannels) continue;
+      for (const ch of plugin.extraChannels) {
+        if (specs[ch.id] !== undefined) {
+          throw new ChainDependencyError(
+            `Duplicate extraChannel id "${ch.id}" declared by chain "${plugin.id}".`,
+          );
+        }
+        specs[ch.id] = ch;
+      }
+    }
+    return specs;
+  }
+
+  /** Return ordered chain plugins that implement runtime hooks (`initPerson` or `stepYear`). */
+  getHookedChains(): readonly CausalChainPlugin<TParams>[] {
+    return this.getOrdered().filter((p) => p.hooks !== undefined);
+  }
+
+  /** Deterministic PRNG stream ID helper scoped to `"lab:<pluginId>:<varName>"`. */
+  static streamIdFor(pluginId: string, varName: string): number {
+    return streamIdFor(`lab:${pluginId}:${varName}`);
+  }
+
+  validateAll(params: TParams, config?: WorldConfig): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
     for (const plugin of this.getOrdered()) {
-      issues.push(...plugin.validate(params));
+      issues.push(...plugin.validate(params, config));
     }
     return issues;
   }

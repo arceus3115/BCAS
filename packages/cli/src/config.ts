@@ -16,7 +16,6 @@ import {
   PHENOTYPE_IDS,
   type PhenotypeId,
   type RealityCheckEntry,
-  type RealityCheckId,
   type RealityCheckScorecard,
   runWorld,
   SETTINGS_SCHEMA_VERSION,
@@ -203,7 +202,7 @@ export function lintConfigData(raw: unknown, options: LintOptions = {}): LintRep
         for (const note of migrated.notes) {
           pushLintIssue(issues, "v", "LEGACY_MIGRATION", note, "warning");
         }
-        const worldVal = validateWorldConfig(migrated.settings.world);
+        const worldVal = validateWorldConfig(migrated.settings.world, chainRegistry);
         for (const issue of worldVal.issues) {
           issues.push(prefixIssuePath("world", issue));
         }
@@ -221,7 +220,7 @@ export function lintConfigData(raw: unknown, options: LintOptions = {}): LintRep
         pushLintIssue(issues, "", "MIGRATION_ERROR", msg);
       }
     } else {
-      const worldVal = validateWorldConfig(raw.world);
+      const worldVal = validateWorldConfig(raw.world, chainRegistry);
       for (const issue of worldVal.issues) {
         issues.push(prefixIssuePath("world", issue));
       }
@@ -233,7 +232,7 @@ export function lintConfigData(raw: unknown, options: LintOptions = {}): LintRep
     }
   } else if ("p" in raw || "cohort" in raw) {
     format = "world";
-    const worldVal = validateWorldConfig(raw);
+    const worldVal = validateWorldConfig(raw, chainRegistry);
     issues.push(...worldVal.issues);
     if (worldVal.valid) {
       worldForChainCheck = raw as unknown as WorldConfig;
@@ -272,7 +271,7 @@ export function lintConfigData(raw: unknown, options: LintOptions = {}): LintRep
       chainOrder = chainRegistry.getOrdered().map((c) => c.id);
       if (worldForChainCheck) {
         const seenKeys = new Set(issues.map((i) => `${i.code}:${i.path}`));
-        const chainIssues = chainRegistry.validateAll(worldForChainCheck.p);
+        const chainIssues = chainRegistry.validateAll(worldForChainCheck.p, worldForChainCheck);
         for (const issue of chainIssues) {
           const prefixed = format === "settings" ? prefixIssuePath("world", issue) : issue;
           const key = `${prefixed.code}:${prefixed.path}`;
@@ -422,7 +421,22 @@ export function lintConfigFile(configPath: string, options: LintOptions = {}): L
  * Strictly load and validate a configuration file (`SettingsDocument` or `WorldConfig`)
  * into a ready-to-run `SettingsDocument`. Throws `CliConfigError` if missing, malformed, or invalid.
  */
-export function loadValidatedSettings(configPath?: string): LoadedSettingsResult {
+export function loadValidatedSettings(
+  configPath?: string,
+  options?: {
+    readonly chainRegistry?: ChainRegistry<WorldParams>;
+    readonly stageRegistry?: StageRegistry;
+  },
+): LoadedSettingsResult {
+  if (!configPath && !existsSync(DEFAULT_BASELINE_CONFIG_PATH)) {
+    return {
+      configPath: "<embedded:v104-baseline>",
+      format: "settings",
+      settings: createDefaultSettings(),
+      notes: [],
+    };
+  }
+
   const resolved = configPath ? resolve(configPath) : DEFAULT_BASELINE_CONFIG_PATH;
   if (!existsSync(resolved)) {
     throw new CliConfigError(`Configuration file not found: ${resolved}`, 1);
@@ -436,7 +450,11 @@ export function loadValidatedSettings(configPath?: string): LoadedSettingsResult
     throw new CliConfigError(`Failed to parse JSON in ${resolved}: ${msg}`, 1);
   }
 
-  const report = lintConfigData(parsed, { fileLabel: resolved });
+  const report = lintConfigData(parsed, {
+    fileLabel: resolved,
+    ...(options?.chainRegistry ? { chainRegistry: options.chainRegistry } : {}),
+    ...(options?.stageRegistry ? { stageRegistry: options.stageRegistry } : {}),
+  });
   if (!report.valid) {
     const errors = report.issues.filter((i) => i.severity === "error");
     const preview = errors
@@ -481,13 +499,13 @@ function isRealityCheckScorecardShape(raw: unknown): raw is RealityCheckScorecar
 }
 
 function normalizeScorecard(raw: RealityCheckScorecard): RealityCheckScorecard {
-  const byId = {} as Record<RealityCheckId, RealityCheckEntry>;
+  const byId: Record<string, RealityCheckEntry> = {};
   for (const entry of raw.checks) {
     byId[entry.id] = entry;
   }
   return {
     ...raw,
-    byId,
+    byId: byId as RealityCheckScorecard["byId"],
   };
 }
 

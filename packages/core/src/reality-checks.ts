@@ -13,6 +13,7 @@ import type {
   MeasurementConfig,
   RealityCheckResult,
   RealityCheckStatus,
+  ScientificBasis,
   WorldState,
 } from "./types.ts";
 import { replayCohortSlots, type SimulatedLifeSlots } from "./world.ts";
@@ -218,14 +219,19 @@ export const REALITY_CHECK_SPECS: readonly RealityCheckSpec[] = [
 ];
 
 export interface RealityCheckEntry extends RealityCheckResult {
-  readonly id: RealityCheckId;
+  readonly id: string;
   readonly min: number;
   readonly max: number;
   readonly reference: number;
   readonly cohort: string;
   readonly sampleSize: number;
   readonly knownPuzzle: boolean;
+  readonly basis?: ScientificBasis | undefined;
+  readonly isCustom?: boolean | undefined;
 }
+
+export type RealityCheckScorecardMap = Readonly<Record<RealityCheckId, RealityCheckEntry>> &
+  Readonly<Record<string, RealityCheckEntry | undefined>>;
 
 export interface RealityCheckScorecard {
   readonly seed: number;
@@ -235,24 +241,54 @@ export interface RealityCheckScorecard {
   readonly passCount: number;
   readonly totalCount: number;
   readonly checks: readonly RealityCheckEntry[];
-  readonly byId: Readonly<Record<RealityCheckId, RealityCheckEntry>>;
+  readonly byId: RealityCheckScorecardMap;
+}
+
+export interface RealityCheckObservation {
+  readonly value: number | null;
+  readonly sampleSize: number;
+}
+
+export interface RealityCheckPlugin {
+  readonly id: string;
+  readonly label: string;
+  readonly cohort: string;
+  readonly target: string;
+  readonly min: number;
+  readonly max: number;
+  readonly reference: number;
+  readonly unit: string;
+  readonly source: string;
+  readonly basis: ScientificBasis;
+  readonly knownPuzzle?: boolean | undefined;
+  readonly notes?: string | undefined;
+  readonly isCustom?: boolean | undefined;
+  evaluate(world: WorldState, measureConfig: MeasurementConfig): RealityCheckObservation;
+}
+
+export interface EvaluateRealityChecksOptions {
+  readonly measureConfig?: MeasurementConfig | undefined;
+  readonly registry?: RealityCheckRegistry | undefined;
+  readonly extraChecks?: readonly RealityCheckPlugin[] | undefined;
 }
 
 export interface DiffScorecardsOptions {
   /** Optional absolute delta threshold above which a numeric shift is flagged as a value regression. */
   readonly maxDelta?: number;
   /** Optional per-check numeric delta overrides. */
-  readonly maxDeltaById?: Partial<Record<RealityCheckId, number>>;
+  readonly maxDeltaById?: Partial<Record<string, number>>;
 }
 
 export type RealityCheckDiffTransition =
   | "unchanged_pass"
   | "unchanged_fail"
   | "improved"
-  | "regressed";
+  | "regressed"
+  | "added_pass"
+  | "added_fail";
 
 export interface RealityCheckDiffItem {
-  readonly id: RealityCheckId;
+  readonly id: string;
   readonly label: string;
   readonly baselineValue: number | null;
   readonly candidateValue: number | null;
@@ -264,6 +300,79 @@ export interface RealityCheckDiffItem {
   readonly regressed: boolean;
   readonly improved: boolean;
   readonly reason: string | null;
+}
+
+const CORE_REALITY_CHECK_ID_SET: ReadonlySet<string> = new Set(
+  REALITY_CHECK_SPECS.map((s) => s.id),
+);
+
+/**
+ * Author a custom lab `RealityCheckPlugin` with explicit empirical/assumption grounding.
+ */
+export function defineRealityCheck(spec: Omit<RealityCheckPlugin, "isCustom">): RealityCheckPlugin {
+  if (!spec.id || spec.id.trim().length === 0) {
+    throw new RangeError("Reality check id must be a non-empty string.");
+  }
+  if (!spec.unit || spec.unit.trim().length === 0) {
+    throw new RangeError(`Reality check "${spec.id}" must declare a non-empty unit.`);
+  }
+  if (!Number.isFinite(spec.min) || !Number.isFinite(spec.max) || spec.min > spec.max) {
+    throw new RangeError(
+      `Reality check "${spec.id}" must have finite min <= max (got [${spec.min}, ${spec.max}]).`,
+    );
+  }
+  if (spec.basis === "empirical" && (!spec.source || spec.source.trim().length === 0)) {
+    throw new RangeError(`Empirical reality check "${spec.id}" must provide a source citation.`);
+  }
+  return {
+    ...spec,
+    isCustom: true,
+  };
+}
+
+/**
+ * Registry of built-in and custom empirical Reality Check plugins.
+ */
+export class RealityCheckRegistry {
+  private readonly plugins = new Map<string, RealityCheckPlugin>();
+
+  register(plugin: RealityCheckPlugin, options?: { readonly replace?: boolean }): this {
+    if (!plugin.id || plugin.id.trim().length === 0) {
+      throw new RangeError("Reality check id must be a non-empty string.");
+    }
+    if (this.plugins.has(plugin.id) && options?.replace !== true) {
+      throw new Error(`Reality check "${plugin.id}" is already registered.`);
+    }
+    this.plugins.set(plugin.id, plugin);
+    return this;
+  }
+
+  has(id: string): boolean {
+    return this.plugins.has(id);
+  }
+
+  get(id: string): RealityCheckPlugin | undefined {
+    return this.plugins.get(id);
+  }
+
+  list(): readonly RealityCheckPlugin[] {
+    return [...this.plugins.values()];
+  }
+}
+
+export function createDefaultRealityCheckRegistry(): RealityCheckRegistry {
+  const registry = new RealityCheckRegistry();
+  for (const spec of REALITY_CHECK_SPECS) {
+    registry.register({
+      ...spec,
+      basis: "empirical",
+      isCustom: false,
+      evaluate(world: WorldState, measureConfig: MeasurementConfig): RealityCheckObservation {
+        return evaluateCoreRealityChecks(world, measureConfig)[spec.id];
+      },
+    });
+  }
+  return registry;
 }
 
 export interface ScorecardDiff {
@@ -435,15 +544,10 @@ function isAliveAtIntegerAge(slots: SimulatedLifeSlots, age: number): boolean {
   return slots.slotValid[slot] === 1 && age <= slots.deathAge;
 }
 
-/**
- * Evaluate all 12 empirical v104 Reality Checks against a simulated `WorldState`.
- * Replays only required historical birth cohorts in a single allocation-free pass.
- */
-export function evaluateRealityChecks(
+function evaluateCoreRealityChecks(
   world: WorldState,
-  measureConfig: MeasurementConfig = createDefaultMeasurementConfig(),
-): RealityCheckScorecard {
-  const t0 = performance.now();
+  measureConfig: MeasurementConfig,
+): Record<RealityCheckId, RealityCheckObservation> {
   const p = world.config.p;
   const pop = world.population;
   const count = world.count;
@@ -878,40 +982,94 @@ export function evaluateRealityChecks(
     },
   };
 
+  return values;
+}
+
+function isMeasurementConfigArg(
+  val: MeasurementConfig | EvaluateRealityChecksOptions | undefined,
+): val is MeasurementConfig {
+  return val !== undefined && "mem" in val;
+}
+
+/**
+ * Evaluate all empirical v104 Reality Checks (plus any registered or custom lab checks)
+ * against a simulated `WorldState`.
+ * Replays only required historical birth cohorts in a single allocation-free pass.
+ */
+export function evaluateRealityChecks(
+  world: WorldState,
+  measureConfigOrOptions?: MeasurementConfig | EvaluateRealityChecksOptions,
+  maybeOptions?: EvaluateRealityChecksOptions,
+): RealityCheckScorecard {
+  const t0 = performance.now();
+  const opts = isMeasurementConfigArg(measureConfigOrOptions)
+    ? maybeOptions
+    : measureConfigOrOptions;
+  const measureConfig = isMeasurementConfigArg(measureConfigOrOptions)
+    ? measureConfigOrOptions
+    : (opts?.measureConfig ?? createDefaultMeasurementConfig());
+
+  const registryPlugins = opts?.registry ? opts.registry.list() : null;
+  const extraPlugins = opts?.extraChecks ?? [];
+  const activePlugins: RealityCheckPlugin[] = registryPlugins
+    ? [...registryPlugins]
+    : REALITY_CHECK_SPECS.map((spec) => ({
+        ...spec,
+        basis: "empirical" as const,
+        isCustom: false,
+        evaluate(_w: WorldState, _mc: MeasurementConfig): RealityCheckObservation {
+          return { value: null, sampleSize: 0 };
+        },
+      }));
+  for (const extra of extraPlugins) {
+    if (!activePlugins.some((p) => p.id === extra.id)) {
+      activePlugins.push(extra);
+    }
+  }
+
+  const needsCorePass = activePlugins.some((plugin) => CORE_REALITY_CHECK_ID_SET.has(plugin.id));
+  const coreValues = needsCorePass ? evaluateCoreRealityChecks(world, measureConfig) : null;
+
   const checks: RealityCheckEntry[] = [];
-  const byId: Partial<Record<RealityCheckId, RealityCheckEntry>> = {};
+  const byId: Record<string, RealityCheckEntry> = {};
   let passCount = 0;
 
-  for (const spec of REALITY_CHECK_SPECS) {
-    const obs = values[spec.id];
+  for (const plugin of activePlugins) {
+    const obs =
+      coreValues && CORE_REALITY_CHECK_ID_SET.has(plugin.id) && plugin.isCustom !== true
+        ? coreValues[plugin.id as RealityCheckId]
+        : plugin.evaluate(world, measureConfig);
     const simulated = obs.value;
     const inRange =
       simulated !== null &&
       Number.isFinite(simulated) &&
-      simulated >= spec.min &&
-      simulated <= spec.max;
+      simulated >= plugin.min &&
+      simulated <= plugin.max;
     if (inRange) passCount++;
-    const status: RealityCheckStatus = inRange ? "pass" : spec.knownPuzzle ? "warn" : "fail";
+    const knownPuzzle = plugin.knownPuzzle === true;
+    const status: RealityCheckStatus = inRange ? "pass" : knownPuzzle ? "warn" : "fail";
 
     const entry: RealityCheckEntry = {
-      id: spec.id,
-      label: spec.label,
+      id: plugin.id,
+      label: plugin.label,
       simulated,
-      target: spec.target,
+      target: plugin.target,
       inRange,
       status,
-      unit: spec.unit,
-      source: spec.source,
-      min: spec.min,
-      max: spec.max,
-      reference: spec.reference,
-      cohort: spec.cohort,
+      unit: plugin.unit,
+      source: plugin.source,
+      min: plugin.min,
+      max: plugin.max,
+      reference: plugin.reference,
+      cohort: plugin.cohort,
       sampleSize: obs.sampleSize,
-      knownPuzzle: spec.knownPuzzle,
-      ...(spec.notes !== undefined ? { notes: spec.notes } : {}),
+      knownPuzzle,
+      basis: plugin.basis,
+      isCustom: plugin.isCustom === true,
+      ...(plugin.notes !== undefined ? { notes: plugin.notes } : {}),
     };
     checks.push(entry);
-    byId[spec.id] = entry;
+    byId[plugin.id] = entry;
   }
 
   return {
@@ -922,7 +1080,7 @@ export function evaluateRealityChecks(
     passCount,
     totalCount: checks.length,
     checks,
-    byId: byId as Readonly<Record<RealityCheckId, RealityCheckEntry>>,
+    byId: byId as RealityCheckScorecardMap,
   };
 }
 
@@ -988,6 +1146,29 @@ export function diffScorecards(
     items.push(item);
     if (regressed) regressions.push(item);
     if (improved) improvements.push(item);
+  }
+
+  for (const cand of candidate.checks) {
+    if (baseline.byId[cand.id] !== undefined) continue;
+    const transition: RealityCheckDiffTransition = cand.inRange ? "added_pass" : "added_fail";
+    const item: RealityCheckDiffItem = {
+      id: cand.id,
+      label: cand.label,
+      baselineValue: null,
+      candidateValue: cand.simulated,
+      delta: null,
+      absDelta: null,
+      baselineInRange: false,
+      candidateInRange: cand.inRange,
+      transition,
+      regressed: false,
+      improved: cand.inRange,
+      reason: cand.inRange
+        ? null
+        : `newly added check failed [${cand.target}] (simulated=${cand.simulated})`,
+    };
+    items.push(item);
+    if (cand.inRange) improvements.push(item);
   }
 
   const hasRegressions = regressions.length > 0;

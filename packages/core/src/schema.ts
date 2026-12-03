@@ -3,6 +3,7 @@
  * and v104-compatible versioned JSON settings migration for @bcas/core.
  */
 
+import type { ChainRegistry } from "./chains/registry.ts";
 import type {
   AnalysisConfig,
   CohortCurveKey,
@@ -4244,6 +4245,21 @@ export function validateParamDefValue(
     }
     return;
   }
+  if (def.type === "select" && typeof def.default === "string") {
+    if (typeof value !== "string") {
+      pushIssue(issues, path, "INVALID_TYPE", `Expected string option for "${def.key}".`);
+      return;
+    }
+    if (def.options && !def.options.some((opt) => opt.value === value)) {
+      pushIssue(
+        issues,
+        path,
+        "INVALID_OPTION",
+        `Parameter "${def.key}" must be one of [${def.options.map((o) => o.value).join(", ")}], got "${value}".`,
+      );
+    }
+    return;
+  }
   if (!isFiniteNumber(value)) {
     pushIssue(issues, path, "INVALID_TYPE", `Expected finite number for "${def.key}".`);
     return;
@@ -4513,14 +4529,17 @@ function validateMortalityObject(mortality: unknown, issues: ValidationIssue[]):
  * Validate a `WorldConfig` object strictly, checking unknown keys, types, integer fields,
  * probabilities in `[0, 1]`, domain bounds, cross-parameter invariants, and cohort/mortality tables.
  */
-export function validateWorldConfig(config: unknown): ValidationResult {
+export function validateWorldConfig(
+  config: unknown,
+  chainRegistry?: ChainRegistry<WorldParams>,
+): ValidationResult {
   const issues: ValidationIssue[] = [];
   if (!isPlainObject(config)) {
     pushIssue(issues, "", "INVALID_TYPE", "WorldConfig must be an object.");
     return { valid: false, issues };
   }
 
-  checkUnknownKeys(config, new Set(["p", "cohort", "mortality"]), "world", issues);
+  checkUnknownKeys(config, new Set(["p", "cohort", "mortality", "ext"]), "world", issues);
 
   if (!isPlainObject(config.p)) {
     pushIssue(issues, "p", "INVALID_TYPE", "world.p must be a parameter object.");
@@ -4563,6 +4582,63 @@ export function validateWorldConfig(config: unknown): ValidationResult {
   validateCohortObject(config.cohort, issues);
   if (config.mortality !== undefined) {
     validateMortalityObject(config.mortality, issues);
+  }
+
+  if (config.ext !== undefined) {
+    if (!isPlainObject(config.ext)) {
+      pushIssue(issues, "ext", "INVALID_TYPE", "world.ext must be an object mapping chain IDs.");
+    } else {
+      for (const [chainId, rawExtParams] of Object.entries(config.ext)) {
+        if (!isPlainObject(rawExtParams)) {
+          pushIssue(
+            issues,
+            `ext.${chainId}`,
+            "INVALID_TYPE",
+            `world.ext.${chainId} must be a plain object.`,
+          );
+          continue;
+        }
+        if (chainRegistry) {
+          const plugin = chainRegistry.get(chainId);
+          if (!plugin) {
+            pushIssue(
+              issues,
+              `ext.${chainId}`,
+              "UNKNOWN_CHAIN",
+              `Unknown custom causal chain "${chainId}" referenced in world.ext.`,
+            );
+            continue;
+          }
+          if (!plugin.isCustom) {
+            pushIssue(
+              issues,
+              `ext.${chainId}`,
+              "INVALID_EXT_TARGET",
+              `Built-in causal chain "${chainId}" parameters must be placed in world.p, not world.ext.`,
+            );
+          }
+        } else {
+          pushIssue(
+            issues,
+            `ext.${chainId}`,
+            "UNKNOWN_CHAIN",
+            `Custom causal chain "${chainId}" referenced in world.ext without an active custom ChainRegistry.`,
+          );
+        }
+      }
+      if (chainRegistry && isPlainObject(config.p)) {
+        for (const plugin of chainRegistry.list()) {
+          if (plugin.isCustom) {
+            issues.push(
+              ...plugin.validate(
+                config.p as unknown as WorldParams,
+                config as unknown as WorldConfig,
+              ),
+            );
+          }
+        }
+      }
+    }
   }
 
   return { valid: issues.every((issue) => issue.severity !== "error"), issues };

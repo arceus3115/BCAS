@@ -9,6 +9,7 @@ export * from "./chains/index.ts";
 export * from "./clinical.ts";
 export * from "./cohort-effects.ts";
 export * from "./equations.ts";
+export * from "./insights-data.ts";
 export * from "./math.ts";
 export * from "./measurement.ts";
 export * from "./mortality.ts";

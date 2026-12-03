@@ -6,9 +6,12 @@
 
 import {
   A_POS_CL,
+  type ChainRegistry,
   createDefaultWorldConfig,
+  DEFAULT_MORTALITY_TABLE,
   describeWorldEquations,
   evaluateRealityChecks,
+  type RealityCheckRegistry,
   type RealityCheckScorecard,
   runWorld,
   T_POS_SUVR,
@@ -17,9 +20,15 @@ import {
   WORLD_PARAM_DEFS,
   type WorldConfig,
   type WorldEquationsSummary,
+  type WorldParams,
   type WorldState,
 } from "@bcas/core";
 import type { StageContext, StagePlugin } from "./registry.ts";
+
+export interface WorldStageOptions {
+  readonly chainRegistry?: ChainRegistry<WorldParams> | undefined;
+  readonly realityCheckRegistry?: RealityCheckRegistry | undefined;
+}
 
 export interface WorldStageOutput {
   readonly world: WorldState;
@@ -60,24 +69,44 @@ function summarizeWorldState(
   };
 }
 
-export const worldStage: StagePlugin<WorldConfig, WorldStageOutput> = {
-  id: "world",
-  label: "World",
-  dependsOn: [],
-  defaultConfig: createDefaultWorldConfig(),
-  paramsSchema: WORLD_PARAM_DEFS,
-  validateConfig(config: unknown): ValidationIssue[] {
-    return validateWorldConfig(config).issues;
-  },
-  execute(_ctx: StageContext, config: WorldConfig): WorldStageOutput {
-    const world = runWorld(config);
-    const realityChecks = evaluateRealityChecks(world);
-    const equations = describeWorldEquations(config);
-    return {
-      world,
-      realityChecks,
-      equations,
-      summary: summarizeWorldState(world, realityChecks),
-    };
-  },
-};
+/**
+ * Create a `world` stage plugin bound to optional custom `ChainRegistry` and
+ * `RealityCheckRegistry` instances.
+ */
+export function createWorldStage(
+  options?: WorldStageOptions,
+): StagePlugin<WorldConfig, WorldStageOutput> {
+  const chainRegistry = options?.chainRegistry;
+  const realityCheckRegistry = options?.realityCheckRegistry;
+  return {
+    id: "world",
+    label: "World",
+    dependsOn: [],
+    defaultConfig: createDefaultWorldConfig(),
+    paramsSchema: WORLD_PARAM_DEFS,
+    validateConfig(config: unknown): ValidationIssue[] {
+      return validateWorldConfig(config, chainRegistry).issues;
+    },
+    execute(_ctx: StageContext, config: WorldConfig): WorldStageOutput {
+      const world = runWorld(
+        config,
+        config.cohort,
+        config.mortality ?? DEFAULT_MORTALITY_TABLE,
+        chainRegistry ? { chainRegistry } : undefined,
+      );
+      const realityChecks = evaluateRealityChecks(
+        world,
+        realityCheckRegistry ? { registry: realityCheckRegistry } : undefined,
+      );
+      const equations = describeWorldEquations(config, chainRegistry);
+      return {
+        world,
+        realityChecks,
+        equations,
+        summary: summarizeWorldState(world, realityChecks),
+      };
+    },
+  };
+}
+
+export const worldStage: StagePlugin<WorldConfig, WorldStageOutput> = createWorldStage();

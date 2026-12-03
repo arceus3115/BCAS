@@ -33,6 +33,17 @@ export interface StageRegisterOptions {
   readonly replace?: boolean;
 }
 
+export interface StageWrapperOptions<TConfig = unknown, TOutput = unknown> {
+  readonly id: string;
+  readonly label?: string | undefined;
+  readonly extraParamsSchema?: readonly ParamDef[] | undefined;
+  execute(
+    ctx: StageContext,
+    config: TConfig,
+    next: (ctx: StageContext, config: TConfig) => TOutput,
+  ): TOutput;
+}
+
 export interface PipelineResult {
   readonly order: readonly string[];
   readonly results: Readonly<Record<string, StageResult<unknown>>>;
@@ -248,6 +259,64 @@ export class StageRegistry {
       this.registrationOrder.set(plugin.id, this.nextOrderIndex++);
     }
     return this;
+  }
+
+  /**
+   * Wrap an existing registered stage's `execute` handler while preserving its ID,
+   * dependencies, and output contract so downstream stages receive modified data transparently.
+   */
+  wrapStage<TConfig = unknown, TOutput = unknown>(
+    stageId: string,
+    wrapper: StageWrapperOptions<TConfig, TOutput>,
+  ): this {
+    const existing = this.plugins.get(stageId) as StagePlugin<TConfig, TOutput> | undefined;
+    if (!existing) {
+      throw new StageDependencyError(`Cannot wrap unknown stage "${stageId}".`);
+    }
+    if (!wrapper.id || wrapper.id.trim().length === 0) {
+      throw new StageDependencyError("Stage wrapper id must be a non-empty string.");
+    }
+    const extraSchema = wrapper.extraParamsSchema ?? [];
+    const mergedSchema =
+      extraSchema.length > 0 ? [...existing.paramsSchema, ...extraSchema] : existing.paramsSchema;
+    const wrapped: StagePlugin<TConfig, TOutput> = {
+      id: existing.id,
+      label: wrapper.label ? `${existing.label} (${wrapper.label})` : existing.label,
+      dependsOn: existing.dependsOn,
+      defaultConfig: existing.defaultConfig,
+      paramsSchema: mergedSchema,
+      validateConfig(config: unknown): ValidationIssue[] {
+        return existing.validateConfig(config);
+      },
+      execute(ctx: StageContext, config: TConfig): TOutput {
+        return wrapper.execute(ctx, config, (nextCtx, nextCfg) =>
+          existing.execute(nextCtx, nextCfg),
+        );
+      },
+    };
+    this.plugins.set(stageId, wrapped as unknown as StagePlugin<unknown, unknown>);
+    return this;
+  }
+
+  /**
+   * Return all registered downstream stage IDs (in topological order) that directly or
+   * transitively depend on `stageId`.
+   */
+  getDownstreamImpact(stageId: string): readonly string[] {
+    if (!this.plugins.has(stageId)) {
+      throw new StageDependencyError(`Unknown stage "${stageId}".`);
+    }
+    const ordered = this.topologicalOrder();
+    const impacted = new Set<string>([stageId]);
+    const downstream: string[] = [];
+    for (const plugin of ordered) {
+      if (plugin.id === stageId) continue;
+      if (plugin.dependsOn.some((dep) => impacted.has(dep))) {
+        impacted.add(plugin.id);
+        downstream.push(plugin.id);
+      }
+    }
+    return downstream;
   }
 
   has(id: string): boolean {
