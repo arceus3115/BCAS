@@ -64,7 +64,22 @@ export interface LifePoint {
   readonly wmhMl: number;
 }
 
-export type LifeEventKind = "amyloid" | "tau" | "mci" | "dementia" | "terminal" | "death";
+export type LifeEventKind =
+  | "amyloid"
+  | "tau"
+  | "mci"
+  | "dementia"
+  | "terminal"
+  | "death"
+  | "vascular"
+  | "wmh"
+  | "hippKnee"
+  | "late"
+  | "cdr1"
+  | "cdr2"
+  | "cdr3"
+  | "superAger"
+  | "studyYear";
 
 export interface LifeEventMarker {
   readonly kind: LifeEventKind;
@@ -79,6 +94,11 @@ export interface EvaluateLifePayload {
   readonly apoeLabel: string;
   readonly educationYears: number;
   readonly tivMl: number;
+  readonly baseAge: number;
+  readonly studyYearAge: number | null;
+  readonly isSuperAger: boolean;
+  readonly rareVariantLabel: string | null;
+  readonly sdAt85: Readonly<Record<PhenotypeId, number>>;
   readonly deathAge: number | null;
   readonly amyloidOnsetAge: number | null;
   readonly tauOnsetAge: number | null;

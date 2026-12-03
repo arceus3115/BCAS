@@ -7,6 +7,7 @@
   "include": [
     "src/app.ts",
     "src/charts-canvas.ts",
+    "src/charts-interactive.ts",
     "src/index.ts",
     "src/pipeline-icons.ts",
     "src/protocol.ts",
