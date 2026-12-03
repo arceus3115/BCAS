@@ -64,7 +64,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - All 8 stages: `world`, `enrollment`, `selection` (all presets: `random`, `nondemented`, `biomarker_negative`, `mci`, `superager`, `maintainer`, `slope_maintainer`, `a4_like`), `measurement`, `analysis`, `followup`, `intervention` (counterfactual untreated vs. treated + attended-visit OLS slopes + Welch's *t*-test), and `imagine` extensibility slot + built-in `export` stage (`studyyear.csv`, `visits.csv`, `dictionary.csv`).
   - **Verification**: Tests verifying emergent phenomena from the Buckner Lab papers (SuperAger regression to the mean, Maintainer noise Jaccard attenuation, hippocampus–memory attenuation under selection, practice-masked longitudinal decline, intervention counterfactual detection, CSV export schema); `npm run check` passes.
 
-- [ ] **Task 6 (`feat/t6-invariant-cli`) — Invariant CLI (`@bcas/cli` — `aging-check`)**
+- [x] **Task 6 (`feat/t6-invariant-cli`) — Invariant CLI (`@bcas/cli` — `aging-check`)**
   - **Deliverables**:
     - `packages/cli/` workspace package (`@bcas/cli`, zero external deps, `node:util` `parseArgs`, `bin: { "aging-check": ... }`).
     - Subcommands: `test [--config] [--diff] [--json]`, `lint`, `evaluate-bias`, `equations`, `export`, `bench`, and `preview` (headless pure-SVG trajectory/reality-check charts).
