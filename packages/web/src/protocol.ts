@@ -222,6 +222,85 @@ export type PipelineCachedStageName =
   | "followup"
   | "intervention";
 
+export interface EnrollmentComparisonRow {
+  readonly id: string;
+  readonly label: string;
+  readonly aliveDisplay: string;
+  readonly seekersDisplay: string;
+  readonly deltaDisplay: string;
+  readonly isChanged: boolean;
+}
+
+export interface SelectionPlotPoint {
+  readonly personId: number;
+  readonly age: number;
+  readonly tauSuvr: number;
+  readonly yTrue: number;
+  readonly yMeas: number;
+  readonly trueEligible: boolean;
+  readonly measEligible: boolean;
+  readonly selected: boolean;
+  readonly apoeLabel: string;
+  readonly sex: Sex;
+}
+
+export interface SelectionResilienceFit {
+  readonly slope: number;
+  readonly intercept: number;
+  readonly cutSd: number;
+  readonly residSd: number;
+}
+
+export interface SelectionMisclassification {
+  readonly trueEligibleCount: number;
+  readonly measEligibleCount: number;
+  readonly fpEligibleCount: number;
+  readonly fnEligibleCount: number;
+  readonly selectedWrongCount: number;
+  readonly jaccardOverlapPct: number;
+}
+
+export interface SelectionThresholdLine {
+  readonly value: number;
+  readonly label: string;
+}
+
+export interface MeasurementPhenoRow {
+  readonly phenotype: PhenotypeId;
+  readonly label: string;
+  readonly unit: string;
+  readonly rValid: number;
+  readonly errSd: number;
+  readonly retestR: number | null;
+  readonly rWithTrue: number | null;
+  readonly mdc95: number | null;
+  readonly prac1: number;
+  readonly pracCap: number;
+  readonly pracHalf: number;
+}
+
+export interface MeasurementScatterPoint {
+  readonly personId: number;
+  readonly age: number;
+  readonly sex: Sex;
+  readonly trueVal: number;
+  readonly measVal: number;
+}
+
+export interface PracticeCadenceCurve {
+  readonly months: number;
+  readonly label: string;
+  readonly gains: readonly number[];
+}
+
+export interface AttritionCurvePoint {
+  readonly visitIndex: number;
+  readonly years: number;
+  readonly alivePct: number;
+  readonly inStudyPct: number;
+  readonly seenPct: number;
+}
+
 export interface RunPipelinePayload {
   readonly elapsedMs: number;
   readonly recomputedStages: readonly PipelineCachedStageName[];
@@ -230,11 +309,13 @@ export interface RunPipelinePayload {
     readonly livingCount: number;
     readonly enrolledCount: number;
     readonly meanProbability: number;
+    readonly comparisonRows: readonly EnrollmentComparisonRow[];
   };
   readonly selection: {
     readonly preset: SelectionPresetId;
     readonly strategy: string;
     readonly criterionBasis: "true" | "measured";
+    readonly yVar: PhenotypeId;
     readonly targetN: number;
     readonly targetWomenPct: number;
     readonly eligibleCount: number;
@@ -248,6 +329,10 @@ export interface RunPipelinePayload {
     readonly selectedDemPct: number;
     readonly selectedAmyPosPct: number;
     readonly selectedTauPosPct: number;
+    readonly resilienceFit: SelectionResilienceFit | null;
+    readonly misclassification: SelectionMisclassification | null;
+    readonly thresholds: readonly SelectionThresholdLine[];
+    readonly points: readonly SelectionPlotPoint[];
   };
   readonly measurement: {
     readonly count: number;
@@ -258,6 +343,31 @@ export interface RunPipelinePayload {
     readonly measuredSdFocus: number;
     readonly missRatePct: number;
     readonly dropRatePct: number;
+    readonly applyErrorInAnalysis: boolean;
+    readonly applyErrorInFollowup: boolean;
+    readonly applyPracticeInFollowup: boolean;
+    readonly applyDropoutInFollowup: boolean;
+    readonly applyErrorInIntervention: boolean;
+    readonly applyPracticeInIntervention: boolean;
+    readonly applyDropoutInIntervention: boolean;
+    readonly fitSlope: number | null;
+    readonly fitIntercept: number | null;
+    readonly fitR: number | null;
+    readonly retestR: number | null;
+    readonly phenoStats: readonly MeasurementPhenoRow[];
+    readonly measuredVsTruePoints: readonly MeasurementScatterPoint[];
+    readonly practiceCurve: {
+      readonly phenotype: PhenotypeId;
+      readonly label: string;
+      readonly unit: string;
+      readonly cap: number;
+      readonly halfLife: number;
+      readonly test1Gain: number;
+      readonly tests: readonly number[];
+      readonly cadences: readonly PracticeCadenceCurve[];
+    };
+    readonly attritionCurve: readonly AttritionCurvePoint[];
+    readonly attritionMeanDropDiff: number | null;
   };
   readonly analysis: {
     readonly xVar: AnalysisVarId;

@@ -5,9 +5,13 @@ import {
   CdrStageCode,
   ClinicalStageCode,
   classifySuperAgersNwRule,
+  computePracticeExposure,
+  computePracticeGain,
   describeWorldEquations,
   evaluateLife,
   evaluateRealityChecks,
+  MEASUREMENT_PHENOTYPE_SPECS,
+  measureSnapshot,
   PHENOTYPE_IDS,
   type PhenotypeId,
   RARE_VARIANT_GENES,
@@ -17,6 +21,7 @@ import {
   type SettingsDocument,
   type SimulatedLifeSlots,
   T_POS_SUVR,
+  VisitAttendanceCode,
   validateMeasurementConfig,
   validateWorldConfig,
   WORLD_PARAM_DEFS,
@@ -26,6 +31,8 @@ import {
 } from "@bcas/core";
 import {
   type AnalysisStageOutput,
+  computeDescriptiveStats,
+  computePearsonCorrelation,
   createDefaultStageRegistry,
   createSelectionPresetConfig,
   type EnrollmentStageOutput,
@@ -33,25 +40,37 @@ import {
   type FollowupStageOutput,
   type InterventionStageOutput,
   type MeasurementStageOutput,
+  resolveSelectionCriteria,
   runPipeline,
   type SelectionPresetId,
   type SelectionStageConfig,
   type SelectionStageOutput,
+  type StageContext,
   type StagePlugin,
+  selectionStage,
   settingsToStageConfigs,
   type WorldStageOutput,
 } from "@bcas/stages";
 import {
   type AnalysisScatterPoint,
+  type AttritionCurvePoint,
+  type EnrollmentComparisonRow,
   type EvaluateLifePayload,
   type ExportCsvPayload,
   type LifeEventMarker,
   type LifePoint,
+  type MeasurementPhenoRow,
+  type MeasurementScatterPoint,
   type PersonQuickInfo,
   type PhenotypeAgeBinStats,
   type PipelineCachedStageName,
+  type PracticeCadenceCurve,
   type RunPipelinePayload,
   type RunWorldPayload,
+  type SelectionMisclassification,
+  type SelectionPlotPoint,
+  type SelectionResilienceFit,
+  type SelectionThresholdLine,
   SPAGHETTI_FLAG_BITS,
   type SurvivalAgePoint,
   type WorkerRequest,
@@ -1215,6 +1234,605 @@ function executeRunWorld(
   };
 }
 
+function computeEnrollmentComparisonRows(
+  world: WorldState,
+  enroll: EnrollmentStageOutput,
+): EnrollmentComparisonRow[] {
+  const snap = world.snapshot;
+  const pop = world.population;
+  const mask = enroll.enrolledMask;
+
+  interface Acc {
+    n: number;
+    women: number;
+    age: number;
+    a80: number;
+    dem: number;
+    mci: number;
+    vasc: number;
+    e4: number;
+    amyPos: number;
+    mem: number;
+    mmse: number;
+    hip: number;
+    wmh: number;
+    ses: number;
+  }
+
+  const mkAcc = (): Acc => ({
+    n: 0,
+    women: 0,
+    age: 0,
+    a80: 0,
+    dem: 0,
+    mci: 0,
+    vasc: 0,
+    e4: 0,
+    amyPos: 0,
+    mem: 0,
+    mmse: 0,
+    hip: 0,
+    wmh: 0,
+    ses: 0,
+  });
+
+  const all = mkAcc();
+  const seek = mkAcc();
+
+  const accum = (a: Acc, i: number): void => {
+    a.n++;
+    if (pop.sex[i] === 1) a.women++;
+    const age = snap.ageAtStudyYear[i] ?? 0;
+    a.age += age;
+    if (age >= 80) a.a80++;
+    const st = snap.clinicalStage[i] ?? 0;
+    if (st === ClinicalStageCode.DEMENTIA) a.dem++;
+    else if (st === ClinicalStageCode.MCI) a.mci++;
+    if (snap.vascularRiskFlag[i] === 1) a.vasc++;
+    if ((pop.apoeE4[i] ?? 0) > 0) a.e4++;
+    if ((snap.amyloidCl[i] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL) a.amyPos++;
+    a.mem += snap.episodic[i] ?? 0;
+    a.mmse += snap.mmse[i] ?? 0;
+    a.hip += snap.hippocampusMl[i] ?? 0;
+    a.wmh += snap.wmhMl[i] ?? 0;
+    a.ses += pop.familySes[i] ?? 0;
+  };
+
+  for (let i = 0; i < world.count; i++) {
+    if (snap.aliveAtStudyYear[i] !== 1) continue;
+    accum(all, i);
+    if (mask[i] === 1) accum(seek, i);
+  }
+
+  const fSigned = (delta: number, digits: number, suffix = ""): string => {
+    if (!Number.isFinite(delta)) return "—";
+    const abs = Math.abs(delta).toFixed(digits);
+    if (Number(abs) === 0) return `0${digits > 0 ? `.${"0".repeat(digits)}` : ""}${suffix}`;
+    return `${delta < 0 ? "−" : "+"}${abs}${suffix}`;
+  };
+
+  const pctRow = (
+    id: string,
+    label: string,
+    cAll: number,
+    cSeek: number,
+  ): EnrollmentComparisonRow => {
+    const pAll = all.n > 0 ? (100 * cAll) / all.n : 0;
+    const pSeek = seek.n > 0 ? (100 * cSeek) / seek.n : 0;
+    const d = pSeek - pAll;
+    return {
+      id,
+      label,
+      aliveDisplay: `${pAll.toFixed(1)}%`,
+      seekersDisplay: `${pSeek.toFixed(1)}%`,
+      deltaDisplay: fSigned(d, 1, " pts"),
+      isChanged: Math.abs(d) >= 0.05,
+    };
+  };
+
+  const meanRow = (
+    id: string,
+    label: string,
+    sAll: number,
+    sSeek: number,
+    digits: number,
+  ): EnrollmentComparisonRow => {
+    const mAll = all.n > 0 ? sAll / all.n : Number.NaN;
+    const mSeek = seek.n > 0 ? sSeek / seek.n : Number.NaN;
+    const d = mSeek - mAll;
+    return {
+      id,
+      label,
+      aliveDisplay: Number.isFinite(mAll) ? mAll.toFixed(digits) : "—",
+      seekersDisplay: Number.isFinite(mSeek) ? mSeek.toFixed(digits) : "—",
+      deltaDisplay: fSigned(d, digits),
+      isChanged: Number.isFinite(d) && Math.abs(d) >= 10 ** -digits * 0.5,
+    };
+  };
+
+  const nDiff = seek.n - all.n;
+  return [
+    {
+      id: "n",
+      label: `Count (Study Year ${world.studyYear})`,
+      aliveDisplay: all.n.toLocaleString("en-US"),
+      seekersDisplay: seek.n.toLocaleString("en-US"),
+      deltaDisplay: `${nDiff < 0 ? "−" : "+"}${Math.abs(nDiff).toLocaleString("en-US")}`,
+      isChanged: nDiff !== 0,
+    },
+    pctRow("women", "Women", all.women, seek.women),
+    meanRow("age", "Mean Age (yrs)", all.age, seek.age, 1),
+    pctRow("a80", "Aged 80+", all.a80, seek.a80),
+    pctRow("dem", "Dementia", all.dem, seek.dem),
+    pctRow("mci", "MCI", all.mci, seek.mci),
+    pctRow("vasc", "Vascular Risk", all.vasc, seek.vasc),
+    pctRow("e4", "APOE ε4+", all.e4, seek.e4),
+    pctRow("amyPos", "Amyloid+ (≥20 CL)", all.amyPos, seek.amyPos),
+    meanRow("mem", "Episodic Memory (SD)", all.mem, seek.mem, 2),
+    meanRow("mmse", "MMSE (0–30)", all.mmse, seek.mmse, 1),
+    meanRow("hip", "Hippocampus (mL)", all.hip, seek.hip, 2),
+    meanRow("wmh", "WMH (mL)", all.wmh, seek.wmh, 2),
+    meanRow("ses", "SES (z)", all.ses, seek.ses, 2),
+  ];
+}
+
+function fitSimpleLinear(
+  xs: readonly number[],
+  ys: readonly number[],
+): {
+  readonly slope: number;
+  readonly intercept: number;
+  readonly r: number | null;
+  readonly residSd: number;
+} | null {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) return null;
+  let sx = 0;
+  let sy = 0;
+  let valid = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xs[i] ?? Number.NaN;
+    const y = ys[i] ?? Number.NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    sx += x;
+    sy += y;
+    valid++;
+  }
+  if (valid < 3) return null;
+  const mx = sx / valid;
+  const my = sy / valid;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xs[i] ?? Number.NaN;
+    const y = ys[i] ?? Number.NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const dx = x - mx;
+    const dy = y - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+  if (sxx <= 1e-12) return null;
+  const slope = sxy / sxx;
+  const intercept = my - slope * mx;
+  const r = syy > 1e-12 ? sxy / Math.sqrt(sxx * syy) : null;
+  let sse = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xs[i] ?? Number.NaN;
+    const y = ys[i] ?? Number.NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const res = y - (intercept + slope * x);
+    sse += res * res;
+  }
+  const residSd = valid > 2 ? Math.sqrt(sse / (valid - 2)) : 0;
+  return { slope, intercept, r, residSd };
+}
+
+function computeSelectionDetails(
+  world: WorldState,
+  scorecard: RealityCheckScorecard,
+  equations: WorldEquationsSummary,
+  enroll: EnrollmentStageOutput,
+  select: SelectionStageOutput,
+  selConfig: SelectionStageConfig,
+): {
+  readonly yVar: PhenotypeId;
+  readonly resilienceFit: SelectionResilienceFit | null;
+  readonly misclassification: SelectionMisclassification | null;
+  readonly thresholds: readonly SelectionThresholdLine[];
+  readonly points: readonly SelectionPlotPoint[];
+} {
+  const snap = world.snapshot;
+  const pop = world.population;
+  const resolved = resolveSelectionCriteria(selConfig);
+  const yVar = (selConfig.y ?? "mem") as PhenotypeId;
+
+  const trueEligMask = new Uint8Array(world.count);
+  let trueSelMask = select.selectedMask;
+  let trueEligCount = select.eligibleCount;
+  if (select.criterionBasis === "measured") {
+    const worldStageOut: WorldStageOutput = {
+      world,
+      realityChecks: scorecard,
+      equations,
+      summary: summarizeWorldOutput(world, scorecard),
+    };
+    const fakeResults = new Map([
+      [
+        "world",
+        {
+          stageId: "world",
+          seed: world.seed,
+          elapsedMs: 0,
+          data: worldStageOut,
+          summary: worldStageOut.summary,
+        },
+      ],
+      [
+        "enrollment",
+        {
+          stageId: "enrollment",
+          seed: world.seed,
+          elapsedMs: 0,
+          data: enroll,
+          summary: enroll.summary,
+        },
+      ],
+    ]);
+    const fakeCtx: StageContext = {
+      configs: {},
+      results: fakeResults,
+      has: (id) => fakeResults.has(id),
+      getResult: <T>(id: string) =>
+        fakeResults.get(id) as never as ReturnType<StageContext["getResult"]> & { data: T },
+      getData: <T>(id: string) => fakeResults.get(id)?.data as T,
+    };
+    const trueCfg: SelectionStageConfig = {
+      ...selConfig,
+      meas: false,
+      criterionBasis: "true",
+    };
+    const trueOut = selectionStage.execute(fakeCtx, trueCfg);
+    trueEligCount = trueOut.eligibleCount;
+    for (let k = 0; k < trueOut.eligibleIds.length; k++) {
+      const pid = trueOut.eligibleIds[k];
+      if (pid !== undefined) trueEligMask[pid] = 1;
+    }
+    trueSelMask = trueOut.selectedMask;
+  } else {
+    for (let k = 0; k < select.eligibleIds.length; k++) {
+      const pid = select.eligibleIds[k];
+      if (pid !== undefined) trueEligMask[pid] = 1;
+    }
+  }
+
+  const measEligMask = new Uint8Array(world.count);
+  for (let k = 0; k < select.eligibleIds.length; k++) {
+    const pid = select.eligibleIds[k];
+    if (pid !== undefined) measEligMask[pid] = 1;
+  }
+
+  let misclassification: SelectionMisclassification | null = null;
+  if (select.criterionBasis === "measured") {
+    let fp = 0;
+    let fn = 0;
+    let selWrong = 0;
+    let inter = 0;
+    let union = 0;
+    for (let pid = 0; pid < world.count; pid++) {
+      const te = trueEligMask[pid] === 1;
+      const me = measEligMask[pid] === 1;
+      if (me && !te) fp++;
+      if (te && !me) fn++;
+      if (select.selectedMask[pid] === 1 && !te) selWrong++;
+      const ts = trueSelMask[pid] === 1;
+      const ms = select.selectedMask[pid] === 1;
+      if (ts && ms) inter++;
+      if (ts || ms) union++;
+    }
+    misclassification = {
+      trueEligibleCount: trueEligCount,
+      measEligibleCount: select.eligibleCount,
+      fpEligibleCount: fp,
+      fnEligibleCount: fn,
+      selectedWrongCount: selWrong,
+      jaccardOverlapPct: union > 0 ? (100 * inter) / union : 100,
+    };
+  }
+
+  const thresholds: SelectionThresholdLine[] = [];
+  if (yVar === "amy") {
+    thresholds.push({ value: A_POS_CL, label: `Aβ+ (${A_POS_CL} CL)` });
+  } else if (yVar === "tau") {
+    thresholds.push({ value: T_POS_SUVR, label: `Tau+ (${T_POS_SUVR.toFixed(2)} SUVR)` });
+  }
+  if (resolved.canonical === "mci" && yVar === "cdr") {
+    thresholds.push({ value: 0.5, label: "CDR 0.5" }, { value: 2.5, label: "CDR 2.5" });
+  } else if (resolved.canonical === "super" && yVar === "mem") {
+    const saRes = classifySuperAgersNwRule(
+      {
+        count: world.count,
+        alive: snap.aliveAtStudyYear,
+        age: snap.ageAtStudyYear,
+        dementia: snap.dementiaFlag,
+        mem: snap.episodic,
+        exe: snap.executive,
+        sem: snap.semantic,
+      },
+      world.config.p.saThr,
+    );
+    if (Number.isFinite(saRes.memThreshold)) {
+      thresholds.push({ value: saRes.memThreshold, label: "SuperAger cut" });
+    }
+  }
+
+  const measSnap = select.screeningMeasured;
+  const measIdxByPid = new Map<number, number>();
+  if (measSnap) {
+    for (let k = 0; k < measSnap.personIds.length; k++) {
+      const pid = measSnap.personIds[k];
+      if (pid !== undefined) measIdxByPid.set(pid, k);
+    }
+  }
+
+  const loAge = select.ageMin;
+  const hiAge = select.ageMax;
+  const inWindowSeekers: number[] = [];
+  const prioritizedSet = new Set<number>();
+  for (let k = 0; k < select.selectedIds.length && prioritizedSet.size < 450; k++) {
+    const pid = select.selectedIds[k];
+    if (pid !== undefined) prioritizedSet.add(pid);
+  }
+  if (select.criterionBasis === "measured") {
+    for (let k = 0; k < enroll.enrolledIds.length; k++) {
+      const pid = enroll.enrolledIds[k] ?? -1;
+      if (pid >= 0 && trueEligMask[pid] === 1 && measEligMask[pid] !== 1) {
+        prioritizedSet.add(pid);
+        if (prioritizedSet.size >= 700) break;
+      }
+    }
+  }
+  for (let k = 0; k < enroll.enrolledIds.length; k++) {
+    const pid = enroll.enrolledIds[k] ?? -1;
+    if (pid < 0) continue;
+    const age = snap.ageAtStudyYear[pid] ?? 0;
+    if (age >= loAge && age <= hiAge && !prioritizedSet.has(pid)) {
+      inWindowSeekers.push(pid);
+    }
+  }
+
+  const remainingSlots = Math.max(0, 1200 - prioritizedSet.size);
+  const stride = Math.max(1, Math.ceil(inWindowSeekers.length / Math.max(1, remainingSlots)));
+  const plotIds: number[] = Array.from(prioritizedSet);
+  for (let k = 0; k < inWindowSeekers.length && plotIds.length < 1200; k += stride) {
+    const pid = inWindowSeekers[k];
+    if (pid !== undefined) plotIds.push(pid);
+  }
+
+  const yTrueArr = snap.byPhenotype[yVar];
+  const tauTrueArr = snap.tauSuvr;
+  const yMeasArr = measSnap ? measSnap.byPhenotype[yVar] : null;
+  const tauMeasArr = measSnap ? measSnap.byPhenotype.tau : null;
+
+  const resilTaus: number[] = [];
+  const resilMems: number[] = [];
+  const points: SelectionPlotPoint[] = [];
+
+  for (const pid of plotIds) {
+    const age = snap.ageAtStudyYear[pid] ?? 70;
+    const yTrue = yTrueArr[pid] ?? Number.NaN;
+    const mIdx = measIdxByPid.get(pid);
+    const yMeas = mIdx !== undefined && yMeasArr ? (yMeasArr[mIdx] ?? yTrue) : yTrue;
+    const tauT = tauTrueArr[pid] ?? Number.NaN;
+    const tauVal = mIdx !== undefined && tauMeasArr ? (tauMeasArr[mIdx] ?? tauT) : tauT;
+    if (!Number.isFinite(yTrue)) continue;
+    if (resolved.canonical === "resil" && (snap.amyloidCl[pid] ?? 0) >= A_POS_CL) {
+      resilTaus.push(tauVal);
+      resilMems.push(snap.episodic[pid] ?? Number.NaN);
+    }
+    const apoeCode = pop.apoeGenotype[pid] ?? 3;
+    points.push({
+      personId: pid,
+      age,
+      tauSuvr: tauVal,
+      yTrue,
+      yMeas: Number.isFinite(yMeas) ? yMeas : yTrue,
+      trueEligible: trueEligMask[pid] === 1,
+      measEligible: measEligMask[pid] === 1,
+      selected: select.selectedMask[pid] === 1,
+      apoeLabel: APOE_LABELS[apoeCode] ?? "e3/e3",
+      sex: pop.sex[pid] === 1 ? "female" : "male",
+    });
+  }
+
+  let resilienceFit: SelectionResilienceFit | null = null;
+  if (resolved.canonical === "resil") {
+    const fit = fitSimpleLinear(resilTaus, resilMems);
+    if (fit) {
+      const cutRaw = resolved.criteria.cut;
+      const cutSd = typeof cutRaw === "number" ? cutRaw : 1;
+      resilienceFit = {
+        slope: fit.slope,
+        intercept: fit.intercept,
+        cutSd,
+        residSd: fit.residSd,
+      };
+    }
+  }
+
+  return { yVar, resilienceFit, misclassification, thresholds, points };
+}
+
+function computeMeasurementDetails(
+  world: WorldState,
+  measure: MeasurementStageOutput,
+  followup: FollowupStageOutput,
+): {
+  readonly fitSlope: number | null;
+  readonly fitIntercept: number | null;
+  readonly fitR: number | null;
+  readonly retestR: number | null;
+  readonly phenoStats: readonly MeasurementPhenoRow[];
+  readonly measuredVsTruePoints: readonly MeasurementScatterPoint[];
+  readonly practiceCurve: RunPipelinePayload["measurement"]["practiceCurve"];
+  readonly attritionCurve: readonly AttritionCurvePoint[];
+  readonly attritionMeanDropDiff: number | null;
+} {
+  const pop = world.population;
+  const snap = world.snapshot;
+  const retestSnap = measureSnapshot(world, measure.personIds, measure.config.ms, {
+    stageSeed: 2,
+    applyError: true,
+    applyBounds: true,
+    moments: measure.measured.moments,
+  });
+
+  const phenoStats: MeasurementPhenoRow[] = [];
+  for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
+    const k = spec.key;
+    const rule = measure.config.ms[k];
+    const tArr = measure.trueValues[k];
+    const m1Arr = measure.measured.byPhenotype[k];
+    const m2Arr = retestSnap.byPhenotype[k];
+    const corrTrue = computePearsonCorrelation(tArr, m1Arr);
+    const corrRetest = computePearsonCorrelation(m1Arr, m2Arr);
+    const diffs = new Float64Array(tArr.length);
+    for (let i = 0; i < tArr.length; i++) {
+      diffs[i] = (m2Arr[i] ?? Number.NaN) - (m1Arr[i] ?? Number.NaN);
+    }
+    const diffStats = computeDescriptiveStats(diffs);
+    const mdc95 = Number.isFinite(diffStats.sd) && diffStats.n >= 2 ? 1.96 * diffStats.sd : null;
+
+    phenoStats.push({
+      phenotype: k,
+      label: spec.label,
+      unit: spec.unit,
+      rValid: rule.val,
+      errSd: rule.err,
+      retestR: corrRetest,
+      rWithTrue: corrTrue,
+      mdc95,
+      prac1: rule.p1,
+      pracCap: rule.pc,
+      pracHalf: rule.ph,
+    });
+  }
+
+  const focusK = measure.config.msVar;
+  const tFocus = measure.trueValues[focusK];
+  const mFocus = measure.measured.byPhenotype[focusK];
+  const scatterStride = Math.max(1, Math.ceil(measure.personIds.length / 400));
+  const measuredVsTruePoints: MeasurementScatterPoint[] = [];
+  const xsFit: number[] = [];
+  const ysFit: number[] = [];
+  for (let i = 0; i < measure.personIds.length; i++) {
+    const tv = tFocus[i] ?? Number.NaN;
+    const mv = mFocus[i] ?? Number.NaN;
+    if (!Number.isFinite(tv) || !Number.isFinite(mv)) continue;
+    xsFit.push(tv);
+    ysFit.push(mv);
+    if (i % scatterStride === 0 && measuredVsTruePoints.length < 400) {
+      const pid = measure.personIds[i] ?? 0;
+      measuredVsTruePoints.push({
+        personId: pid,
+        age: snap.ageAtStudyYear[pid] ?? 70,
+        sex: pop.sex[pid] === 1 ? "female" : "male",
+        trueVal: tv,
+        measVal: mv,
+      });
+    }
+  }
+  const focusFit = fitSimpleLinear(xsFit, ysFit);
+  const focusRow = phenoStats.find((r) => r.phenotype === focusK);
+
+  const focusSpec =
+    MEASUREMENT_PHENOTYPE_SPECS.find((s) => s.key === focusK) ?? MEASUREMENT_PHENOTYPE_SPECS[0];
+  const focusRule = measure.config.ms[focusK];
+  const tests = [1, 2, 3, 4, 5, 6, 7, 8];
+  const cadencesSpec = [
+    { months: 3, label: "Every 3 months" },
+    { months: 6, label: "Every 6 months" },
+    { months: 12, label: "Yearly" },
+    { months: 24, label: "Every 2 years" },
+  ];
+  const cadences: PracticeCadenceCurve[] = cadencesSpec.map(({ months, label }) => {
+    const dtY = months / 12;
+    const priorTimes: number[] = [];
+    const gains = tests.map((tNum) => {
+      const visitTime = (tNum - 1) * dtY;
+      const expo = computePracticeExposure(visitTime, priorTimes, focusRule.ph);
+      priorTimes.push(visitTime);
+      return Math.abs(computePracticeGain(focusK, focusRule, expo));
+    });
+    return { months, label, gains };
+  });
+
+  const attByPerson = followup.measuredVisits.attendance.byPerson;
+  const nPeople = attByPerson.length;
+  const nVisits = followup.visitsPerParticipant;
+  const dtYears = followup.stepMonths / 12;
+  const attritionCurve: AttritionCurvePoint[] = [];
+  for (let v = 0; v < nVisits; v++) {
+    let aliveN = 0;
+    let inStudyN = 0;
+    let seenN = 0;
+    for (let i = 0; i < nPeople; i++) {
+      const st = attByPerson[i]?.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+      if (st !== VisitAttendanceCode.DEAD) aliveN++;
+      if (st === VisitAttendanceCode.ATTENDED || st === VisitAttendanceCode.MISSED) inStudyN++;
+      if (st === VisitAttendanceCode.ATTENDED) seenN++;
+    }
+    const denom = Math.max(1, nPeople);
+    attritionCurve.push({
+      visitIndex: v,
+      years: Number((v * dtYears).toFixed(2)),
+      alivePct: (100 * aliveN) / denom,
+      inStudyPct: (100 * inStudyN) / denom,
+      seenPct: (100 * seenN) / denom,
+    });
+  }
+
+  let dropSum = 0;
+  let dropN = 0;
+  let keepSum = 0;
+  let keepN = 0;
+  for (let i = 0; i < nPeople; i++) {
+    const slope = followup.trueAllAliveSlopes[i] ?? Number.NaN;
+    if (!Number.isFinite(slope)) continue;
+    if (attByPerson[i]?.droppedOut) {
+      dropSum += slope;
+      dropN++;
+    } else {
+      keepSum += slope;
+      keepN++;
+    }
+  }
+  const attritionMeanDropDiff = dropN >= 3 && keepN >= 3 ? dropSum / dropN - keepSum / keepN : null;
+
+  return {
+    fitSlope: focusFit?.slope ?? null,
+    fitIntercept: focusFit?.intercept ?? null,
+    fitR: focusFit?.r ?? null,
+    retestR: focusRow?.retestR ?? null,
+    phenoStats,
+    measuredVsTruePoints,
+    practiceCurve: {
+      phenotype: focusK,
+      label: focusSpec?.label ?? focusK,
+      unit: focusSpec?.unit ?? "",
+      cap: Math.max(focusRule.pc, focusRule.p1),
+      halfLife: focusRule.ph,
+      test1Gain: focusRule.p1,
+      tests,
+      cadences,
+    },
+    attritionCurve,
+    attritionMeanDropDiff,
+  };
+}
+
 const CACHED_STAGE_ORDER: readonly PipelineCachedStageName[] = [
   "enrollment",
   "selection",
@@ -1348,6 +1966,18 @@ function executeRunPipeline(
   }
   const selDenom = selIds.length > 0 ? selIds.length : 1;
 
+  const enrollRows = computeEnrollmentComparisonRows(ensured.world, enroll);
+  const selCfg = stageConfigs.selection as SelectionStageConfig;
+  const selectDetails = computeSelectionDetails(
+    ensured.world,
+    ensured.scorecard,
+    ensured.equations,
+    enroll,
+    select,
+    selCfg,
+  );
+  const measureDetails = computeMeasurementDetails(ensured.world, measure, followup);
+
   // Deterministically strided scatter points (up to 350) for Cross-Sectional Analysis
   const scatterPoints: AnalysisScatterPoint[] = [];
   const totalMeas = measure.personIds.length;
@@ -1396,11 +2026,13 @@ function executeRunPipeline(
       livingCount: enroll.livingCount,
       enrolledCount: enroll.enrolledCount,
       meanProbability: meanProb,
+      comparisonRows: enrollRows,
     },
     selection: {
       preset: select.preset,
       strategy: select.strategy,
       criterionBasis: select.criterionBasis,
+      yVar: selectDetails.yVar,
       targetN: select.targetN,
       targetWomenPct: select.targetWomenPct,
       eligibleCount: select.eligibleCount,
@@ -1414,6 +2046,10 @@ function executeRunPipeline(
       selectedDemPct: selIds.length > 0 ? (100 * selDem) / selDenom : 0,
       selectedAmyPosPct: selIds.length > 0 ? (100 * selAmyPos) / selDenom : 0,
       selectedTauPosPct: selIds.length > 0 ? (100 * selTauPos) / selDenom : 0,
+      resilienceFit: selectDetails.resilienceFit,
+      misclassification: selectDetails.misclassification,
+      thresholds: selectDetails.thresholds,
+      points: selectDetails.points,
     },
     measurement: {
       count: measure.count,
@@ -1424,6 +2060,22 @@ function executeRunPipeline(
       measuredSdFocus: Number(measure.summary.measuredSdFocus ?? Number.NaN),
       missRatePct: measure.config.mx.miss,
       dropRatePct: measure.config.mx.drop,
+      applyErrorInAnalysis: settings.analysis.meas,
+      applyErrorInFollowup: settings.analysis.lmeas,
+      applyPracticeInFollowup: settings.analysis.lprac,
+      applyDropoutInFollowup: settings.measure.mx.fu,
+      applyErrorInIntervention: settings.interv.meas,
+      applyPracticeInIntervention: settings.interv.prac,
+      applyDropoutInIntervention: settings.measure.mx.iv,
+      fitSlope: measureDetails.fitSlope,
+      fitIntercept: measureDetails.fitIntercept,
+      fitR: measureDetails.fitR,
+      retestR: measureDetails.retestR,
+      phenoStats: measureDetails.phenoStats,
+      measuredVsTruePoints: measureDetails.measuredVsTruePoints,
+      practiceCurve: measureDetails.practiceCurve,
+      attritionCurve: measureDetails.attritionCurve,
+      attritionMeanDropDiff: measureDetails.attritionMeanDropDiff,
     },
     analysis: {
       xVar: analysis.xVar,

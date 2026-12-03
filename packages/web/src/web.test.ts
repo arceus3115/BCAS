@@ -31,13 +31,17 @@ import {
   type RunPipelinePayload,
   type RunWorldPayload,
   renderAnalysisScatterSvg,
+  renderAttritionRetentionSvg,
   renderCohortCurveSvg,
   renderCompactRealityChecksStripSvg,
   renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
+  renderMeasurementScatterSvg,
   renderPipelineStageIconSvg,
   renderPipelineSummarySvg,
+  renderPracticeCurvesSvg,
   renderRealityChecksChartSvg,
+  renderSelectionScatterSvg,
   renderWorldPhenotypeByAgeSvg,
   renderWorldPrevalenceByAgeSvg,
   renderWorldSurvivalSvg,
@@ -244,7 +248,12 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       "intervention",
     ]);
     assert.ok(pipeData.enrollment.enrolledCount > 0);
+    assert.equal(pipeData.enrollment.comparisonRows.length, 14);
     assert.ok(pipeData.selection.selectedCount > 0);
+    assert.ok(pipeData.selection.points.length > 0);
+    assert.equal(pipeData.measurement.phenoStats.length, 15);
+    assert.equal(pipeData.measurement.practiceCurve.cadences.length, 4);
+    assert.ok(pipeData.measurement.attritionCurve.length >= 2);
     assert.ok(pipeData.followup.meanByVisit.length >= 2);
     assert.ok(pipeData.intervention.meanByVisit.length >= 2);
 
@@ -267,6 +276,28 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       const iconSvg = renderPipelineStageIconSvg(st.id);
       assert.ok(iconSvg.startsWith("<svg "));
       assert.ok(iconSvg.endsWith("</svg>"));
+    }
+
+    // 5d. Branch 4 SVGs + misclassification check under noisy SuperAger screening
+    for (const sSvg of [
+      renderSelectionScatterSvg(pipeData),
+      renderMeasurementScatterSvg(pipeData),
+      renderPracticeCurvesSvg(pipeData),
+      renderAttritionRetentionSvg(pipeData),
+    ]) {
+      assert.ok(sSvg.startsWith("<svg "));
+      assert.ok(sSvg.endsWith("</svg>"));
+    }
+    const noisySelSettings = structuredClone(settings);
+    noisySelSettings.select.meas = true;
+    const noisyPipe = handleWorkerRequest(
+      { id: 602, type: "runPipeline", settings: noisySelSettings, selectionPreset: "super" },
+      state,
+    );
+    assert.equal(noisyPipe.type, "result");
+    if (noisyPipe.type === "result" && noisyPipe.action === "runPipeline") {
+      assert.ok(noisyPipe.data.selection.misclassification !== null);
+      assert.ok(noisyPipe.data.selection.misclassification.jaccardOverlapPct >= 0);
     }
 
     // 6. exportCsv
