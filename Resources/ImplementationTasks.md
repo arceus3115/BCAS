@@ -39,7 +39,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - `packages/core/src/baseline.ts`: All 11 toggleable Baseline Determinant modules (birth year, sex, TIV, APOE, PRS, SES, childhood ability, schooling, reserve, resistance/maintenance/resilience, sleep/engagement traits, childhood mortality).
   - **Verification**: Statistical tests at `N = 120,000` confirming TIV means/SDs (`1413` / `1579 ± 132 mL`), education attainment shares, APOE allele frequencies, age-40 cognitive baselines, and conditional-on-40 median age at death (`~83.0` yrs; W `~85`, M `~81`); `npm run check` passes.
 
-- [ ] **Task 3 (`feat/t3-causal-chains-and-world-engine`) — Composable Causal Chains, Clinical Staging & World Engine**
+- [x] **Task 3 (`feat/t3-causal-chains-and-world-engine`) — Composable Causal Chains, Clinical Staging & World Engine**
   - **Deliverables**:
     - `packages/core/src/chains/registry.ts`: `CausalChainPlugin` registry + topological sort & cycle detection.
     - `packages/core/src/chains/`: Individual modular files for `aging` (+ personal drift & age-related tau), `cardiovascular`, `ad-cascade` (`ad_cascade_basic` & `ad_cascade_expanded`), `sleep`, `engagement`, `late`, `terminal-decline`, and `falling-resilience`.
