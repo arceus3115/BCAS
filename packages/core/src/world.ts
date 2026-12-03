@@ -138,6 +138,40 @@ export interface CohortTrajectories {
   readonly trajectories: readonly LifeTrajectory[];
 }
 
+/**
+ * Allocation-free read-only view over `SimulationScratch` integer-age slots (`age - ageMin`),
+ * reused across individuals in `replayCohortSlots` for high-speed Reality Check evaluation.
+ */
+export interface SimulatedLifeSlots {
+  readonly personId: number;
+  readonly ageMin: number;
+  readonly maxAgeSimulated: number;
+  readonly deathAge: number;
+  readonly dementiaOnsetAge: number;
+  readonly slotValid: Uint8Array;
+  readonly dementiaFlag: Uint8Array;
+  readonly amyloidCl: Float64Array;
+  readonly ptau217: Float64Array;
+  readonly tauSuvr: Float64Array;
+  readonly hippocampusMl: Float64Array;
+  readonly wholeBrainMl: Float64Array;
+  readonly cortexMm: Float64Array;
+  readonly wmhMl: Float64Array;
+  readonly globalCog: Float64Array;
+  readonly mmse: Float64Array;
+  readonly cdrSb: Float64Array;
+  readonly episodicOut: Float64Array;
+  readonly semanticOut: Float64Array;
+  readonly speedOut: Float64Array;
+  readonly executiveOut: Float64Array;
+  readonly motivationOut: Float64Array;
+}
+
+export interface ReplayCohortSlotsOptions {
+  readonly precomputed?: WorldDerivatives;
+  readonly intervention?: InterventionModifier | null;
+}
+
 interface SimulationScratch {
   readonly yMem: Float64Array;
   readonly ySpd: Float64Array;
@@ -1743,4 +1777,94 @@ export function evaluateCohort(
     personIds: idsOut,
     trajectories,
   };
+}
+
+/**
+ * High-throughput, zero-allocation cohort slot replay for empirical Reality Checks and
+ * population audits. Calls `visitor(slots)` once per person with `slots` populated up to
+ * `maxAgeFn(personId)` (clamped to `[AGE_MIN, AGE_MAX]`).
+ */
+export function replayCohortSlots(
+  world: WorldState,
+  personIds: readonly number[] | Int32Array | Uint32Array,
+  maxAgeFn: number | ((personId: number, cohortIndex: number) => number),
+  visitor: (slots: SimulatedLifeSlots) => void,
+  options?: ReplayCohortSlotsOptions,
+): void {
+  const k =
+    options?.precomputed ??
+    prepareWorldDerivatives(
+      world.config.p,
+      world.config.cohort,
+      world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
+    );
+  const scratch = createSimulationScratch();
+  const outcomes: MutableOutcomeSink = {
+    deathAge: Number.NaN,
+    terminalOnsetAge: Number.NaN,
+    tauOnsetAge: Number.NaN,
+    atrophyOnsetAge: Number.NaN,
+    cogTollOnsetAge: Number.NaN,
+    mciOnsetAge: Number.NaN,
+    dementiaOnsetAge: Number.NaN,
+    g0: 0,
+  };
+  const slotView = {
+    personId: 0,
+    ageMin: AGE_MIN,
+    maxAgeSimulated: AGE_MIN,
+    deathAge: Number.NaN,
+    dementiaOnsetAge: Number.NaN,
+    slotValid: scratch.slotValid,
+    dementiaFlag: scratch.slotDem,
+    amyloidCl: scratch.slotCl,
+    ptau217: scratch.slotPtau,
+    tauSuvr: scratch.slotTau,
+    hippocampusMl: scratch.slotHip,
+    wholeBrainMl: scratch.slotWba,
+    cortexMm: scratch.slotCtx,
+    wmhMl: scratch.slotWmh,
+    globalCog: scratch.slotG,
+    mmse: scratch.slotMmse,
+    cdrSb: scratch.slotCdr,
+    episodicOut: scratch.slotMemOut,
+    semanticOut: scratch.slotSemOut,
+    speedOut: scratch.slotSpdOut,
+    executiveOut: scratch.slotExeOut,
+    motivationOut: scratch.slotMotOut,
+  };
+
+  const store = world.population;
+  const maxIsFn = typeof maxAgeFn === "function";
+  const iv = options?.intervention ?? null;
+  const count = personIds.length;
+
+  for (let idx = 0; idx < count; idx++) {
+    const personId = personIds[idx] ?? -1;
+    if (!Number.isInteger(personId) || personId < 0 || personId >= world.count) {
+      throw new RangeError(`personId ${personId} out of bounds [0, ${world.count - 1}]`);
+    }
+    const reqMax = maxIsFn ? maxAgeFn(personId, idx) : maxAgeFn;
+    const maxAgeStop = clamp(Math.ceil(reqMax), AGE_MIN, AGE_MAX);
+    scratch.slotValid.fill(0);
+    simulatePersonLife(
+      personId,
+      store,
+      world.config,
+      k,
+      scratch,
+      null,
+      false,
+      true,
+      maxAgeStop,
+      -1,
+      iv,
+      outcomes,
+    );
+    slotView.personId = personId;
+    slotView.maxAgeSimulated = maxAgeStop;
+    slotView.deathAge = outcomes.deathAge;
+    slotView.dementiaOnsetAge = outcomes.dementiaOnsetAge;
+    visitor(slotView);
+  }
 }
