@@ -885,3 +885,260 @@ export function renderFollowupSlopesSvg(
   );
   return parts.join("\n");
 }
+
+/**
+ * Pure ES2024 SVG: Clinical Trial Change-from-Entry Courses (Treated vs Control vs Counterfactual).
+ */
+export function renderInterventionCoursesSvg(
+  pipeline: RunPipelinePayload,
+  options?: { readonly showMeasured?: boolean; readonly showCounterfactual?: boolean },
+): string {
+  const iv = pipeline.intervention;
+  const courses = iv.courses;
+  const meta = getPhenoLabelUnit(iv.outcome);
+  const showMeas = options?.showMeasured ?? iv.meas;
+  const showCf = options?.showCounterfactual ?? iv.cf;
+
+  const width = 920;
+  const height = 365;
+  const pad = { l: 74, r: 28, t: 62, b: 48 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+
+  if (courses.length === 0 || iv.meanByVisit.length < 2) {
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Intervention trial courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants or visits for trial course plot.</text></svg>`;
+  }
+
+  const v0 = iv.meanByVisit[0];
+  const baseTr = showMeas ? (v0?.meanTreatedObserved ?? 0) : (v0?.meanTreatedTrue ?? 0);
+  const baseCt = showMeas ? (v0?.meanControlObserved ?? 0) : (v0?.meanControlTrue ?? 0);
+  const baseCf = v0?.meanCounterfactualTrue ?? baseTr;
+
+  const meanTrPts = iv.meanByVisit.map((m) => ({
+    x: m.yearsFromEntry,
+    y: (showMeas ? m.meanTreatedObserved : m.meanTreatedTrue) - baseTr,
+  }));
+  const meanCtPts = iv.meanByVisit.map((m) => ({
+    x: m.yearsFromEntry,
+    y: (showMeas ? m.meanControlObserved : m.meanControlTrue) - baseCt,
+  }));
+  const meanCfPts = iv.meanByVisit.map((m) => ({
+    x: m.yearsFromEntry,
+    y: m.meanCounterfactualTrue - baseCf,
+  }));
+
+  const ys: number[] = [0];
+  for (const c of courses) {
+    const arr = showMeas ? c.obsDeltas : c.trueDeltas;
+    for (const v of arr) {
+      if (v !== null && Number.isFinite(v)) ys.push(v);
+    }
+  }
+  for (const p of [...meanTrPts, ...meanCtPts, ...meanCfPts]) {
+    if (Number.isFinite(p.y)) ys.push(p.y);
+  }
+  const maxX = Math.max(0.5, iv.years);
+  const { lo: yMin, hi: yMax } = computeSpanBounds(ys);
+  const toX = (yr: number): number => pad.l + (yr / maxX) * pw;
+  const toY = (d: number): number => pad.t + (1 - (d - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+
+  const doseUnit = iv.kind === "sleep" || iv.kind === "eng" ? " SD" : "%";
+  const parts: string[] = [
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change From Entry Courses">`,
+    `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`Trial ${meta.label} Change From Entry (${iv.kind} @ ${iv.efficacy}${doseUnit})`)}</text>`,
+    `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${showMeas ? "Observed (error + practice)" : "True latent"} • Treated n=${iv.treatedCount} vs Control n=${iv.controlCount} • ${iv.years}y`)}</text>`,
+  ];
+
+  for (const yt of niceTicks(yMin, yMax, 5)) {
+    const py = toY(yt);
+    if (py < pad.t - 2 || py > pad.t + ph + 2) continue;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(py)}" x2="${pad.l + pw}" y2="${fmtC(py)}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.65" opacity="0.55" />`,
+      `<text x="${pad.l - 8}" y="${fmtC(py + 3)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${yt >= 0 ? "+" : ""}${yt.toFixed(meta.digits)}</text>`,
+    );
+  }
+  for (const m of iv.meanByVisit) {
+    const px = toX(m.yearsFromEntry);
+    parts.push(
+      `<line x1="${fmtC(px)}" y1="${pad.t}" x2="${fmtC(px)}" y2="${pad.t + ph}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.5" opacity="0.4" />`,
+      `<text x="${fmtC(px)}" y="${pad.t + ph + 15}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${m.yearsFromEntry.toFixed(1)}y</text>`,
+    );
+  }
+  parts.push(
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+    `<line x1="${pad.l}" y1="${fmtC(toY(0))}" x2="${pad.l + pw}" y2="${fmtC(toY(0))}" stroke="var(--svg-muted, #64748b)" stroke-width="1.1" stroke-dasharray="3,3" />`,
+  );
+
+  for (const c of courses) {
+    const arr = showMeas ? c.obsDeltas : c.trueDeltas;
+    const pts: string[] = [];
+    for (let v = 0; v < arr.length; v++) {
+      const dv = arr[v];
+      const yr = c.years[v];
+      if (dv === null || dv === undefined || yr === undefined || !Number.isFinite(dv)) continue;
+      pts.push(`${fmtC(toX(yr))},${fmtC(toY(dv))}`);
+    }
+    if (pts.length >= 2) {
+      const sl = showMeas ? c.slopeObs : c.slopeTrue;
+      parts.push(
+        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-tag="${c.arm === "treated" ? "Treated" : "Control"}" data-slope-meas="${sl !== null ? sl.toFixed(4) : "N/A"}" data-slope-true="${c.cfSlopeTrue !== null ? c.cfSlopeTrue.toFixed(4) : "N/A"}" fill="none" stroke="${c.arm === "treated" ? "#2563eb" : "#64748b"}" stroke-width="1" opacity="0.22" points="${pts.join(" ")}" />`,
+      );
+    }
+  }
+
+  const lineOf = (pts: readonly { x: number; y: number }[]) =>
+    pts
+      .filter((p) => Number.isFinite(p.y))
+      .map((p) => `${fmtC(toX(p.x))},${fmtC(toY(p.y))}`)
+      .join(" ");
+
+  if (showCf) {
+    parts.push(
+      `<polyline fill="none" stroke="#15803d" stroke-width="2.6" stroke-dasharray="6,4" points="${lineOf(meanCfPts)}" />`,
+    );
+  }
+  parts.push(
+    `<polyline fill="none" stroke="#475569" stroke-width="2.8" points="${lineOf(meanCtPts)}" />`,
+    `<polyline fill="none" stroke="#2563eb" stroke-width="3.2" points="${lineOf(meanTrPts)}" />`,
+  );
+
+  parts.push(
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#2563eb" stroke-width="3" />`,
+    `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-text, #0f172a)">Treated mean</text>`,
+    `<line x1="${pad.l + 135}" y1="${height - 12}" x2="${pad.l + 153}" y2="${height - 12}" stroke="#475569" stroke-width="2.8" />`,
+    `<text x="${pad.l + 159}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-text, #0f172a)">Control mean</text>`,
+    `<line x1="${pad.l + 270}" y1="${height - 12}" x2="${pad.l + 288}" y2="${height - 12}" stroke="#15803d" stroke-width="2.5" stroke-dasharray="6,4" />`,
+    `<text x="${pad.l + 294}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="#15803d">Counterfactual (untreated truth for treated arm)</text>`,
+    "</svg>",
+  );
+  return parts.join("\n");
+}
+
+/**
+ * Pure ES2024 SVG: Clinical Trial Change-per-Year Bars (Treated vs Control + Jitter + 95% CI + Counterfactual).
+ */
+export function renderInterventionSlopesBarSvg(
+  pipeline: RunPipelinePayload,
+  options?: { readonly showMeasured?: boolean; readonly showCounterfactual?: boolean },
+): string {
+  const iv = pipeline.intervention;
+  const meta = getPhenoLabelUnit(iv.outcome);
+  const showMeas = options?.showMeasured ?? iv.meas;
+  const showCf = options?.showCounterfactual ?? iv.cf;
+
+  const trStat = showMeas ? iv.armStats.treatedObs : iv.armStats.treatedTrue;
+  const ctStat = showMeas ? iv.armStats.controlObs : iv.armStats.controlTrue;
+  const cfStat = iv.armStats.counterfactualTrue;
+
+  const width = 920;
+  const height = 365;
+  const pad = { l: 78, r: 32, t: 66, b: 56 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+
+  const allVals: number[] = [0];
+  for (const st of [trStat, ctStat, cfStat]) {
+    if (st.meanSlope !== null) allVals.push(st.meanSlope);
+    if (st.ciLo !== null) allVals.push(st.ciLo);
+    if (st.ciHi !== null) allVals.push(st.ciHi);
+    for (const j of st.jitterSlopes) allVals.push(j);
+  }
+  const { lo: yMin, hi: yMax } = computeSpanBounds(allVals);
+  const toY = (v: number): number => pad.t + (1 - (v - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+  const zeroY = toY(0);
+
+  const pVal = showMeas ? iv.treatmentEffect.welchP : iv.treatmentEffect.trueWelchP;
+  const pTxt =
+    pVal !== null && Number.isFinite(pVal)
+      ? `Welch p = ${pVal < 0.001 ? pVal.toExponential(2) : pVal.toFixed(3)}`
+      : "Welch p = N/A";
+
+  const parts: string[] = [
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change Per Year Slopes">`,
+    `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} Change per Year (/yr) by Trial Arm`)}</text>`,
+    `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${showMeas ? "Observed slopes" : "True slopes"} ± 95% CI • ${pTxt}${iv.treatmentEffect.pctSlowing !== null ? ` • ${iv.treatmentEffect.pctSlowing.toFixed(1)}% slowing` : ""}`)}</text>`,
+  ];
+
+  for (const yt of niceTicks(yMin, yMax, 5)) {
+    const py = toY(yt);
+    if (py < pad.t - 2 || py > pad.t + ph + 2) continue;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(py)}" x2="${pad.l + pw}" y2="${fmtC(py)}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.65" opacity="0.55" />`,
+      `<text x="${pad.l - 8}" y="${fmtC(py + 3)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${yt.toFixed(3)}</text>`,
+    );
+  }
+  parts.push(
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+    `<line x1="${pad.l}" y1="${fmtC(zeroY)}" x2="${pad.l + pw}" y2="${fmtC(zeroY)}" stroke="var(--svg-muted, #64748b)" stroke-width="1.1" stroke-dasharray="3,3" />`,
+  );
+
+  const arms = [
+    {
+      label: `Treated (n=${trStat.n})`,
+      stat: trStat,
+      cx: pad.l + pw * 0.34,
+      color: "#2563eb",
+      showCfHere: showCf,
+    },
+    {
+      label: `Control (n=${ctStat.n})`,
+      stat: ctStat,
+      cx: pad.l + pw * 0.66,
+      color: "#64748b",
+      showCfHere: false,
+    },
+  ];
+  const barW = 148;
+
+  for (const arm of arms) {
+    const mean = arm.stat.meanSlope;
+    if (mean !== null && Number.isFinite(mean)) {
+      const my = toY(mean);
+      const topY = Math.min(my, zeroY);
+      const bh = Math.max(2, Math.abs(zeroY - my));
+      parts.push(
+        `<rect x="${fmtC(arm.cx - barW / 2)}" y="${fmtC(topY)}" width="${barW}" height="${fmtC(bh)}" rx="4" fill="${arm.color}" opacity="0.22" stroke="${arm.color}" stroke-width="1.8" />`,
+      );
+      for (let i = 0; i < arm.stat.jitterSlopes.length; i++) {
+        const jv = arm.stat.jitterSlopes[i];
+        if (jv === undefined || !Number.isFinite(jv)) continue;
+        const hash = ((i * 2654435761) % 100) / 100 - 0.5;
+        parts.push(
+          `<circle cx="${fmtC(arm.cx + hash * (barW * 0.68))}" cy="${fmtC(toY(jv))}" r="2.3" fill="${arm.color}" opacity="0.45" />`,
+        );
+      }
+      if (arm.stat.ciLo !== null && arm.stat.ciHi !== null) {
+        const yLo = toY(arm.stat.ciLo);
+        const yHi = toY(arm.stat.ciHi);
+        parts.push(
+          `<line x1="${fmtC(arm.cx)}" y1="${fmtC(yLo)}" x2="${fmtC(arm.cx)}" y2="${fmtC(yHi)}" stroke="var(--svg-text, #0f172a)" stroke-width="2" />`,
+          `<line x1="${fmtC(arm.cx - 10)}" y1="${fmtC(yLo)}" x2="${fmtC(arm.cx + 10)}" y2="${fmtC(yLo)}" stroke="var(--svg-text, #0f172a)" stroke-width="2" />`,
+          `<line x1="${fmtC(arm.cx - 10)}" y1="${fmtC(yHi)}" x2="${fmtC(arm.cx + 10)}" y2="${fmtC(yHi)}" stroke="var(--svg-text, #0f172a)" stroke-width="2" />`,
+        );
+      }
+      parts.push(
+        `<circle cx="${fmtC(arm.cx)}" cy="${fmtC(my)}" r="4.5" fill="${arm.color}" stroke="#ffffff" stroke-width="1.4" />`,
+      );
+    }
+
+    if (arm.showCfHere && cfStat.meanSlope !== null && Number.isFinite(cfStat.meanSlope)) {
+      const cfy = toY(cfStat.meanSlope);
+      parts.push(
+        `<line x1="${fmtC(arm.cx - barW * 0.62)}" y1="${fmtC(cfy)}" x2="${fmtC(arm.cx + barW * 0.62)}" y2="${fmtC(cfy)}" stroke="#15803d" stroke-width="2.6" stroke-dasharray="6,3" />`,
+        `<text x="${fmtC(arm.cx - barW * 0.65)}" y="${fmtC(cfy + 3)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#15803d">${escXml(`CF ${cfStat.meanSlope.toFixed(4)}/yr`)}</text>`,
+      );
+    }
+    parts.push(
+      `<text x="${fmtC(arm.cx)}" y="${pad.t + ph + 20}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="${arm.color}">${escXml(arm.label)}</text>`,
+    );
+  }
+
+  parts.push(
+    `<rect x="${width - 210}" y="14" width="184" height="24" rx="12" fill="color-mix(in srgb, #2563eb 10%, transparent)" stroke="#2563eb" stroke-width="1" />`,
+    `<text x="${width - 118}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">${escXml(pTxt)}</text>`,
+    "</svg>",
+  );
+  return parts.join("\n");
+}

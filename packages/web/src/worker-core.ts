@@ -69,6 +69,10 @@ import {
   type FollowupAgeBandCurve,
   type FollowupCourseTrace,
   type FollowupVisitAttendancePct,
+  type InterventionArmStat,
+  type InterventionCourseTrace,
+  type InterventionTreatmentEffect,
+  type InterventionVisitAttendanceRow,
   type LifeEventMarker,
   type LifePoint,
   type MeasurementPhenoRow,
@@ -2624,6 +2628,350 @@ function computeFollowupDetails(
   };
 }
 
+function buildInterventionArmStat(
+  totalN: number,
+  slopes: readonly number[],
+  finalDeltas: readonly number[],
+  seenAtFinalCount: number,
+): InterventionArmStat {
+  const sStats = computeDescriptiveStats(slopes);
+  const fStats = computeDescriptiveStats(finalDeltas);
+  const ciHalfS = sStats.n >= 2 ? (1.96 * sStats.sd) / Math.sqrt(sStats.n) : null;
+  const ciHalfF = fStats.n >= 2 ? (1.96 * fStats.sd) / Math.sqrt(fStats.n) : null;
+  const stride = Math.max(1, Math.ceil(slopes.length / 80));
+  const jitterSlopes: number[] = [];
+  for (let i = 0; i < slopes.length && jitterSlopes.length < 80; i += stride) {
+    const v = slopes[i];
+    if (v !== undefined && Number.isFinite(v)) jitterSlopes.push(v);
+  }
+  return {
+    n: totalN,
+    nWithSlope: sStats.n,
+    meanSlope: sStats.n >= 1 ? sStats.mean : null,
+    ciLo: ciHalfS !== null ? sStats.mean - ciHalfS : null,
+    ciHi: ciHalfS !== null ? sStats.mean + ciHalfS : null,
+    sdSlope: sStats.n >= 2 ? sStats.sd : null,
+    finalMeanDelta: fStats.n >= 1 ? fStats.mean : null,
+    finalCiLo: ciHalfF !== null ? fStats.mean - ciHalfF : null,
+    finalCiHi: ciHalfF !== null ? fStats.mean + ciHalfF : null,
+    seenAtFinalCount,
+    seenAtFinalPct: totalN > 0 ? (100 * seenAtFinalCount) / totalN : 0,
+    jitterSlopes,
+  };
+}
+
+function computeInterventionDetails(interv: InterventionStageOutput): {
+  readonly courses: readonly InterventionCourseTrace[];
+  readonly armStats: RunPipelinePayload["intervention"]["armStats"];
+  readonly perVisitAttendance: readonly InterventionVisitAttendanceRow[];
+  readonly treatmentEffect: InterventionTreatmentEffect;
+  readonly plainEnglishSummary: string;
+} {
+  const outcome = interv.outcome;
+  const nTotal = interv.totalParticipants;
+  const nVisits = interv.visitOffsets.length;
+  const lastV = Math.max(0, nVisits - 1);
+
+  const trObsSlopes: number[] = [];
+  const ctObsSlopes: number[] = [];
+  const trTrueSlopes: number[] = [];
+  const ctTrueSlopes: number[] = [];
+  const cfTrueSlopes: number[] = [];
+
+  const trObsFinalDeltas: number[] = [];
+  const ctObsFinalDeltas: number[] = [];
+  const trTrueFinalDeltas: number[] = [];
+  const ctTrueFinalDeltas: number[] = [];
+  const cfTrueFinalDeltas: number[] = [];
+
+  const trSeenV = new Int32Array(nVisits);
+  const trDropV = new Int32Array(nVisits);
+  const ctSeenV = new Int32Array(nVisits);
+  const ctDropV = new Int32Array(nVisits);
+
+  const courses: InterventionCourseTrace[] = [];
+  const trStride = Math.max(1, Math.ceil(Math.max(1, interv.treatedCount) / 150));
+  const ctStride = Math.max(1, Math.ceil(Math.max(1, interv.controlCount) / 150));
+  let treatedIdx = 0;
+  let controlIdx = 0;
+
+  for (let idx = 0; idx < nTotal; idx++) {
+    const pRec = interv.participants[idx];
+    const cfTraj = interv.untreatedCohort.trajectories[idx];
+    const cfMeas = interv.untreatedMeasured.byPerson[idx];
+    if (!pRec || !cfTraj || !cfMeas) continue;
+
+    if (interv.treatedMask[idx] === 1) {
+      const myTrIdx = treatedIdx++;
+      const trTraj = interv.treatedCohort.trajectories[myTrIdx];
+      const trMeas = interv.treatedMeasured.byPerson[myTrIdx];
+      if (!trTraj || !trMeas) continue;
+
+      if (Number.isFinite(pRec.observedSlope)) trObsSlopes.push(pRec.observedSlope);
+      if (Number.isFinite(pRec.trueSlope)) trTrueSlopes.push(pRec.trueSlope);
+      if (Number.isFinite(pRec.counterfactualTrueSlope)) {
+        cfTrueSlopes.push(pRec.counterfactualTrueSlope);
+      }
+
+      const trMeasArr = trMeas.byPhenotype[outcome];
+      const trTrueArr = trTraj.byPhenotype[outcome];
+      const cfMeasArr = cfMeas.byPhenotype[outcome];
+      const cfTrueArr = cfTraj.byPhenotype[outcome];
+      const baseObs = trMeasArr[0] ?? Number.NaN;
+      const baseTrue = trTrueArr[0] ?? Number.NaN;
+      const baseCfObs = cfMeasArr[0] ?? Number.NaN;
+      const baseCfTrue = cfTrueArr[0] ?? Number.NaN;
+
+      for (let v = 0; v < nVisits; v++) {
+        const st = trMeas.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+        if (st === VisitAttendanceCode.ATTENDED) {
+          trSeenV[v] = (trSeenV[v] ?? 0) + 1;
+        } else if (st === VisitAttendanceCode.DROPPED) {
+          trDropV[v] = (trDropV[v] ?? 0) + 1;
+        }
+      }
+      if (nVisits > 0) {
+        const stLast = trMeas.statusCodes[lastV] ?? VisitAttendanceCode.DEAD;
+        const mLast = trMeasArr[lastV] ?? Number.NaN;
+        const tLast = trTrueArr[lastV] ?? Number.NaN;
+        const cLast = cfTrueArr[lastV] ?? Number.NaN;
+        if (
+          stLast === VisitAttendanceCode.ATTENDED &&
+          Number.isFinite(mLast) &&
+          Number.isFinite(baseObs)
+        ) {
+          trObsFinalDeltas.push(mLast - baseObs);
+        }
+        if (trTraj.alive[lastV] === 1 && Number.isFinite(tLast) && Number.isFinite(baseTrue)) {
+          trTrueFinalDeltas.push(tLast - baseTrue);
+        }
+        if (cfTraj.alive[lastV] === 1 && Number.isFinite(cLast) && Number.isFinite(baseCfTrue)) {
+          cfTrueFinalDeltas.push(cLast - baseCfTrue);
+        }
+      }
+
+      if (myTrIdx % trStride === 0 && courses.filter((c) => c.arm === "treated").length < 150) {
+        const years: number[] = [];
+        const obsDeltas: (number | null)[] = [];
+        const trueDeltas: (number | null)[] = [];
+        const cfObsDeltas: (number | null)[] = [];
+        const cfTrueDeltas: (number | null)[] = [];
+        const attended: boolean[] = [];
+        for (let v = 0; v < nVisits; v++) {
+          years.push(Number((interv.visitOffsets[v] ?? v).toFixed(3)));
+          const st = trMeas.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+          const isAtt = st === VisitAttendanceCode.ATTENDED;
+          attended.push(isAtt);
+          const mv = trMeasArr[v] ?? Number.NaN;
+          const tv = trTraj.alive[v] === 1 ? (trTrueArr[v] ?? Number.NaN) : Number.NaN;
+          const cmv =
+            cfMeas.statusCodes[v] === VisitAttendanceCode.ATTENDED
+              ? (cfMeasArr[v] ?? Number.NaN)
+              : Number.NaN;
+          const ctv = cfTraj.alive[v] === 1 ? (cfTrueArr[v] ?? Number.NaN) : Number.NaN;
+          obsDeltas.push(
+            isAtt && Number.isFinite(mv) && Number.isFinite(baseObs) ? mv - baseObs : null,
+          );
+          trueDeltas.push(Number.isFinite(tv) && Number.isFinite(baseTrue) ? tv - baseTrue : null);
+          cfObsDeltas.push(
+            Number.isFinite(cmv) && Number.isFinite(baseCfObs) ? cmv - baseCfObs : null,
+          );
+          cfTrueDeltas.push(
+            Number.isFinite(ctv) && Number.isFinite(baseCfTrue) ? ctv - baseCfTrue : null,
+          );
+        }
+        courses.push({
+          personId: pRec.personId,
+          arm: "treated",
+          entryAge: trTraj.ages[0] ?? 70,
+          years,
+          obsDeltas,
+          trueDeltas,
+          cfObsDeltas,
+          cfTrueDeltas,
+          attended,
+          slopeObs: Number.isFinite(pRec.observedSlope) ? pRec.observedSlope : null,
+          slopeTrue: Number.isFinite(pRec.trueSlope) ? pRec.trueSlope : null,
+          cfSlopeObs: Number.isFinite(pRec.counterfactualObservedSlope)
+            ? pRec.counterfactualObservedSlope
+            : null,
+          cfSlopeTrue: Number.isFinite(pRec.counterfactualTrueSlope)
+            ? pRec.counterfactualTrueSlope
+            : null,
+        });
+      }
+    } else {
+      const myCtIdx = controlIdx++;
+      if (Number.isFinite(pRec.observedSlope)) ctObsSlopes.push(pRec.observedSlope);
+      if (Number.isFinite(pRec.trueSlope)) ctTrueSlopes.push(pRec.trueSlope);
+
+      const cfMeasArr = cfMeas.byPhenotype[outcome];
+      const cfTrueArr = cfTraj.byPhenotype[outcome];
+      const baseObs = cfMeasArr[0] ?? Number.NaN;
+      const baseTrue = cfTrueArr[0] ?? Number.NaN;
+
+      for (let v = 0; v < nVisits; v++) {
+        const st = cfMeas.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+        if (st === VisitAttendanceCode.ATTENDED) {
+          ctSeenV[v] = (ctSeenV[v] ?? 0) + 1;
+        } else if (st === VisitAttendanceCode.DROPPED) {
+          ctDropV[v] = (ctDropV[v] ?? 0) + 1;
+        }
+      }
+      if (nVisits > 0) {
+        const stLast = cfMeas.statusCodes[lastV] ?? VisitAttendanceCode.DEAD;
+        const mLast = cfMeasArr[lastV] ?? Number.NaN;
+        const tLast = cfTrueArr[lastV] ?? Number.NaN;
+        if (
+          stLast === VisitAttendanceCode.ATTENDED &&
+          Number.isFinite(mLast) &&
+          Number.isFinite(baseObs)
+        ) {
+          ctObsFinalDeltas.push(mLast - baseObs);
+        }
+        if (cfTraj.alive[lastV] === 1 && Number.isFinite(tLast) && Number.isFinite(baseTrue)) {
+          ctTrueFinalDeltas.push(tLast - baseTrue);
+        }
+      }
+
+      if (myCtIdx % ctStride === 0 && courses.filter((c) => c.arm === "control").length < 150) {
+        const years: number[] = [];
+        const obsDeltas: (number | null)[] = [];
+        const trueDeltas: (number | null)[] = [];
+        const attended: boolean[] = [];
+        for (let v = 0; v < nVisits; v++) {
+          years.push(Number((interv.visitOffsets[v] ?? v).toFixed(3)));
+          const st = cfMeas.statusCodes[v] ?? VisitAttendanceCode.DEAD;
+          const isAtt = st === VisitAttendanceCode.ATTENDED;
+          attended.push(isAtt);
+          const mv = cfMeasArr[v] ?? Number.NaN;
+          const tv = cfTraj.alive[v] === 1 ? (cfTrueArr[v] ?? Number.NaN) : Number.NaN;
+          obsDeltas.push(
+            isAtt && Number.isFinite(mv) && Number.isFinite(baseObs) ? mv - baseObs : null,
+          );
+          trueDeltas.push(Number.isFinite(tv) && Number.isFinite(baseTrue) ? tv - baseTrue : null);
+        }
+        courses.push({
+          personId: pRec.personId,
+          arm: "control",
+          entryAge: cfTraj.ages[0] ?? 70,
+          years,
+          obsDeltas,
+          trueDeltas,
+          cfObsDeltas: obsDeltas,
+          cfTrueDeltas: trueDeltas,
+          attended,
+          slopeObs: Number.isFinite(pRec.observedSlope) ? pRec.observedSlope : null,
+          slopeTrue: Number.isFinite(pRec.trueSlope) ? pRec.trueSlope : null,
+          cfSlopeObs: Number.isFinite(pRec.observedSlope) ? pRec.observedSlope : null,
+          cfSlopeTrue: Number.isFinite(pRec.trueSlope) ? pRec.trueSlope : null,
+        });
+      }
+    }
+  }
+
+  const trSeenFinal = trSeenV[lastV] ?? 0;
+  const ctSeenFinal = ctSeenV[lastV] ?? 0;
+  const armStats = {
+    treatedObs: buildInterventionArmStat(
+      interv.treatedCount,
+      trObsSlopes,
+      trObsFinalDeltas,
+      trSeenFinal,
+    ),
+    controlObs: buildInterventionArmStat(
+      interv.controlCount,
+      ctObsSlopes,
+      ctObsFinalDeltas,
+      ctSeenFinal,
+    ),
+    treatedTrue: buildInterventionArmStat(
+      interv.treatedCount,
+      trTrueSlopes,
+      trTrueFinalDeltas,
+      interv.treatedCount,
+    ),
+    controlTrue: buildInterventionArmStat(
+      interv.controlCount,
+      ctTrueSlopes,
+      ctTrueFinalDeltas,
+      interv.controlCount,
+    ),
+    counterfactualTrue: buildInterventionArmStat(
+      interv.treatedCount,
+      cfTrueSlopes,
+      cfTrueFinalDeltas,
+      interv.treatedCount,
+    ),
+  };
+
+  const trDen = Math.max(1, interv.treatedCount);
+  const ctDen = Math.max(1, interv.controlCount);
+  const perVisitAttendance: InterventionVisitAttendanceRow[] = Array.from(
+    { length: nVisits },
+    (_, v) => ({
+      visitIndex: v,
+      yearsFromEntry: Number((interv.visitOffsets[v] ?? v).toFixed(3)),
+      treatedSeen: trSeenV[v] ?? 0,
+      treatedSeenPct: (100 * (trSeenV[v] ?? 0)) / trDen,
+      treatedDroppedPct: (100 * (trDropV[v] ?? 0)) / trDen,
+      controlSeen: ctSeenV[v] ?? 0,
+      controlSeenPct: (100 * (ctSeenV[v] ?? 0)) / ctDen,
+      controlDroppedPct: (100 * (ctDropV[v] ?? 0)) / ctDen,
+    }),
+  );
+
+  const wt = interv.welchTest;
+  const wCiHalf = wt.valid && Number.isFinite(wt.seDiff) ? 1.96 * wt.seDiff : null;
+  const cfTrue = interv.counterfactualEffect.truePairedTest;
+  const cfCiHalf = cfTrue.valid && Number.isFinite(cfTrue.seDiff) ? 1.96 * cfTrue.seDiff : null;
+  const treatmentEffect: InterventionTreatmentEffect = {
+    welchDiff: wt.valid ? wt.meanDiff : null,
+    welchCiLo: wCiHalf !== null ? wt.meanDiff - wCiHalf : null,
+    welchCiHi: wCiHalf !== null ? wt.meanDiff + wCiHalf : null,
+    welchP: wt.pValue,
+    trueWelchDiff: interv.trueWelchTest.valid ? interv.trueWelchTest.meanDiff : null,
+    trueWelchP: interv.trueWelchTest.pValue,
+    pctSlowing: wt.pctSlowingVsControl,
+    cfDiffTrue: cfTrue.valid ? cfTrue.meanDiff : null,
+    cfCiLo: cfCiHalf !== null ? cfTrue.meanDiff - cfCiHalf : null,
+    cfCiHi: cfCiHalf !== null ? cfTrue.meanDiff + cfCiHalf : null,
+    cfPTrue: cfTrue.pValue,
+    cfDiffObs: interv.counterfactualEffect.observedPairedTest.valid
+      ? interv.counterfactualEffect.observedPairedTest.meanDiff
+      : null,
+    cfPObs: interv.counterfactualEffect.observedPairedTest.pValue,
+  };
+
+  const pTxt =
+    wt.pValue !== null && Number.isFinite(wt.pValue)
+      ? wt.pValue < 0.001
+        ? wt.pValue.toExponential(2)
+        : wt.pValue.toFixed(3)
+      : "N/A";
+  const slowTxt =
+    wt.pctSlowingVsControl !== null && Number.isFinite(wt.pctSlowingVsControl)
+      ? `${wt.pctSlowingVsControl.toFixed(1)}% slowing vs control`
+      : "no slowing estimate";
+  const sigNote =
+    wt.pValue !== null && wt.pValue < 0.05
+      ? "statistically significant (p < 0.05)"
+      : "not statistically significant (p >= 0.05)";
+  const cfSlowPct =
+    Math.abs(interv.counterfactualTrueSlopeStats.mean) > 1e-6
+      ? (100 * (interv.treatedTrueSlopeStats.mean - interv.counterfactualTrueSlopeStats.mean)) /
+        Math.abs(interv.counterfactualTrueSlopeStats.mean)
+      : null;
+  const cfTxt =
+    cfTrue.valid && Number.isFinite(cfTrue.meanDiff)
+      ? `Counterfactual truth within treated individuals shows Δ = ${cfTrue.meanDiff >= 0 ? "+" : ""}${cfTrue.meanDiff.toFixed(4)}/yr${cfSlowPct !== null ? ` (${cfSlowPct.toFixed(1)}% true biological change)` : ""}.`
+      : "Counterfactual truth unavailable.";
+
+  const plainEnglishSummary = `Randomized ${interv.treatedCount} treated vs ${interv.controlCount} control (${interv.config.kind} @ ${interv.config.x}${interv.config.kind === "sleep" || interv.config.kind === "eng" ? " SD" : "%"}) on ${outcome} over ${interv.config.yrs}y: Observed Welch test is ${sigNote} (Δ = ${wt.valid ? `${wt.meanDiff >= 0 ? "+" : ""}${wt.meanDiff.toFixed(4)}` : "N/A"}/yr, p = ${pTxt}, ${slowTxt}). ${cfTxt}`;
+
+  return { courses, armStats, perVisitAttendance, treatmentEffect, plainEnglishSummary };
+}
+
 const CACHED_STAGE_ORDER: readonly PipelineCachedStageName[] = [
   "enrollment",
   "selection",
@@ -2771,6 +3119,7 @@ function executeRunPipeline(
   const analysisCfg = stageConfigs.analysis as AnalysisConfig;
   const analysisDetails = computeAnalysisDetails(ensured.world, measure, analysis, analysisCfg);
   const followupDetails = computeFollowupDetails(ensured.world, followup, analysis, analysisCfg);
+  const intervDetails = computeInterventionDetails(interv);
 
   return {
     elapsedMs: result.elapsedMs + ensured.worldMs,
@@ -2937,9 +3286,14 @@ function executeRunPipeline(
       kind: interv.config.kind,
       efficacy: interv.config.x,
       share: interv.config.share,
+      seed: interv.config.seed,
       outcome: interv.outcome,
       years: interv.config.yrs,
       stepMonths: interv.config.step,
+      view: interv.config.view === "chg" ? "chg" : "traj",
+      meas: interv.config.meas,
+      prac: interv.config.prac,
+      cf: interv.config.cf,
       treatedCount: interv.treatedCount,
       controlCount: interv.controlCount,
       meanTreatedObservedSlope: interv.treatedObservedSlopeStats.mean,
@@ -2959,6 +3313,11 @@ function executeRunPipeline(
       counterfactualObservedPValue: interv.counterfactualEffect.observedPairedTest.pValue,
       counterfactualTruePValue: interv.counterfactualEffect.truePairedTest.pValue,
       meanByVisit: interv.meanByVisit,
+      courses: intervDetails.courses,
+      armStats: intervDetails.armStats,
+      perVisitAttendance: intervDetails.perVisitAttendance,
+      treatmentEffect: intervDetails.treatmentEffect,
+      plainEnglishSummary: intervDetails.plainEnglishSummary,
     },
   };
 }

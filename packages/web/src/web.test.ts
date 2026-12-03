@@ -37,6 +37,8 @@ import {
   renderCompactRealityChecksStripSvg,
   renderFollowupCoursesSvg,
   renderFollowupSlopesSvg,
+  renderInterventionCoursesSvg,
+  renderInterventionSlopesBarSvg,
   renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
   renderMeasurementScatterSvg,
@@ -402,6 +404,17 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.ok(fuCoursesSvg.startsWith("<svg ") && fuCoursesSvg.includes("data-person-id="));
     const fuSlopesSvg = renderFollowupSlopesSvg(pipeData);
     assert.ok(fuSlopesSvg.startsWith("<svg ") && fuSlopesSvg.includes("data-person-id="));
+
+    // Branch 6: Intervention clinical trial enriched payload & SVGs
+    assert.ok(pipeData.intervention.courses.length > 0);
+    assert.ok(pipeData.intervention.armStats.treatedObs.n > 0);
+    assert.ok(pipeData.intervention.armStats.controlObs.n > 0);
+    assert.ok(pipeData.intervention.perVisitAttendance.length >= 2);
+    assert.ok(pipeData.intervention.plainEnglishSummary.includes("Randomized"));
+    const ivCoursesSvg = renderInterventionCoursesSvg(pipeData);
+    assert.ok(ivCoursesSvg.startsWith("<svg ") && ivCoursesSvg.includes("Counterfactual"));
+    const ivSlopesSvg = renderInterventionSlopesBarSvg(pipeData);
+    assert.ok(ivSlopesSvg.startsWith("<svg ") && ivSlopesSvg.includes("Welch p"));
     const customTracksLifeSvg = renderLifeTrajectorySvg(syntheticLife, [
       "mem",
       "ptau",

@@ -313,6 +313,64 @@ export interface FollowupVisitAttendancePct {
   readonly deadPct: number;
 }
 
+export interface InterventionCourseTrace {
+  readonly personId: number;
+  readonly arm: "treated" | "control";
+  readonly entryAge: number;
+  readonly years: readonly number[];
+  readonly obsDeltas: readonly (number | null)[];
+  readonly trueDeltas: readonly (number | null)[];
+  readonly cfObsDeltas: readonly (number | null)[];
+  readonly cfTrueDeltas: readonly (number | null)[];
+  readonly attended: readonly boolean[];
+  readonly slopeObs: number | null;
+  readonly slopeTrue: number | null;
+  readonly cfSlopeObs: number | null;
+  readonly cfSlopeTrue: number | null;
+}
+
+export interface InterventionArmStat {
+  readonly n: number;
+  readonly nWithSlope: number;
+  readonly meanSlope: number | null;
+  readonly ciLo: number | null;
+  readonly ciHi: number | null;
+  readonly sdSlope: number | null;
+  readonly finalMeanDelta: number | null;
+  readonly finalCiLo: number | null;
+  readonly finalCiHi: number | null;
+  readonly seenAtFinalCount: number;
+  readonly seenAtFinalPct: number;
+  readonly jitterSlopes: readonly number[];
+}
+
+export interface InterventionVisitAttendanceRow {
+  readonly visitIndex: number;
+  readonly yearsFromEntry: number;
+  readonly treatedSeen: number;
+  readonly treatedSeenPct: number;
+  readonly treatedDroppedPct: number;
+  readonly controlSeen: number;
+  readonly controlSeenPct: number;
+  readonly controlDroppedPct: number;
+}
+
+export interface InterventionTreatmentEffect {
+  readonly welchDiff: number | null;
+  readonly welchCiLo: number | null;
+  readonly welchCiHi: number | null;
+  readonly welchP: number | null;
+  readonly trueWelchDiff: number | null;
+  readonly trueWelchP: number | null;
+  readonly pctSlowing: number | null;
+  readonly cfDiffTrue: number | null;
+  readonly cfCiLo: number | null;
+  readonly cfCiHi: number | null;
+  readonly cfPTrue: number | null;
+  readonly cfDiffObs: number | null;
+  readonly cfPObs: number | null;
+}
+
 export type PipelineCachedStageName =
   | "enrollment"
   | "selection"
@@ -554,9 +612,14 @@ export interface RunPipelinePayload {
     readonly kind: InterventionKind;
     readonly efficacy: number;
     readonly share: number;
+    readonly seed: number;
     readonly outcome: LongitudinalVarId;
     readonly years: number;
     readonly stepMonths: number;
+    readonly view: "traj" | "chg";
+    readonly meas: boolean;
+    readonly prac: boolean;
+    readonly cf: boolean;
     readonly treatedCount: number;
     readonly controlCount: number;
     readonly meanTreatedObservedSlope: number;
@@ -576,6 +639,17 @@ export interface RunPipelinePayload {
     readonly counterfactualObservedPValue: number | null;
     readonly counterfactualTruePValue: number | null;
     readonly meanByVisit: readonly InterventionVisitMeanPoint[];
+    readonly courses: readonly InterventionCourseTrace[];
+    readonly armStats: {
+      readonly treatedObs: InterventionArmStat;
+      readonly controlObs: InterventionArmStat;
+      readonly treatedTrue: InterventionArmStat;
+      readonly controlTrue: InterventionArmStat;
+      readonly counterfactualTrue: InterventionArmStat;
+    };
+    readonly perVisitAttendance: readonly InterventionVisitAttendanceRow[];
+    readonly treatmentEffect: InterventionTreatmentEffect;
+    readonly plainEnglishSummary: string;
   };
 }
 
