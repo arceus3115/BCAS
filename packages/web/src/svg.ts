@@ -9,6 +9,7 @@ import {
   type RealityCheckEntry,
   type RealityCheckScorecard,
 } from "@bcas/core";
+import { CB_CSS, CB_TRACK_COLORS } from "./palette.ts";
 import type {
   AggregateCausalPayload,
   AggregateChainId,
@@ -51,24 +52,24 @@ function statusColors(entry: RealityCheckEntry): {
 } {
   if (entry.status === "pass") {
     return {
-      badgeBg: "#dcfce7",
-      badgeFg: "#166534",
-      dotFill: "#16a34a",
+      badgeBg: CB_CSS.passBg,
+      badgeFg: CB_CSS.passText,
+      dotFill: CB_CSS.teal,
       label: "PASS",
     };
   }
   if (entry.status === "warn") {
     return {
-      badgeBg: "#fef3c7",
-      badgeFg: "#92400e",
-      dotFill: "#d97706",
+      badgeBg: CB_CSS.warnBg,
+      badgeFg: CB_CSS.warnText,
+      dotFill: CB_CSS.amber,
       label: "WARN",
     };
   }
   return {
-    badgeBg: "#fee2e2",
-    badgeFg: "#991b1b",
-    dotFill: "#dc2626",
+    badgeBg: CB_CSS.dangerBg,
+    badgeFg: CB_CSS.dangerText,
+    dotFill: CB_CSS.vermilion,
     label: "FAIL",
   };
 }
@@ -117,9 +118,9 @@ export function renderRealityChecksChartSvg(scorecard: RealityCheckScorecard): s
     `<text x="24" y="78" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="var(--svg-muted, #475569)">BENCHMARK / SOURCE</text>`,
     `<text x="${fmtCoord(plotX + plotW / 2)}" y="78" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="var(--svg-muted, #475569)">NORMALIZED TARGET BAND [0..1]</text>`,
     `<text x="${rightColX}" y="78" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="var(--svg-muted, #475569)">SIMULATED VS REF</text>`,
-    `<rect x="${fmtCoord(targetLeftX)}" y="${headerH}" width="${fmtCoord(targetRightX - targetLeftX)}" height="${rows * rowH}" fill="var(--svg-band, #ecfdf5)" opacity="0.85" />`,
-    `<line x1="${fmtCoord(targetLeftX)}" y1="${headerH}" x2="${fmtCoord(targetLeftX)}" y2="${headerH + rows * rowH}" stroke="#22c55e" stroke-dasharray="4 3" stroke-width="1.2" />`,
-    `<line x1="${fmtCoord(targetRightX)}" y1="${headerH}" x2="${fmtCoord(targetRightX)}" y2="${headerH + rows * rowH}" stroke="#22c55e" stroke-dasharray="4 3" stroke-width="1.2" />`,
+    `<rect x="${fmtCoord(targetLeftX)}" y="${headerH}" width="${fmtCoord(targetRightX - targetLeftX)}" height="${rows * rowH}" fill="var(--svg-band, #e3f5f0)" opacity="0.88" />`,
+    `<line x1="${fmtCoord(targetLeftX)}" y1="${headerH}" x2="${fmtCoord(targetLeftX)}" y2="${headerH + rows * rowH}" stroke="${CB_CSS.teal}" stroke-dasharray="4 3" stroke-width="1.2" />`,
+    `<line x1="${fmtCoord(targetRightX)}" y1="${headerH}" x2="${fmtCoord(targetRightX)}" y2="${headerH + rows * rowH}" stroke="${CB_CSS.teal}" stroke-dasharray="4 3" stroke-width="1.2" />`,
     `<line x1="${fmtCoord(midTickX)}" y1="${headerH}" x2="${fmtCoord(midTickX)}" y2="${headerH + rows * rowH}" stroke="var(--svg-border, #cbd5e1)" stroke-width="1" />`,
   ];
 
@@ -178,11 +179,11 @@ export function renderRealityChecksChartSvg(scorecard: RealityCheckScorecard): s
     `<text x="${fmtCoord(targetRightX)}" y="${yBottom + 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #64748b)">Max (1)</text>`,
     `<polygon points="30,${legendY - 4.5} 34.5,${legendY} 30,${legendY + 4.5} 25.5,${legendY}" fill="#ffffff" stroke="#334155" stroke-width="1.5" />`,
     `<text x="42" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Empirical Ref</text>`,
-    `<circle cx="145" cy="${legendY}" r="5" fill="#16a34a" />`,
+    `<circle cx="145" cy="${legendY}" r="5" fill="${CB_CSS.teal}" />`,
     `<text x="155" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Pass</text>`,
-    `<circle cx="205" cy="${legendY}" r="5" fill="#d97706" />`,
+    `<circle cx="205" cy="${legendY}" r="5" fill="${CB_CSS.amber}" />`,
     `<text x="215" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Known Puzzle / Warn</text>`,
-    `<circle cx="355" cy="${legendY}" r="5" fill="#dc2626" />`,
+    `<circle cx="355" cy="${legendY}" r="5" fill="${CB_CSS.vermilion}" />`,
     `<text x="365" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Fail</text>`,
     "</svg>",
   );
@@ -205,26 +206,26 @@ function markerStrokeColor(kind: LifeEventMarker["kind"]): string {
     case "wmh":
     case "amyloid":
     case "late":
-      return "#d97706";
+      return CB_CSS.amber;
     case "tau":
-      return "#dc2626";
+      return CB_CSS.vermilion;
     case "hippKnee":
-      return "#059669";
+      return CB_CSS.teal;
     case "mci":
-      return "#2563eb";
+      return CB_CSS.sky;
     case "dementia":
     case "cdr1":
     case "cdr2":
     case "cdr3":
-      return "#be123c";
+      return CB_CSS.vermilion;
     case "superAger":
-      return "#10b981";
+      return CB_CSS.teal;
     case "studyYear":
-      return "#1d4ed8";
+      return CB_CSS.blue;
     case "terminal":
-      return "#0284c7";
+      return CB_CSS.purple;
     case "death":
-      return "#475569";
+      return CB_CSS.slate;
   }
 }
 
@@ -259,7 +260,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "globalCog",
     shortLabel: "Global g",
     label: "Global cog g ([-4, +2] SD)",
-    color: "#2563eb",
+    color: CB_TRACK_COLORS.globalCog,
     dashed: false,
     normalize: (pt) => (pt.globalCog + 4) / 6,
   },
@@ -267,7 +268,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "mem",
     shortLabel: "Memory",
     label: "Episodic mem ([-4, +2] SD)",
-    color: "#0ea5e9",
+    color: CB_TRACK_COLORS.mem,
     dashed: true,
     normalize: (pt) => (pt.mem + 4) / 6,
   },
@@ -275,7 +276,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "sem",
     shortLabel: "Semantic",
     label: "Semantic mem ([-4, +2] SD)",
-    color: "#06b6d4",
+    color: CB_TRACK_COLORS.sem,
     dashed: false,
     normalize: (pt) => (pt.sem + 4) / 6,
   },
@@ -283,7 +284,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "spd",
     shortLabel: "Speed",
     label: "Processing speed ([-4, +2] SD)",
-    color: "#3b82f6",
+    color: CB_TRACK_COLORS.spd,
     dashed: true,
     normalize: (pt) => (pt.spd + 4) / 6,
   },
@@ -291,7 +292,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "exe",
     shortLabel: "Executive",
     label: "Executive fn ([-4, +2] SD)",
-    color: "#6366f1",
+    color: CB_TRACK_COLORS.exe,
     dashed: false,
     normalize: (pt) => (pt.exe + 4) / 6,
   },
@@ -299,7 +300,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "mot",
     shortLabel: "Motivation",
     label: "Motivation ([-4, +2] SD)",
-    color: "#8b5cf6",
+    color: CB_TRACK_COLORS.mot,
     dashed: true,
     normalize: (pt) => (pt.mot + 4) / 6,
   },
@@ -307,7 +308,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "mmse",
     shortLabel: "MMSE",
     label: "MMSE ([0, 30] pts)",
-    color: "#14b8a6",
+    color: CB_TRACK_COLORS.mmse,
     dashed: false,
     normalize: (pt) => pt.mmse / 30,
   },
@@ -315,7 +316,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "cdr",
     shortLabel: "CDR-SB",
     label: "CDR-SB ([0, 18] pts)",
-    color: "#e11d48",
+    color: CB_TRACK_COLORS.cdr,
     dashed: true,
     normalize: (pt) => pt.cdrSb / 18,
   },
@@ -323,7 +324,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "amy",
     shortLabel: "Amyloid",
     label: "Amyloid PET ([0, 120] CL)",
-    color: "#d97706",
+    color: CB_TRACK_COLORS.amy,
     dashed: false,
     normalize: (pt) => pt.amyloidCl / 120,
   },
@@ -331,7 +332,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "tau",
     shortLabel: "Tau PET",
     label: "Tau PET ([1.0, 2.4] SUVR)",
-    color: "#dc2626",
+    color: CB_TRACK_COLORS.tau,
     dashed: false,
     normalize: (pt) => (pt.tauSuvr - 1.0) / 1.4,
   },
@@ -339,7 +340,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "ptau",
     shortLabel: "pTau217",
     label: "Plasma pTau217 ([0, 3.0] pg/mL)",
-    color: "#ea580c",
+    color: CB_TRACK_COLORS.ptau,
     dashed: true,
     normalize: (pt) => pt.ptau217 / 3.0,
   },
@@ -347,7 +348,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "hip",
     shortLabel: "Hipp",
     label: "Hippocampus ([60%, 105%] age-40)",
-    color: "#16a34a",
+    color: CB_TRACK_COLORS.hip,
     dashed: false,
     normalize: (pt, hippBase) => (pt.hippocampusMl / Math.max(1e-3, hippBase) - 0.6) / 0.45,
   },
@@ -355,7 +356,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "wba",
     shortLabel: "Whole brain",
     label: "Whole brain ([75%, 105%] age-40)",
-    color: "#7c3aed",
+    color: CB_TRACK_COLORS.wba,
     dashed: true,
     normalize: (pt, _h, wbBase) => (pt.wholeBrainMl / Math.max(1e-3, wbBase) - 0.75) / 0.3,
   },
@@ -363,7 +364,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "ctx",
     shortLabel: "Cortex",
     label: "Cortical thickness ([2.0, 3.2] mm)",
-    color: "#10b981",
+    color: CB_TRACK_COLORS.ctx,
     dashed: false,
     normalize: (pt) => (pt.cortexMm - 2.0) / 1.2,
   },
@@ -371,7 +372,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "wmh",
     shortLabel: "WMH",
     label: "WMH ([0, 50] mL)",
-    color: "#b45309",
+    color: CB_TRACK_COLORS.wmh,
     dashed: true,
     normalize: (pt) => pt.wmhMl / 50,
   },
@@ -379,7 +380,7 @@ export const LIFE_TRACK_SPECS: readonly LifeTrackSpec[] = [
     key: "tiv",
     shortLabel: "TIV",
     label: "TIV ([1000, 2000] mL)",
-    color: "#64748b",
+    color: CB_TRACK_COLORS.tiv,
     dashed: true,
     normalize: (_pt, _h, _w, tivMl) => (tivMl - 1000) / 1000,
   },
@@ -543,20 +544,20 @@ export function renderPipelineSummarySvg(
         label: "True Population (Age-Matched)",
         r: a.truePopulationR,
         n: a.truePopulationN,
-        color: "#0f766e",
+        color: CB_CSS.teal,
       },
-      { label: "True Selected Sample", r: a.trueSampleR, n: a.trueSampleN, color: "#2563eb" },
+      { label: "True Selected Sample", r: a.trueSampleR, n: a.trueSampleN, color: CB_CSS.blue },
       {
         label: "Measured Selected Sample",
         r: a.measuredSampleR,
         n: a.measuredSampleN,
-        color: "#d97706",
+        color: CB_CSS.amber,
       },
       ...a.byBiomarkerStatus.measuredBasis.map((sub) => ({
         label: `Measured ${sub.label}`,
         r: sub.r,
         n: sub.n,
-        color: "#64748b",
+        color: CB_CSS.slate,
       })),
     ];
 
@@ -628,7 +629,7 @@ export function renderPipelineSummarySvg(
     series.push(
       {
         label: "True (All Alive)",
-        color: "#0f766e",
+        color: CB_CSS.teal,
         dashed: false,
         pts: f.meanByVisit
           .filter((v) => Number.isFinite(v.meanTrueAllAlive))
@@ -636,7 +637,7 @@ export function renderPipelineSummarySvg(
       },
       {
         label: "True (Attended)",
-        color: "#2563eb",
+        color: CB_CSS.blue,
         dashed: true,
         pts: f.meanByVisit
           .filter((v) => Number.isFinite(v.meanTrueAttended))
@@ -644,7 +645,7 @@ export function renderPipelineSummarySvg(
       },
       {
         label: "Measured (Practice + Error)",
-        color: "#d97706",
+        color: CB_CSS.vermilion,
         dashed: false,
         pts: f.meanByVisit
           .filter((v) => Number.isFinite(v.meanMeasured))
@@ -660,7 +661,7 @@ export function renderPipelineSummarySvg(
     series.push(
       {
         label: "Treated (Observed)",
-        color: "#16a34a",
+        color: CB_CSS.blue,
         dashed: false,
         pts: iv.meanByVisit
           .filter((v) => Number.isFinite(v.meanTreatedObserved))
@@ -668,7 +669,7 @@ export function renderPipelineSummarySvg(
       },
       {
         label: "Control (Observed)",
-        color: "#dc2626",
+        color: CB_CSS.vermilion,
         dashed: false,
         pts: iv.meanByVisit
           .filter((v) => Number.isFinite(v.meanControlObserved))
@@ -676,7 +677,7 @@ export function renderPipelineSummarySvg(
       },
       {
         label: "Treated Counterfactual (Untreated True)",
-        color: "#2563eb",
+        color: CB_CSS.teal,
         dashed: true,
         pts: iv.meanByVisit
           .filter((v) => Number.isFinite(v.meanCounterfactualTrue))
@@ -884,7 +885,7 @@ export function renderWorldPhenotypeByAgeSvg(
         .toReversed()
         .map((b) => `${fmtCoord(toX(b.ageMid))},${fmtCoord(toY(b.p10))}`);
       parts.push(
-        `<polygon points="${[...upper, ...lower].join(" ")}" fill="#3b82f6" opacity="0.16" />`,
+        `<polygon points="${[...upper, ...lower].join(" ")}" fill="${CB_CSS.blue}" opacity="0.16" />`,
       );
     }
     const p50Pts = bins
@@ -895,18 +896,18 @@ export function renderWorldPhenotypeByAgeSvg(
       .map((b) => ({ x: toX(b.ageMid), y: toY(b.mean) }));
     if (p50Pts.length >= 2) {
       parts.push(
-        `<polyline fill="none" stroke="#2563eb" stroke-width="2.4" points="${buildPolyline(p50Pts)}" />`,
+        `<polyline fill="none" stroke="${CB_CSS.blue}" stroke-width="2.4" points="${buildPolyline(p50Pts)}" />`,
       );
     }
     if (meanPts.length >= 2) {
       parts.push(
-        `<polyline fill="none" stroke="#0f766e" stroke-width="2" stroke-dasharray="6 4" points="${buildPolyline(meanPts)}" />`,
+        `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="6 4" points="${buildPolyline(meanPts)}" />`,
       );
     }
     legendItems.push(
-      { label: "Median (p50)", color: "#2563eb" },
-      { label: "Mean", color: "#0f766e", dashed: true },
-      { label: "10th–90th Percentile Band", color: "#93c5fd" },
+      { label: "Median (p50)", color: CB_CSS.blue },
+      { label: "Mean", color: CB_CSS.teal, dashed: true },
+      { label: "10th–90th Percentile Band", color: CB_CSS.sky },
     );
   } else {
     const seriesList =
@@ -914,14 +915,14 @@ export function renderWorldPhenotypeByAgeSvg(
         ? [
             {
               label: "Women",
-              color: "#db2777",
+              color: CB_CSS.magenta,
               pts: bins
                 .filter((b) => Number.isFinite(b.meanFemale))
                 .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanFemale) })),
             },
             {
               label: "Men",
-              color: "#2563eb",
+              color: CB_CSS.blue,
               pts: bins
                 .filter((b) => Number.isFinite(b.meanMale))
                 .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanMale) })),
@@ -931,14 +932,14 @@ export function renderWorldPhenotypeByAgeSvg(
           ? [
               {
                 label: "APOE ε4+",
-                color: "#dc2626",
+                color: CB_CSS.vermilion,
                 pts: bins
                   .filter((b) => Number.isFinite(b.meanE4Pos))
                   .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanE4Pos) })),
               },
               {
                 label: "APOE ε4-",
-                color: "#0f766e",
+                color: CB_CSS.teal,
                 pts: bins
                   .filter((b) => Number.isFinite(b.meanE4Neg))
                   .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanE4Neg) })),
@@ -947,14 +948,14 @@ export function renderWorldPhenotypeByAgeSvg(
           : [
               {
                 label: "Non-Demented",
-                color: "#16a34a",
+                color: CB_CSS.teal,
                 pts: bins
                   .filter((b) => Number.isFinite(b.meanNonDem))
                   .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanNonDem) })),
               },
               {
                 label: "Dementia",
-                color: "#dc2626",
+                color: CB_CSS.vermilion,
                 pts: bins
                   .filter((b) => Number.isFinite(b.meanDem))
                   .map((b) => ({ x: toX(b.ageMid), y: toY(b.meanDem) })),
@@ -1010,11 +1011,11 @@ export function renderWorldPrevalenceByAgeSvg(curves: WorldPopulationCurves): st
     readonly dashed: boolean;
     readonly read: (b: WorldPopulationCurves["bins"][number]) => number;
   }[] = [
-    { label: "Cognitively Unimpaired", color: "#16a34a", dashed: false, read: (b) => b.cuPct },
-    { label: "MCI", color: "#0ea5e9", dashed: false, read: (b) => b.mciPct },
-    { label: "Dementia", color: "#dc2626", dashed: false, read: (b) => b.demPct },
-    { label: "Amyloid+ (≥20 CL)", color: "#d97706", dashed: true, read: (b) => b.amyPosPct },
-    { label: "Tau+ (≥1.30 SUVR)", color: "#7c3aed", dashed: true, read: (b) => b.tauPosPct },
+    { label: "Cognitively Unimpaired", color: CB_CSS.teal, dashed: false, read: (b) => b.cuPct },
+    { label: "MCI", color: CB_CSS.sky, dashed: false, read: (b) => b.mciPct },
+    { label: "Dementia", color: CB_CSS.vermilion, dashed: false, read: (b) => b.demPct },
+    { label: "Amyloid+ (≥20 CL)", color: CB_CSS.amber, dashed: true, read: (b) => b.amyPosPct },
+    { label: "Tau+ (≥1.30 SUVR)", color: CB_CSS.purple, dashed: true, read: (b) => b.tauPosPct },
   ];
 
   const parts: string[] = [
@@ -1116,19 +1117,19 @@ export function renderWorldSurvivalSvg(curves: WorldPopulationCurves): string {
   const series = [
     {
       label: "All",
-      color: "#0f766e",
+      color: CB_CSS.teal,
       dashed: false,
       coords: pts.map((p) => ({ x: toX(p.age), y: toY(p.allPct) })),
     },
     {
       label: "Women",
-      color: "#db2777",
+      color: CB_CSS.magenta,
       dashed: true,
       coords: pts.map((p) => ({ x: toX(p.age), y: toY(p.femalePct) })),
     },
     {
       label: "Men",
-      color: "#2563eb",
+      color: CB_CSS.blue,
       dashed: true,
       coords: pts.map((p) => ({ x: toX(p.age), y: toY(p.malePct) })),
     },
@@ -1191,9 +1192,9 @@ export function renderCompactRealityChecksStripSvg(scorecard: RealityCheckScorec
     const t0 = toPlotX(0);
     const t1 = toPlotX(1);
     parts.push(
-      `<rect x="${fmtCoord(t0)}" y="${headerH}" width="${fmtCoord(t1 - t0)}" height="${rowsPerCol * rowH}" fill="var(--svg-band, #ecfdf5)" opacity="0.85" />`,
-      `<line x1="${fmtCoord(t0)}" y1="${headerH}" x2="${fmtCoord(t0)}" y2="${headerH + rowsPerCol * rowH}" stroke="#22c55e" stroke-dasharray="3 2" stroke-width="1" />`,
-      `<line x1="${fmtCoord(t1)}" y1="${headerH}" x2="${fmtCoord(t1)}" y2="${headerH + rowsPerCol * rowH}" stroke="#22c55e" stroke-dasharray="3 2" stroke-width="1" />`,
+      `<rect x="${fmtCoord(t0)}" y="${headerH}" width="${fmtCoord(t1 - t0)}" height="${rowsPerCol * rowH}" fill="var(--svg-band, #e3f5f0)" opacity="0.88" />`,
+      `<line x1="${fmtCoord(t0)}" y1="${headerH}" x2="${fmtCoord(t0)}" y2="${headerH + rowsPerCol * rowH}" stroke="${CB_CSS.teal}" stroke-dasharray="3 2" stroke-width="1" />`,
+      `<line x1="${fmtCoord(t1)}" y1="${headerH}" x2="${fmtCoord(t1)}" y2="${headerH + rowsPerCol * rowH}" stroke="${CB_CSS.teal}" stroke-dasharray="3 2" stroke-width="1" />`,
     );
 
     for (let r = 0; r < rowsPerCol; r++) {
@@ -1235,7 +1236,7 @@ export function renderCompactRealityChecksStripSvg(scorecard: RealityCheckScorec
 
   const ly = height - 9;
   parts.push(
-    `<text x="18" y="${ly}" font-family="system-ui, sans-serif" font-size="10" fill="var(--svg-muted, #64748b)">Shaded green = target interval [0..1] • Hollow diamond = empirical reference • Colored circle = simulated cohort</text>`,
+    `<text x="18" y="${ly}" font-family="system-ui, sans-serif" font-size="10" fill="var(--svg-muted, #64748b)">Shaded teal = target interval [0..1] • Hollow diamond = empirical reference • Colored circle = simulated cohort</text>`,
     "</svg>",
   );
   return parts.join("\n");
@@ -1284,11 +1285,11 @@ export function renderCohortCurveSvg(curveKey: CohortCurveKey, curveData: Cohort
   }
 
   parts.push(
-    `<polyline fill="none" stroke="#db2777" stroke-width="2.2" points="${buildPolyline(wPts)}" />`,
-    `<polyline fill="none" stroke="#2563eb" stroke-width="2.2" stroke-dasharray="5 3" points="${buildPolyline(mPts)}" />`,
-    `<line x1="${width - 155}" y1="18" x2="${width - 140}" y2="18" stroke="#db2777" stroke-width="2.2" />`,
+    `<polyline fill="none" stroke="${CB_CSS.magenta}" stroke-width="2.2" points="${buildPolyline(wPts)}" />`,
+    `<polyline fill="none" stroke="${CB_CSS.blue}" stroke-width="2.2" stroke-dasharray="5 3" points="${buildPolyline(mPts)}" />`,
+    `<line x1="${width - 155}" y1="18" x2="${width - 140}" y2="18" stroke="${CB_CSS.magenta}" stroke-width="2.2" />`,
     `<text x="${width - 135}" y="22" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Women</text>`,
-    `<line x1="${width - 82}" y1="18" x2="${width - 67}" y2="18" stroke="#2563eb" stroke-width="2.2" stroke-dasharray="4 2" />`,
+    `<line x1="${width - 82}" y1="18" x2="${width - 67}" y2="18" stroke="${CB_CSS.blue}" stroke-width="2.2" stroke-dasharray="4 2" />`,
     `<text x="${width - 62}" y="22" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Men</text>`,
     "</svg>",
   );
@@ -1314,23 +1315,27 @@ function analysisPointColor(
 ): string {
   switch (color) {
     case "none":
-      return "#2563eb";
+      return CB_CSS.blue;
     case "sex":
-      return pt.sex === "female" ? "#db2777" : "#2563eb";
+      return pt.sex === "female" ? CB_CSS.magenta : CB_CSS.blue;
     case "e4":
-      return pt.apoeE4 >= 2 ? "#dc2626" : pt.apoeE4 === 1 ? "#ea580c" : "#2563eb";
+      return pt.apoeE4 >= 2 ? CB_CSS.vermilion : pt.apoeE4 === 1 ? CB_CSS.amber : CB_CSS.blue;
     case "dem":
-      return pt.stage === "Dementia" ? "#dc2626" : pt.stage === "MCI" ? "#d97706" : "#059669";
+      return pt.stage === "Dementia"
+        ? CB_CSS.vermilion
+        : pt.stage === "MCI"
+          ? CB_CSS.amber
+          : CB_CSS.teal;
     case "bio":
       switch (pt.bioGroup) {
         case "A-T-":
-          return "#16a34a";
+          return CB_CSS.teal;
         case "A+T-":
-          return "#d97706";
+          return CB_CSS.amber;
         case "A-T+":
-          return "#7c3aed";
+          return CB_CSS.purple;
         case "A+T+":
-          return "#dc2626";
+          return CB_CSS.vermilion;
       }
       break;
     case "age":
@@ -1339,12 +1344,12 @@ function analysisPointColor(
       const val = color === "age" ? pt.age : color === "ses" ? pt.ses : pt.mem;
       const span = Math.max(1e-6, contMax - contMin);
       const t = Math.max(0, Math.min(1, (val - contMin) / span));
-      if (t < 0.35) return "#2563eb";
-      if (t < 0.7) return "#d97706";
-      return "#dc2626";
+      if (t < 0.35) return CB_CSS.blue;
+      if (t < 0.7) return CB_CSS.amber;
+      return CB_CSS.vermilion;
     }
   }
-  return "#2563eb";
+  return CB_CSS.blue;
 }
 
 export function renderAnalysisScatterSvg(
@@ -1498,13 +1503,13 @@ export function renderAnalysisScatterSvg(
           .map((tp) => `${fmtCoord(toX(tp.age))},${fmtCoord(toY(tp.meanY))}`)
           .join(" ");
         parts.push(
-          `<polyline fill="none" stroke="#15803d" stroke-width="2.2" stroke-dasharray="5,3" points="${polyPts}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.2" stroke-dasharray="5,3" points="${polyPts}" />`,
         );
       } else if (!isAgeMode && a.populationFit && !useAdjusted) {
         const y0 = a.populationFit.intercept + a.populationFit.slope * xMin;
         const y1 = a.populationFit.intercept + a.populationFit.slope * xMax;
         parts.push(
-          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
         );
       }
     }
@@ -1524,34 +1529,34 @@ export function renderAnalysisScatterSvg(
   const legendItems: { label: string; color: string }[] =
     colorMode === "sex"
       ? [
-          { label: "Female", color: "#db2777" },
-          { label: "Male", color: "#2563eb" },
+          { label: "Female", color: CB_CSS.magenta },
+          { label: "Male", color: CB_CSS.blue },
         ]
       : colorMode === "e4"
         ? [
-            { label: "ε4− (0)", color: "#2563eb" },
-            { label: "ε4 het (1)", color: "#ea580c" },
-            { label: "ε4/ε4 (2)", color: "#dc2626" },
+            { label: "ε4− (0)", color: CB_CSS.blue },
+            { label: "ε4 het (1)", color: CB_CSS.amber },
+            { label: "ε4/ε4 (2)", color: CB_CSS.vermilion },
           ]
         : colorMode === "dem"
           ? [
-              { label: "CU", color: "#059669" },
-              { label: "MCI", color: "#d97706" },
-              { label: "Dementia", color: "#dc2626" },
+              { label: "CU", color: CB_CSS.teal },
+              { label: "MCI", color: CB_CSS.amber },
+              { label: "Dementia", color: CB_CSS.vermilion },
             ]
           : colorMode === "none"
-            ? [{ label: "Participant", color: "#2563eb" }]
+            ? [{ label: "Participant", color: CB_CSS.blue }]
             : colorMode === "age" || colorMode === "ses" || colorMode === "mem"
               ? [
-                  { label: `Low ${colorMode}`, color: "#2563eb" },
-                  { label: `Mid ${colorMode}`, color: "#d97706" },
-                  { label: `High ${colorMode}`, color: "#dc2626" },
+                  { label: `Low ${colorMode}`, color: CB_CSS.blue },
+                  { label: `Mid ${colorMode}`, color: CB_CSS.amber },
+                  { label: `High ${colorMode}`, color: CB_CSS.vermilion },
                 ]
               : [
-                  { label: "A-T-", color: "#16a34a" },
-                  { label: "A+T-", color: "#d97706" },
-                  { label: "A-T+", color: "#7c3aed" },
-                  { label: "A+T+", color: "#dc2626" },
+                  { label: "A-T-", color: CB_CSS.teal },
+                  { label: "A+T-", color: CB_CSS.amber },
+                  { label: "A-T+", color: CB_CSS.purple },
+                  { label: "A+T+", color: CB_CSS.vermilion },
                 ];
 
   const ly = height - 14;
@@ -1566,7 +1571,7 @@ export function renderAnalysisScatterSvg(
   }
   if (showTruth) {
     parts.push(
-      `<line x1="480" y1="${ly - 3}" x2="500" y2="${ly - 3}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+      `<line x1="480" y1="${ly - 3}" x2="500" y2="${ly - 3}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
       `<text x="506" y="${ly}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Population truth</text>`,
     );
   }
@@ -1604,7 +1609,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Global cognition (g)",
     unit: "SD",
     digits: 2,
-    color: "#1d4ed8",
+    color: CB_TRACK_COLORS.globalCog,
     dash: "",
     up: -1,
     log: false,
@@ -1616,7 +1621,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Episodic memory",
     unit: "SD",
     digits: 2,
-    color: "#0284c7",
+    color: CB_TRACK_COLORS.mem,
     dash: "6,3",
     up: -1,
     log: false,
@@ -1628,7 +1633,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Semantic memory",
     unit: "SD",
     digits: 2,
-    color: "#0ea5e9",
+    color: CB_TRACK_COLORS.sem,
     dash: "2,3",
     up: -1,
     log: false,
@@ -1640,7 +1645,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Processing speed",
     unit: "SD",
     digits: 2,
-    color: "#3b82f6",
+    color: CB_TRACK_COLORS.spd,
     dash: "8,3,2,3",
     up: -1,
     log: false,
@@ -1652,7 +1657,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Executive function",
     unit: "SD",
     digits: 2,
-    color: "#6366f1",
+    color: CB_TRACK_COLORS.exe,
     dash: "4,2",
     up: -1,
     log: false,
@@ -1664,7 +1669,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Motivation",
     unit: "SD",
     digits: 2,
-    color: "#8b5cf6",
+    color: CB_TRACK_COLORS.mot,
     dash: "1,3",
     up: -1,
     log: false,
@@ -1676,7 +1681,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "MMSE",
     unit: "pts",
     digits: 0,
-    color: "#0d9488",
+    color: CB_TRACK_COLORS.mmse,
     dash: "",
     up: -1,
     log: false,
@@ -1688,7 +1693,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "CDR Sum of Boxes",
     unit: "pts",
     digits: 1,
-    color: "#e11d48",
+    color: CB_TRACK_COLORS.cdr,
     dash: "6,3",
     up: 1,
     log: false,
@@ -1700,7 +1705,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Hippocampal volume",
     unit: "mL",
     digits: 2,
-    color: "#15803d",
+    color: CB_TRACK_COLORS.hip,
     dash: "",
     up: -1,
     log: false,
@@ -1712,7 +1717,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Whole brain volume",
     unit: "mL",
     digits: 0,
-    color: "#059669",
+    color: CB_TRACK_COLORS.wba,
     dash: "6,3",
     up: -1,
     log: false,
@@ -1724,7 +1729,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Cortical thickness",
     unit: "mm",
     digits: 2,
-    color: "#10b981",
+    color: CB_TRACK_COLORS.ctx,
     dash: "2,3",
     up: -1,
     log: false,
@@ -1736,7 +1741,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Amyloid PET",
     unit: "CL",
     digits: 0,
-    color: "#d97706",
+    color: CB_TRACK_COLORS.amy,
     dash: "",
     up: 1,
     log: false,
@@ -1748,7 +1753,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Plasma pTau217",
     unit: "pg/mL",
     digits: 2,
-    color: "#ea580c",
+    color: CB_TRACK_COLORS.ptau,
     dash: "6,3",
     up: 1,
     log: true,
@@ -1760,7 +1765,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Tau PET",
     unit: "SUVR",
     digits: 2,
-    color: "#dc2626",
+    color: CB_TRACK_COLORS.tau,
     dash: "2,3",
     up: 1,
     log: false,
@@ -1772,7 +1777,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "WMH",
     unit: "mL",
     digits: 1,
-    color: "#9333ea",
+    color: CB_TRACK_COLORS.wmh,
     dash: "8,3,2,3",
     up: 1,
     log: true,
@@ -1784,7 +1789,7 @@ export const LIFE_DETAIL_TRACKS: readonly LifeDetailTrackMeta[] = [
     label: "Total intracranial vol.",
     unit: "mL",
     digits: 0,
-    color: "#64748b",
+    color: CB_TRACK_COLORS.tiv,
     dash: "1,3",
     up: -1,
     log: false,

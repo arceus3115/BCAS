@@ -1,4 +1,5 @@
 import { MEASUREMENT_PHENOTYPE_SPECS, type PhenotypeId } from "@bcas/core";
+import { CB_CSS } from "./palette.ts";
 import type { RunPipelinePayload } from "./protocol.ts";
 
 function escXml(raw: string): string {
@@ -182,7 +183,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     for (const p of pts) {
       if (!p.trueEligible || p.measEligible) continue;
       parts.push(
-        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.8" fill="#10b981" opacity="0.78" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Missed (FN)" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.8" fill="${CB_CSS.teal}" opacity="0.82" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Missed (FN)" />`,
       );
     }
   }
@@ -202,11 +203,11 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     const tag = isFp ? "Selected (FP)" : "Selected";
     if (isFp) {
       parts.push(
-        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="4.3" fill="var(--svg-surface, #ffffff)" stroke="#dc2626" stroke-width="1.8" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="4.3" fill="var(--svg-surface, #ffffff)" stroke="${CB_CSS.vermilion}" stroke-width="1.9" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
       );
     } else {
       parts.push(
-        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="3.8" fill="var(--accent, #1d4ed8)" stroke="var(--svg-surface, #ffffff)" stroke-width="0.9" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="3.8" fill="${CB_CSS.blue}" stroke="var(--svg-surface, #ffffff)" stroke-width="0.9" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
       );
     }
   }
@@ -229,7 +230,7 @@ export function renderMeasurementScatterSvg(pipeline: RunPipelinePayload): strin
   const ph = height - pad.t - pad.b;
 
   if (pts.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Measured vs true scatter"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">No selected participants to measure.</text></svg>`;
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Measured vs true scatter"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">No selected participants to measure.</text></svg>`;
   }
 
   let lo = Number.POSITIVE_INFINITY;
@@ -253,7 +254,7 @@ export function renderMeasurementScatterSvg(pipeline: RunPipelinePayload): strin
   const slopeTxt = m.fitSlope !== null ? `slope=${m.fitSlope.toFixed(2)}` : "";
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escXml(`${meta.label}: measured against true`)}">`,
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label}: measured against true`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label}: Measured vs. True (${rTxt}, ${slopeTxt})`)}</text>`,
   ];
@@ -286,7 +287,7 @@ export function renderMeasurementScatterSvg(pipeline: RunPipelinePayload): strin
 
   for (const p of pts) {
     parts.push(
-      `<circle cx="${fmtC(toX(p.trueVal))}" cy="${fmtC(toY(p.measVal))}" r="2.8" fill="var(--accent, #2563eb)" opacity="0.58" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.measVal.toFixed(meta.digits)}" data-true="${p.trueVal.toFixed(meta.digits)}" />`,
+      `<circle cx="${fmtC(toX(p.trueVal))}" cy="${fmtC(toY(p.measVal))}" r="2.8" fill="${CB_CSS.blue}" opacity="0.58" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.measVal.toFixed(meta.digits)}" data-true="${p.trueVal.toFixed(meta.digits)}" />`,
     );
   }
 
@@ -310,16 +311,16 @@ export function renderPracticeCurvesSvg(pipeline: RunPipelinePayload): string {
   const ph = height - pad.t - pad.b;
 
   if (pc.cap <= 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Practice effect curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Effect`)}</text><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Practice gain = 0 (biomedical/inactive for this phenotype).</text></svg>`;
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Practice effect curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Effect`)}</text><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Practice gain = 0 (biomedical/inactive for this phenotype).</text></svg>`;
   }
 
   const yTop = Math.max(pc.cap * 1.12, 0.05);
   const xTo = (testNum: number): number => pad.l + ((testNum - 1) / 7) * pw;
   const yTo = (val: number): number => pad.t + (1 - val / yTop) * ph;
 
-  const colors = ["#dc2626", "#d97706", "#2563eb", "#059669"];
+  const colors = [CB_CSS.vermilion, CB_CSS.amber, CB_CSS.blue, CB_CSS.teal];
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escXml(`${pc.label} 4-cadence practice effect curve across Tests 1 to 8`)}">`,
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${pc.label} 4-cadence practice effect curve across Tests 1 to 8`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Saturation (h=${pc.halfLife.toFixed(1)}y)`)}</text>`,
   ];
@@ -383,7 +384,7 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
   const ph = height - pad.t - pad.b;
 
   if (curve.length < 2) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Attrition and retention curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Need at least 2 follow-up visits for retention curve.</text></svg>`;
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Attrition and retention curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Need at least 2 follow-up visits for retention curve.</text></svg>`;
   }
 
   const maxYrs = Math.max(0.5, curve[curve.length - 1]?.years ?? 1);
@@ -391,7 +392,7 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
   const toY = (pct: number): number => pad.t + (1 - Math.max(0, Math.min(100, pct)) / 100) * ph;
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Participant retention across follow-up visits">`,
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Participant retention across follow-up visits">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">Retention &amp; Attrition Across Visits</text>`,
   ];
@@ -418,20 +419,20 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
 
   parts.push(
     `<polyline fill="none" stroke="var(--svg-muted, #64748b)" stroke-width="1.8" stroke-dasharray="4,3" points="${poly((p) => p.alivePct)}" />`,
-    `<polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="${poly((p) => p.inStudyPct)}" />`,
-    `<polyline fill="none" stroke="#059669" stroke-width="2.3" points="${poly((p) => p.seenPct)}" />`,
+    `<polyline fill="none" stroke="${CB_CSS.blue}" stroke-width="2.1" points="${poly((p) => p.inStudyPct)}" />`,
+    `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.3" points="${poly((p) => p.seenPct)}" />`,
   );
 
   if (gap !== null && Number.isFinite(gap)) {
     parts.push(
-      `<text x="${pad.l + 8}" y="${pad.t + ph - 8}" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#dc2626">${escXml(`Dropout slope gap: ${gap >= 0 ? "+" : ""}${gap.toFixed(3)}/yr faster decline`)}</text>`,
+      `<text x="${pad.l + 8}" y="${pad.t + ph - 8}" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="${CB_CSS.vermilion}">${escXml(`Dropout slope gap: ${gap >= 0 ? "+" : ""}${gap.toFixed(3)}/yr faster decline`)}</text>`,
     );
   }
 
   parts.push(
     `<line x1="${pad.l}" y1="${height - 14}" x2="${pad.l + 16}" y2="${height - 14}" stroke="var(--svg-muted, #64748b)" stroke-width="1.8" stroke-dasharray="4,3" /><text x="${pad.l + 20}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-text, #0f172a)">% Alive</text>`,
-    `<line x1="${pad.l + 90}" y1="${height - 14}" x2="${pad.l + 106}" y2="${height - 14}" stroke="#2563eb" stroke-width="2.1" /><text x="${pad.l + 110}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-text, #0f172a)">% In study</text>`,
-    `<line x1="${pad.l + 195}" y1="${height - 14}" x2="${pad.l + 211}" y2="${height - 14}" stroke="#059669" stroke-width="2.3" /><text x="${pad.l + 215}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-text, #0f172a)">% Seen</text>`,
+    `<line x1="${pad.l + 90}" y1="${height - 14}" x2="${pad.l + 106}" y2="${height - 14}" stroke="${CB_CSS.blue}" stroke-width="2.1" /><text x="${pad.l + 110}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-text, #0f172a)">% In study</text>`,
+    `<line x1="${pad.l + 195}" y1="${height - 14}" x2="${pad.l + 211}" y2="${height - 14}" stroke="${CB_CSS.teal}" stroke-width="2.3" /><text x="${pad.l + 215}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="9.5" fill="var(--svg-text, #0f172a)">% Seen</text>`,
     "</svg>",
   );
   return parts.join("\n");
@@ -530,15 +531,15 @@ export function renderAnalysisSplitBarsSvg(
   const baselineY = yMin <= 0 && yMax >= 0 ? toY(0) : pad.t + ph;
   const bandCenters = [pad.l + pw * 0.27, pad.l + pw * 0.73];
   const barW = 92;
-  const barColors = ["#2563eb", "#dc2626"];
+  const barColors = [CB_CSS.blue, CB_CSS.vermilion];
 
   [g0, g1].forEach((grp, bi) => {
     const cxBand = bandCenters[bi] ?? pad.l + pw * 0.5;
     if (showTruth && grp.meanAllAliveTrue !== null) {
       const ty = toY(grp.meanAllAliveTrue);
       parts.push(
-        `<line x1="${fmtC(cxBand - 125)}" y1="${fmtC(ty)}" x2="${fmtC(cxBand + 125)}" y2="${fmtC(ty)}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
-        `<text x="${fmtC(cxBand + 125)}" y="${fmtC(ty - 4)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#15803d">${escXml(`Truth ${grp.meanAllAliveTrue.toFixed(meta.digits)}`)}</text>`,
+        `<line x1="${fmtC(cxBand - 125)}" y1="${fmtC(ty)}" x2="${fmtC(cxBand + 125)}" y2="${fmtC(ty)}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
+        `<text x="${fmtC(cxBand + 125)}" y="${fmtC(ty - 4)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="${CB_CSS.teal}">${escXml(`Truth ${grp.meanAllAliveTrue.toFixed(meta.digits)}`)}</text>`,
       );
     }
 
@@ -597,9 +598,9 @@ export function renderAnalysisSplitBarsSvg(
   // Interaction badge & legend
   const badgeX = width - 210;
   parts.push(
-    `<rect x="${badgeX}" y="14" width="184" height="24" rx="12" fill="color-mix(in srgb, #2563eb 10%, transparent)" stroke="#2563eb" stroke-width="1" />`,
-    `<text x="${badgeX + 92}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">${escXml(pText)}</text>`,
-    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+    `<rect x="${badgeX}" y="14" width="184" height="24" rx="12" fill="var(--accent-soft, #dcebfd)" stroke="${CB_CSS.blue}" stroke-width="1" />`,
+    `<text x="${badgeX + 92}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="${CB_CSS.blue}">${escXml(pText)}</text>`,
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
     `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">All-alive age-band truth mean ± 95% CI bars &amp; sample jitter</text>`,
     "</svg>",
   );
@@ -701,7 +702,7 @@ export function renderFollowupCoursesSvg(
     }
     if (pts.length >= 2) {
       parts.push(
-        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-slope-meas="${c.slopeMeas !== null ? c.slopeMeas.toFixed(4) : "N/A"}" data-slope-true="${c.slopeTrueAll !== null ? c.slopeTrueAll.toFixed(4) : "N/A"}" fill="none" stroke="${c.dropped ? "#dc2626" : "#64748b"}" stroke-width="1.05" opacity="${c.dropped ? "0.28" : "0.22"}" points="${pts.join(" ")}" />`,
+        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-slope-meas="${c.slopeMeas !== null ? c.slopeMeas.toFixed(4) : "N/A"}" data-slope-true="${c.slopeTrueAll !== null ? c.slopeTrueAll.toFixed(4) : "N/A"}" fill="none" stroke="${c.dropped ? CB_CSS.vermilion : CB_CSS.slate}" stroke-width="1.05" opacity="${c.dropped ? "0.32" : "0.22"}" points="${pts.join(" ")}" />`,
       );
     } else if (pts.length === 1 && pts[0]) {
       const [cx, cy] = pts[0].split(",");
@@ -728,12 +729,12 @@ export function renderFollowupCoursesSvg(
         }
         if (showTruth && truePts.length >= 2) {
           parts.push(
-            `<polyline fill="none" stroke="#15803d" stroke-width="1.8" stroke-dasharray="4,3" opacity="0.8" points="${truePts.join(" ")}" />`,
+            `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="1.9" stroke-dasharray="4,3" opacity="0.88" points="${truePts.join(" ")}" />`,
           );
         }
         if (measPts.length >= 2) {
           parts.push(
-            `<polyline fill="none" stroke="#dc2626" stroke-width="2.3" points="${measPts.join(" ")}" />`,
+            `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.3" points="${measPts.join(" ")}" />`,
           );
         }
       }
@@ -749,12 +750,12 @@ export function renderFollowupCoursesSvg(
       }
       if (showTruth && truePts.length >= 2) {
         parts.push(
-          `<polyline fill="none" stroke="#15803d" stroke-width="2.4" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.4" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
         );
       }
       if (measPts.length >= 2) {
         parts.push(
-          `<polyline fill="none" stroke="#dc2626" stroke-width="2.8" points="${measPts.join(" ")}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.8" points="${measPts.join(" ")}" />`,
         );
       }
     }
@@ -773,15 +774,15 @@ export function renderFollowupCoursesSvg(
       .join(" ");
     if (csPts.length > 0) {
       parts.push(
-        `<polyline fill="none" stroke="#0f766e" stroke-width="2" stroke-dasharray="2,3" points="${csPts}" />`,
+        `<polyline fill="none" stroke="${CB_CSS.blue}" stroke-width="2" stroke-dasharray="2,3" points="${csPts}" />`,
       );
     }
   }
 
   parts.push(
-    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#dc2626" stroke-width="2.5" />`,
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="${CB_CSS.vermilion}" stroke-width="2.5" />`,
     `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">${timeMode === "age" ? "5-yr entry-age mean observed" : "Mean observed"}</text>`,
-    `<line x1="${pad.l + 225}" y1="${height - 12}" x2="${pad.l + 243}" y2="${height - 12}" stroke="#15803d" stroke-width="2.1" stroke-dasharray="5,3" />`,
+    `<line x1="${pad.l + 225}" y1="${height - 12}" x2="${pad.l + 243}" y2="${height - 12}" stroke="${CB_CSS.teal}" stroke-width="2.1" stroke-dasharray="5,3" />`,
     `<text x="${pad.l + 249}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">True all-alive cohort</text>`,
     `<text x="${width - 26}" y="${height - 8}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="var(--svg-muted, #64748b)">Click any participant trace to inspect full life</text>`,
     "</svg>",
@@ -864,28 +865,28 @@ export function renderFollowupSlopesSvg(
 
   for (const p of pts) {
     parts.push(
-      `<circle class="study-dot" data-person-id="${p.pid}" data-age="${p.age.toFixed(1)}" data-x-val="${p.x.toFixed(2)}" data-y-val="${p.y.toFixed(4)}" cx="${fmtC(toX(p.x))}" cy="${fmtC(toY(p.y))}" r="3.1" fill="${p.dropped ? "#dc2626" : "#2563eb"}" opacity="0.65" />`,
+      `<circle class="study-dot" data-person-id="${p.pid}" data-age="${p.age.toFixed(1)}" data-x-val="${p.x.toFixed(2)}" data-y-val="${p.y.toFixed(4)}" cx="${fmtC(toX(p.x))}" cy="${fmtC(toY(p.y))}" r="3.1" fill="${p.dropped ? CB_CSS.vermilion : CB_CSS.blue}" opacity="0.68" />`,
     );
   }
 
   if (showTruth && Number.isFinite(f.meanTrueAllAliveSlope)) {
     const ty = toY(Math.max(yMin, Math.min(yMax, f.meanTrueAllAliveSlope)));
     parts.push(
-      `<line x1="${pad.l}" y1="${fmtC(ty)}" x2="${pad.l + pw}" y2="${fmtC(ty)}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+      `<line x1="${pad.l}" y1="${fmtC(ty)}" x2="${pad.l + pw}" y2="${fmtC(ty)}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
     );
   }
   if (showFit && fit) {
     const y0 = fit.intercept + fit.slope * xMin;
     const y1 = fit.intercept + fit.slope * xMax;
     parts.push(
-      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="#dc2626" stroke-width="2.1" />`,
+      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="${CB_CSS.vermilion}" stroke-width="2.1" />`,
     );
   }
 
   parts.push(
-    `<circle cx="${pad.l + 6}" cy="${height - 14}" r="4" fill="#2563eb" /><text x="${pad.l + 15}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Completed</text>`,
-    `<circle cx="${pad.l + 100}" cy="${height - 14}" r="4" fill="#dc2626" /><text x="${pad.l + 109}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Dropped out</text>`,
-    `<line x1="${pad.l + 205}" y1="${height - 14}" x2="${pad.l + 225}" y2="${height - 14}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" /><text x="${pad.l + 231}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">True all-alive mean slope</text>`,
+    `<circle cx="${pad.l + 6}" cy="${height - 14}" r="4" fill="${CB_CSS.blue}" /><text x="${pad.l + 15}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Completed</text>`,
+    `<circle cx="${pad.l + 100}" cy="${height - 14}" r="4" fill="${CB_CSS.vermilion}" /><text x="${pad.l + 109}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Dropped out</text>`,
+    `<line x1="${pad.l + 205}" y1="${height - 14}" x2="${pad.l + 225}" y2="${height - 14}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" /><text x="${pad.l + 231}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">True all-alive mean slope</text>`,
     "</svg>",
   );
   return parts.join("\n");
@@ -987,7 +988,7 @@ export function renderInterventionCoursesSvg(
     if (pts.length >= 2) {
       const sl = showMeas ? c.slopeObs : c.slopeTrue;
       parts.push(
-        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-tag="${c.arm === "treated" ? "Treated" : "Control"}" data-slope-meas="${sl !== null ? sl.toFixed(4) : "N/A"}" data-slope-true="${c.cfSlopeTrue !== null ? c.cfSlopeTrue.toFixed(4) : "N/A"}" fill="none" stroke="${c.arm === "treated" ? "#2563eb" : "#64748b"}" stroke-width="1" opacity="0.22" points="${pts.join(" ")}" />`,
+        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-tag="${c.arm === "treated" ? "Treated" : "Control"}" data-slope-meas="${sl !== null ? sl.toFixed(4) : "N/A"}" data-slope-true="${c.cfSlopeTrue !== null ? c.cfSlopeTrue.toFixed(4) : "N/A"}" fill="none" stroke="${c.arm === "treated" ? CB_CSS.blue : CB_CSS.slate}" stroke-width="1" opacity="0.22" points="${pts.join(" ")}" />`,
       );
     }
   }
@@ -1000,21 +1001,21 @@ export function renderInterventionCoursesSvg(
 
   if (showCf) {
     parts.push(
-      `<polyline fill="none" stroke="#15803d" stroke-width="2.6" stroke-dasharray="6,4" points="${lineOf(meanCfPts)}" />`,
+      `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.6" stroke-dasharray="6,4" points="${lineOf(meanCfPts)}" />`,
     );
   }
   parts.push(
-    `<polyline fill="none" stroke="#475569" stroke-width="2.8" points="${lineOf(meanCtPts)}" />`,
-    `<polyline fill="none" stroke="#2563eb" stroke-width="3.2" points="${lineOf(meanTrPts)}" />`,
+    `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.8" points="${lineOf(meanCtPts)}" />`,
+    `<polyline fill="none" stroke="${CB_CSS.blue}" stroke-width="3.2" points="${lineOf(meanTrPts)}" />`,
   );
 
   parts.push(
-    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#2563eb" stroke-width="3" />`,
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="${CB_CSS.blue}" stroke-width="3" />`,
     `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-text, #0f172a)">Treated mean</text>`,
-    `<line x1="${pad.l + 135}" y1="${height - 12}" x2="${pad.l + 153}" y2="${height - 12}" stroke="#475569" stroke-width="2.8" />`,
+    `<line x1="${pad.l + 135}" y1="${height - 12}" x2="${pad.l + 153}" y2="${height - 12}" stroke="${CB_CSS.vermilion}" stroke-width="2.8" />`,
     `<text x="${pad.l + 159}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-text, #0f172a)">Control mean</text>`,
-    `<line x1="${pad.l + 270}" y1="${height - 12}" x2="${pad.l + 288}" y2="${height - 12}" stroke="#15803d" stroke-width="2.5" stroke-dasharray="6,4" />`,
-    `<text x="${pad.l + 294}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="#15803d">Counterfactual (untreated truth for treated arm)</text>`,
+    `<line x1="${pad.l + 270}" y1="${height - 12}" x2="${pad.l + 288}" y2="${height - 12}" stroke="${CB_CSS.teal}" stroke-width="2.5" stroke-dasharray="6,4" />`,
+    `<text x="${pad.l + 294}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="${CB_CSS.teal}">Counterfactual (untreated truth for treated arm)</text>`,
     "</svg>",
   );
   return parts.join("\n");
@@ -1084,14 +1085,14 @@ export function renderInterventionSlopesBarSvg(
       label: `Treated (n=${trStat.n})`,
       stat: trStat,
       cx: pad.l + pw * 0.34,
-      color: "#2563eb",
+      color: CB_CSS.blue,
       showCfHere: showCf,
     },
     {
       label: `Control (n=${ctStat.n})`,
       stat: ctStat,
       cx: pad.l + pw * 0.66,
-      color: "#64748b",
+      color: CB_CSS.vermilion,
       showCfHere: false,
     },
   ];
@@ -1131,8 +1132,8 @@ export function renderInterventionSlopesBarSvg(
     if (arm.showCfHere && cfStat.meanSlope !== null && Number.isFinite(cfStat.meanSlope)) {
       const cfy = toY(cfStat.meanSlope);
       parts.push(
-        `<line x1="${fmtC(arm.cx - barW * 0.62)}" y1="${fmtC(cfy)}" x2="${fmtC(arm.cx + barW * 0.62)}" y2="${fmtC(cfy)}" stroke="#15803d" stroke-width="2.6" stroke-dasharray="6,3" />`,
-        `<text x="${fmtC(arm.cx - barW * 0.65)}" y="${fmtC(cfy + 3)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#15803d">${escXml(`CF ${cfStat.meanSlope.toFixed(4)}/yr`)}</text>`,
+        `<line x1="${fmtC(arm.cx - barW * 0.62)}" y1="${fmtC(cfy)}" x2="${fmtC(arm.cx + barW * 0.62)}" y2="${fmtC(cfy)}" stroke="${CB_CSS.teal}" stroke-width="2.6" stroke-dasharray="6,3" />`,
+        `<text x="${fmtC(arm.cx - barW * 0.65)}" y="${fmtC(cfy + 3)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="${CB_CSS.teal}">${escXml(`CF ${cfStat.meanSlope.toFixed(4)}/yr`)}</text>`,
       );
     }
     parts.push(
@@ -1141,8 +1142,8 @@ export function renderInterventionSlopesBarSvg(
   }
 
   parts.push(
-    `<rect x="${width - 210}" y="14" width="184" height="24" rx="12" fill="color-mix(in srgb, #2563eb 10%, transparent)" stroke="#2563eb" stroke-width="1" />`,
-    `<text x="${width - 118}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">${escXml(pTxt)}</text>`,
+    `<rect x="${width - 210}" y="14" width="184" height="24" rx="12" fill="var(--accent-soft, #dcebfd)" stroke="${CB_CSS.blue}" stroke-width="1" />`,
+    `<text x="${width - 118}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="${CB_CSS.blue}">${escXml(pTxt)}</text>`,
     "</svg>",
   );
   return parts.join("\n");

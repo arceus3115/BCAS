@@ -1,3 +1,4 @@
+import { CB_CSS } from "./palette.ts";
 import type {
   AggregateCausalPayload,
   AggregateChainId,
@@ -419,7 +420,7 @@ export function mountAggregateCausalDial(
     btn.setAttribute("aria-pressed", String(phenoSet.has(pk)));
     const sw = document.createElement("span");
     sw.className = "agg-chip-swatch";
-    sw.style.borderTopColor = tr?.color ?? "#2563eb";
+    sw.style.borderTopColor = tr?.color ?? CB_CSS.blue;
     if (tr?.dash) sw.style.borderTopStyle = "dashed";
     btn.append(sw, document.createTextNode(tr?.label ?? pk));
     btn.addEventListener("click", () => options.onTogglePheno(pk));
