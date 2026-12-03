@@ -648,31 +648,126 @@
                 </p>
               </div>
               <div class="btn-group">
+                <button type="button" id="btn-interv-rerand" class="btn btn-compact">Randomize again</button>
                 <button type="button" id="btn-run-interv" class="btn btn-primary btn-compact">Run Trial</button>
                 <button type="button" id="btn-interv-export" class="btn btn-secondary btn-compact">Export CSVs</button>
               </div>
             </div>
+            <div class="toolbar-row compact-toolbar">
+              <div class="field-inline">
+                <label for="interv-quick-strat">Trial population</label>
+                <select id="interv-quick-strat"></select>
+              </div>
+              <button type="button" id="btn-interv-reselect" class="btn btn-compact">New sample</button>
+              <button type="button" id="btn-interv-edit-select" class="btn btn-compact">Edit criteria &rarr;</button>
+              <div class="field-inline">
+                <label for="interv-quick-view">Plot</label>
+                <select id="interv-quick-view">
+                  <option value="traj">Courses (&Delta; from entry)</option>
+                  <option value="chg">Change per year (/yr)</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-kind">Acts on</label>
+                <select id="interv-quick-kind"></select>
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-x">Effect <span id="interv-quick-x-val" class="mono-val">30%</span></label>
+                <input type="range" id="interv-quick-x" min="0" max="100" step="5" value="30">
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-share">Treated share</label>
+                <select id="interv-quick-share">
+                  <option value="33">33%</option>
+                  <option value="50">50%</option>
+                  <option value="67">67%</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-y">Outcome</label>
+                <select id="interv-quick-y"></select>
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-yrs">Duration</label>
+                <select id="interv-quick-yrs">
+                  <option value="3">3 yrs</option>
+                  <option value="6">6 yrs</option>
+                  <option value="10">10 yrs</option>
+                  <option value="15">15 yrs</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="interv-quick-step">Cadence</label>
+                <select id="interv-quick-step">
+                  <option value="6">Every 6 mo</option>
+                  <option value="12">Annual (12 mo)</option>
+                  <option value="24">Every 24 mo</option>
+                </select>
+              </div>
+              <label class="edited-toggle"><input type="checkbox" id="interv-quick-meas"><span>Measured</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="interv-quick-prac"><span>Practice</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="interv-quick-cf"><span>Counterfactual</span></label>
+            </div>
             <div id="interv-kpi-grid" class="kpi-grid"></div>
-            <figure class="chart-figure">
+            <div id="interv-plain-english" class="callout-banner" hidden></div>
+            <figure class="chart-figure interactive-chart-card">
               <div id="interv-svg-host" class="svg-host">
                 <p class="placeholder-note">Run Study to simulate the randomized clinical trial.</p>
               </div>
+              <div id="interv-hover-tip" class="spag-tip" hidden></div>
               <figcaption>
-                Observed and true arm courses compared against the counterfactual untreated trajectory of treated participants.
+                Treated vs. Control courses compared against paired Counterfactual truth &bull; Click any participant course to inspect Life in Detail.
               </figcaption>
             </figure>
-            <section aria-labelledby="interv-table-caption" class="table-wrapper">
-              <table id="interv-table">
-                <caption id="interv-table-caption">Clinical Trial Results &amp; Counterfactual Truth</caption>
+            <div id="interv-inline-life" class="inline-life-drawer" hidden></div>
+            <figure class="chart-figure">
+              <div id="interv-summary-svg-host" class="svg-host">
+                <p class="placeholder-note">Run Study to inspect arm &amp; counterfactual slope bars.</p>
+              </div>
+            </figure>
+            <div class="split-grid-2col">
+              <section aria-labelledby="interv-arm-caption" class="table-wrapper">
+                <table id="interv-arm-table">
+                  <caption id="interv-arm-caption">Arm Summary (Slopes &amp; Final Change)</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Arm</th>
+                      <th scope="col">Mean Slope (95% CI)</th>
+                      <th scope="col">Final &Delta; (95% CI)</th>
+                      <th scope="col">Seen at Final</th>
+                    </tr>
+                  </thead>
+                  <tbody id="interv-arm-body"></tbody>
+                </table>
+              </section>
+              <section aria-labelledby="interv-table-caption" class="table-wrapper">
+                <table id="interv-table">
+                  <caption id="interv-table-caption">Treatment Effect: Observed Welch vs. Counterfactual</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Comparison / Arm</th>
+                      <th scope="col">N</th>
+                      <th scope="col">Estimate</th>
+                      <th scope="col">p-value / CI</th>
+                    </tr>
+                  </thead>
+                  <tbody id="interv-table-body"></tbody>
+                </table>
+              </section>
+            </div>
+            <section aria-labelledby="interv-att-caption" class="table-wrapper">
+              <table id="interv-attendance-table">
+                <caption id="interv-att-caption">Per-Arm Visit Attendance &amp; Dropout</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Comparison / Arm</th>
-                    <th scope="col">N</th>
-                    <th scope="col">Estimate</th>
-                    <th scope="col">p-value / True</th>
+                    <th scope="col">Visit</th>
+                    <th scope="col">Treated Seen</th>
+                    <th scope="col">Treated Drop %</th>
+                    <th scope="col">Control Seen</th>
+                    <th scope="col">Control Drop %</th>
                   </tr>
                 </thead>
-                <tbody id="interv-table-body"></tbody>
+                <tbody id="interv-attendance-body"></tbody>
               </table>
             </section>
           </div>

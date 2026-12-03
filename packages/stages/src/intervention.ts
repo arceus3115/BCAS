@@ -15,6 +15,7 @@ import {
   type InterventionModifier,
   LONGITUDINAL_VAR_IDS,
   type LongitudinalVarId,
+  type MeasuredCohortVisits,
   measureVisits,
   type ParamDef,
   StreamId,
@@ -117,6 +118,12 @@ export interface InterventionStageOutput {
   readonly counterfactualEffect: InterventionCounterfactualSummary;
   readonly meanByVisit: readonly InterventionVisitMeanPoint[];
   readonly participants: readonly InterventionParticipantResult[];
+  readonly treatedMask: Uint8Array;
+  readonly visitOffsets: readonly number[];
+  readonly treatedCohort: CohortTrajectories;
+  readonly untreatedCohort: CohortTrajectories;
+  readonly treatedMeasured: MeasuredCohortVisits;
+  readonly untreatedMeasured: MeasuredCohortVisits;
   readonly summary: Record<string, number | string | boolean>;
 }
 
@@ -668,6 +675,12 @@ export const interventionStage: StagePlugin<InterventionConfig, InterventionStag
       counterfactualEffect,
       meanByVisit,
       participants,
+      treatedMask: isTreated,
+      visitOffsets: offsets,
+      treatedCohort,
+      untreatedCohort,
+      treatedMeasured,
+      untreatedMeasured,
       summary: {
         kind: config.kind,
         efficacy: config.x,

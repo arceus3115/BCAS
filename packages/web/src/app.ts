@@ -35,6 +35,8 @@ import {
   renderAttritionRetentionSvg,
   renderFollowupCoursesSvg,
   renderFollowupSlopesSvg,
+  renderInterventionCoursesSvg,
+  renderInterventionSlopesBarSvg,
   renderMeasurementScatterSvg,
   renderPracticeCurvesSvg,
   renderSelectionScatterSvg,
@@ -1080,6 +1082,152 @@ class BcasWebApp {
           ? trace.ages.filter((_, i) => trace.attended[i] !== false)
           : undefined;
         void this.openInlineLifeDrawer(byId("follow-inline-life"), pid, {
+          lockAge: startAge,
+          followupBand: [startAge, startAge + yrs],
+          ...(visitAges ? { visitAges } : {}),
+        });
+      },
+    );
+
+    // Stage 7: Clinical Trial (Intervention) continuity & quick controls
+    const ivStratSel = byId<HTMLSelectElement>("interv-quick-strat");
+    clearElement(ivStratSel);
+    for (const sch of SELECTION_STRATEGY_SCHEMAS) {
+      const opt = createEl("option", undefined, sch.label);
+      opt.value = sch.id;
+      ivStratSel.appendChild(opt);
+    }
+    ivStratSel.addEventListener("change", () => {
+      this.selectionPreset = ivStratSel.value as SelectionPresetId;
+      this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    byId<HTMLButtonElement>("btn-interv-reselect").addEventListener("click", () => {
+      this.settings.select.seed = Math.max(1, (this.settings.select.seed + 1) % 99999);
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("selection");
+    });
+
+    byId<HTMLButtonElement>("btn-interv-edit-select").addEventListener("click", () => {
+      this.selectTabById("tab-select");
+    });
+
+    const ivKindLabels: Readonly<Record<InterventionConfig["kind"], string>> = {
+      aging: "Aging cascade (slow %)",
+      ad: "AD cascade (slow %)",
+      amy: "Amyloid plaque clearance (%)",
+      tau: "Tau progression (slow %)",
+      cv: "Vascular / WMH risk (slow %)",
+      sleep: "Sleep intervention (+SD)",
+      eng: "Cognitive engagement (+SD)",
+    };
+    const ivKindSel = byId<HTMLSelectElement>("interv-quick-kind");
+    clearElement(ivKindSel);
+    for (const kind of Object.keys(INTERVENTION_RANGES) as InterventionConfig["kind"][]) {
+      const opt = createEl("option", undefined, ivKindLabels[kind] ?? kind);
+      opt.value = kind;
+      ivKindSel.appendChild(opt);
+    }
+
+    const ivY = byId<HTMLSelectElement>("interv-quick-y");
+    populateVarSelect(ivY, LONGITUDINAL_VAR_IDS);
+
+    const ivXRange = byId<HTMLInputElement>("interv-quick-x");
+    const ivXVal = byId<HTMLElement>("interv-quick-x-val");
+    const syncIvSliderRange = (kind: InterventionConfig["kind"], value: number): void => {
+      const rng = INTERVENTION_RANGES[kind];
+      const isSd = kind === "sleep" || kind === "eng";
+      ivXRange.min = "0";
+      ivXRange.max = String(rng.max);
+      ivXRange.step = isSd ? "0.25" : "5";
+      const clamped = Math.max(0, Math.min(rng.max, value));
+      ivXRange.value = String(clamped);
+      ivXVal.textContent = isSd ? `${clamped.toFixed(2)} SD` : `${Math.round(clamped)}%`;
+    };
+
+    const applyIntervQuick = (): void => {
+      this.renderStageControls();
+      this.syncHudBadges();
+      void this.runPipelineAction("intervention");
+    };
+
+    ivKindSel.addEventListener("change", () => {
+      const kind = ivKindSel.value as InterventionConfig["kind"];
+      const rng = INTERVENTION_RANGES[kind];
+      this.settings.interv.kind = kind;
+      this.settings.interv.x = rng.d;
+      syncIvSliderRange(kind, rng.d);
+      applyIntervQuick();
+    });
+    ivXRange.addEventListener("input", () => {
+      const val = Number(ivXRange.value);
+      const isSd = this.settings.interv.kind === "sleep" || this.settings.interv.kind === "eng";
+      ivXVal.textContent = isSd ? `${val.toFixed(2)} SD` : `${Math.round(val)}%`;
+    });
+    ivXRange.addEventListener("change", () => {
+      this.settings.interv.x = Number(ivXRange.value);
+      applyIntervQuick();
+    });
+    byId<HTMLSelectElement>("interv-quick-share").addEventListener("change", (ev) => {
+      this.settings.interv.share = Number((ev.currentTarget as HTMLSelectElement).value) as
+        | 33
+        | 50
+        | 67;
+      applyIntervQuick();
+    });
+    byId<HTMLButtonElement>("btn-interv-rerand").addEventListener("click", () => {
+      this.settings.interv.seed = Math.max(1, (this.settings.interv.seed + 1) % 99999);
+      applyIntervQuick();
+    });
+    ivY.addEventListener("change", () => {
+      this.settings.interv.y = ivY.value as LongitudinalVarId;
+      applyIntervQuick();
+    });
+    byId<HTMLSelectElement>("interv-quick-yrs").addEventListener("change", (ev) => {
+      this.settings.interv.yrs = Number((ev.currentTarget as HTMLSelectElement).value);
+      applyIntervQuick();
+    });
+    byId<HTMLSelectElement>("interv-quick-step").addEventListener("change", (ev) => {
+      this.settings.interv.step = Number((ev.currentTarget as HTMLSelectElement).value);
+      applyIntervQuick();
+    });
+    byId<HTMLSelectElement>("interv-quick-view").addEventListener("change", (ev) => {
+      this.settings.interv.view =
+        (ev.currentTarget as HTMLSelectElement).value === "chg" ? "chg" : "traj";
+      applyIntervQuick();
+    });
+    const wireIntervCheck = (id: string, apply: (c: boolean) => void): void => {
+      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
+        apply((ev.currentTarget as HTMLInputElement).checked);
+        applyIntervQuick();
+      });
+    };
+    wireIntervCheck("interv-quick-meas", (c) => {
+      this.settings.interv.meas = c;
+    });
+    wireIntervCheck("interv-quick-prac", (c) => {
+      this.settings.interv.prac = c;
+    });
+    wireIntervCheck("interv-quick-cf", (c) => {
+      this.settings.interv.cf = c;
+    });
+
+    this.bindSvgScatterInteraction(
+      byId<HTMLElement>("interv-svg-host"),
+      byId<HTMLElement>("interv-hover-tip"),
+      (pid, age) => {
+        const iv = this.latestPipeline?.intervention;
+        const trace = iv?.courses.find((c) => c.personId === pid);
+        const startAge = trace?.entryAge ?? age;
+        const yrs = iv?.years ?? this.settings.interv.yrs;
+        const visitAges = trace
+          ? trace.years.map((dt) => startAge + dt).filter((_, i) => trace.attended[i] !== false)
+          : undefined;
+        void this.openInlineLifeDrawer(byId("interv-inline-life"), pid, {
           lockAge: startAge,
           followupBand: [startAge, startAge + yrs],
           ...(visitAges ? { visitAges } : {}),
@@ -3260,11 +3408,32 @@ class BcasWebApp {
       attTbody.appendChild(tr);
     }
 
-    // 7. Stage 7: Intervention
+    // 7. Stage 7: Intervention / Clinical Trial
+    byId<HTMLSelectElement>("interv-quick-strat").value = getCanonicalSelectionStrategyId(s.preset);
+    byId<HTMLSelectElement>("interv-quick-view").value = iv.view;
+    byId<HTMLSelectElement>("interv-quick-kind").value = iv.kind;
+    const ivRng = INTERVENTION_RANGES[iv.kind];
+    const isSdKind = iv.kind === "sleep" || iv.kind === "eng";
+    const ivXInput = byId<HTMLInputElement>("interv-quick-x");
+    ivXInput.min = "0";
+    ivXInput.max = String(ivRng.max);
+    ivXInput.step = isSdKind ? "0.25" : "5";
+    ivXInput.value = String(iv.efficacy);
+    byId<HTMLElement>("interv-quick-x-val").textContent = isSdKind
+      ? `${iv.efficacy.toFixed(2)} SD`
+      : `${Math.round(iv.efficacy)}%`;
+    byId<HTMLSelectElement>("interv-quick-share").value = String(iv.share);
+    byId<HTMLSelectElement>("interv-quick-y").value = iv.outcome;
+    byId<HTMLSelectElement>("interv-quick-yrs").value = String(iv.years);
+    byId<HTMLSelectElement>("interv-quick-step").value = String(iv.stepMonths);
+    byId<HTMLInputElement>("interv-quick-meas").checked = iv.meas;
+    byId<HTMLInputElement>("interv-quick-prac").checked = iv.prac;
+    byId<HTMLInputElement>("interv-quick-cf").checked = iv.cf;
+
     renderKpiCards(byId("interv-kpi-grid"), [
       {
         label: "Trial Intervention",
-        value: `${iv.kind} @ ${iv.efficacy}${iv.kind === "sleep" || iv.kind === "eng" ? " SD" : "%"}`,
+        value: `${iv.kind} @ ${iv.efficacy}${isSdKind ? " SD" : "%"}`,
       },
       { label: "Arms (Treated / Ctrl)", value: `${iv.treatedCount} / ${iv.controlCount}` },
       {
@@ -3274,43 +3443,107 @@ class BcasWebApp {
       { label: "% Slowing vs Ctrl", value: fmtOpt(iv.pctSlowingVsControl, 1, "%") },
       { label: "Counterfactual Δ True", value: fmtOpt(iv.counterfactualMeanDiffTrue, 4) },
     ]);
-    mountSvg(byId("interv-svg-host"), renderPipelineSummarySvg(pipeline, "intervention"));
+
+    const plainBanner = byId<HTMLElement>("interv-plain-english");
+    plainBanner.hidden = false;
+    plainBanner.textContent = iv.plainEnglishSummary;
+
+    const primaryIvSvg =
+      iv.view === "chg"
+        ? renderInterventionSlopesBarSvg(pipeline)
+        : renderInterventionCoursesSvg(pipeline);
+    const secondaryIvSvg =
+      iv.view === "chg"
+        ? renderInterventionCoursesSvg(pipeline)
+        : renderInterventionSlopesBarSvg(pipeline);
+    mountSvg(byId("interv-svg-host"), primaryIvSvg);
+    mountSvg(byId("interv-summary-svg-host"), secondaryIvSvg);
+
+    const fmtCi = (
+      mean: number | null,
+      lo: number | null,
+      hi: number | null,
+      digits = 4,
+    ): string =>
+      mean === null
+        ? "N/A"
+        : lo !== null && hi !== null
+          ? `${mean.toFixed(digits)} [${lo.toFixed(digits)}, ${hi.toFixed(digits)}]`
+          : mean.toFixed(digits);
+
+    const armTable = byId<HTMLTableElement>("interv-arm-table");
+    armTable.style.setProperty("--label-2", '"Mean Slope (95% CI)"');
+    armTable.style.setProperty("--label-3", '"Final Δ (95% CI)"');
+    armTable.style.setProperty("--label-4", '"Seen at Final"');
+    const armTbody = byId("interv-arm-body");
+    clearElement(armTbody);
+    const activeTrArm = iv.meas ? iv.armStats.treatedObs : iv.armStats.treatedTrue;
+    const activeCtArm = iv.meas ? iv.armStats.controlObs : iv.armStats.controlTrue;
+    const cfArm = iv.armStats.counterfactualTrue;
+    const armSummaryRows = [
+      [
+        `Treated (${iv.meas ? "Observed" : "True"}, n=${activeTrArm.n})`,
+        fmtCi(activeTrArm.meanSlope, activeTrArm.ciLo, activeTrArm.ciHi, 4),
+        fmtCi(activeTrArm.finalMeanDelta, activeTrArm.finalCiLo, activeTrArm.finalCiHi, 3),
+        `${activeTrArm.seenAtFinalCount} (${activeTrArm.seenAtFinalPct.toFixed(1)}%)`,
+      ],
+      [
+        `Control (${iv.meas ? "Observed" : "True"}, n=${activeCtArm.n})`,
+        fmtCi(activeCtArm.meanSlope, activeCtArm.ciLo, activeCtArm.ciHi, 4),
+        fmtCi(activeCtArm.finalMeanDelta, activeCtArm.finalCiLo, activeCtArm.finalCiHi, 3),
+        `${activeCtArm.seenAtFinalCount} (${activeCtArm.seenAtFinalPct.toFixed(1)}%)`,
+      ],
+      [
+        `Counterfactual (Treated untreated, n=${cfArm.n})`,
+        fmtCi(cfArm.meanSlope, cfArm.ciLo, cfArm.ciHi, 4),
+        fmtCi(cfArm.finalMeanDelta, cfArm.finalCiLo, cfArm.finalCiHi, 3),
+        "Exact latent truth",
+      ],
+    ] as const;
+    for (const [label, sl, fin, seen] of armSummaryRows) {
+      const tr = createEl("tr");
+      const th = createEl("th", undefined, label);
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, sl),
+        createEl("td", undefined, fin),
+        createEl("td", undefined, seen),
+      );
+      armTbody.appendChild(tr);
+    }
+
+    const te = iv.treatmentEffect;
     const intervTable = byId<HTMLTableElement>("interv-table");
     intervTable.style.setProperty("--label-2", '"N"');
     intervTable.style.setProperty("--label-3", '"Estimate"');
-    intervTable.style.setProperty("--label-4", '"p-value / True"');
+    intervTable.style.setProperty("--label-4", '"p-value / CI"');
     const intervTbody = byId("interv-table-body");
     clearElement(intervTbody);
     const intervRows = [
       [
-        "Treated (Observed)",
-        String(iv.treatedCount),
-        `${fmtOpt(iv.meanTreatedObservedSlope, 4)}/y`,
-        `True ${fmtOpt(iv.meanTreatedTrueSlope, 4)}/y`,
-      ],
-      [
-        "Control (Observed)",
-        String(iv.controlCount),
-        `${fmtOpt(iv.meanControlObservedSlope, 4)}/y`,
-        `True ${fmtOpt(iv.meanControlTrueSlope, 4)}/y`,
-      ],
-      [
-        "Welch t-test (Observed)",
+        "Observed Trial (Welch: Treated − Control)",
         String(iv.treatedCount + iv.controlCount),
-        `t=${fmtOpt(iv.welchTStat, 2)} (d=${fmtOpt(iv.cohensD, 3)})`,
-        `p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A"}`,
+        `${fmtOpt(te.welchDiff, 4)}/y (${fmtOpt(te.pctSlowing, 1, "%")} slowing)`,
+        `p=${te.welchP !== null ? te.welchP.toExponential(2) : "N/A"} · 95% CI [${fmtOpt(te.welchCiLo, 4)}, ${fmtOpt(te.welchCiHi, 4)}]`,
       ],
       [
-        "Welch t-test (True)",
-        String(iv.treatedCount + iv.controlCount),
-        `t=${fmtOpt(iv.trueWelchTStat, 2)}`,
-        `p=${iv.trueWelchPValue !== null ? iv.trueWelchPValue.toExponential(2) : "N/A"}`,
-      ],
-      [
-        "Counterfactual (Treated)",
+        "Counterfactual Truth (Paired: Treated − Untreated)",
         String(iv.treatedCount),
-        `Δtrue=${fmtOpt(iv.counterfactualMeanDiffTrue, 4)}/y`,
-        `p=${iv.counterfactualTruePValue !== null ? iv.counterfactualTruePValue.toExponential(2) : "N/A"}`,
+        `${fmtOpt(te.cfDiffTrue, 4)}/y`,
+        `p=${te.cfPTrue !== null ? te.cfPTrue.toExponential(2) : "N/A"} · 95% CI [${fmtOpt(te.cfCiLo, 4)}, ${fmtOpt(te.cfCiHi, 4)}]`,
+      ],
+      [
+        "True Latent Trial (Welch: Treated − Control)",
+        String(iv.treatedCount + iv.controlCount),
+        `${fmtOpt(te.trueWelchDiff, 4)}/y (t=${fmtOpt(iv.trueWelchTStat, 2)})`,
+        `p=${te.trueWelchP !== null ? te.trueWelchP.toExponential(2) : "N/A"}`,
+      ],
+      [
+        "Effect Size (Cohen's d / Randomization seed)",
+        `seed=${iv.seed}`,
+        `d=${fmtOpt(iv.cohensD, 3)}`,
+        `Welch t=${fmtOpt(iv.welchTStat, 2)}, df=${fmtOpt(iv.welchDf, 1)}`,
       ],
     ] as const;
     for (const [label, nStr, est, det] of intervRows) {
@@ -3324,6 +3557,31 @@ class BcasWebApp {
         createEl("td", undefined, det),
       );
       intervTbody.appendChild(tr);
+    }
+
+    const ivAttTable = byId<HTMLTableElement>("interv-attendance-table");
+    ivAttTable.style.setProperty("--label-2", '"Treated Seen"');
+    ivAttTable.style.setProperty("--label-3", '"Treated Drop %"');
+    ivAttTable.style.setProperty("--label-4", '"Control Seen"');
+    ivAttTable.style.setProperty("--label-5", '"Control Drop %"');
+    const ivAttTbody = byId("interv-attendance-body");
+    clearElement(ivAttTbody);
+    for (const row of iv.perVisitAttendance) {
+      const tr = createEl("tr");
+      const th = createEl(
+        "th",
+        undefined,
+        `V${row.visitIndex + 1} (${row.yearsFromEntry.toFixed(1)}y)`,
+      );
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, `${row.treatedSeen} (${row.treatedSeenPct.toFixed(1)}%)`),
+        createEl("td", undefined, `${row.treatedDroppedPct.toFixed(1)}%`),
+        createEl("td", undefined, `${row.controlSeen} (${row.controlSeenPct.toFixed(1)}%)`),
+        createEl("td", undefined, `${row.controlDroppedPct.toFixed(1)}%`),
+      );
+      ivAttTbody.appendChild(tr);
     }
   }
 
