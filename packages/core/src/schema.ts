@@ -4084,7 +4084,7 @@ function checkUnknownKeys(
   }
 }
 
-function validateParamDefValue(
+export function validateParamDefValue(
   value: unknown,
   def: ParamDef,
   path: string,

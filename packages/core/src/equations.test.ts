@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { describeWorldEquations } from "./equations.ts";
+import { createDefaultWorldConfig } from "./schema.ts";
+
+describe("@bcas/core dynamic equation descriptions", () => {
+  it("derives live equations from default v104 parameters and reflects toggles & edits", () => {
+    const cfg = createDefaultWorldConfig();
+    const baseEq = describeWorldEquations(cfg);
+
+    assert.equal(baseEq.populationSize, 120_000);
+    assert.equal(baseEq.studyYear, 2026);
+    assert.equal(baseEq.seed, 7);
+    assert.ok(baseEq.baseline.some((l) => l.includes("120,000")));
+    assert.ok(baseEq.clinical.some((l) => l.includes("-2.3 SD") && l.includes("1.2 SD")));
+    assert.ok(baseEq.mortality.some((l) => l.includes("1.8%/y") && l.includes("0.7x")));
+
+    const adBasicSec = baseEq.chains.find((c) => c.id === "ad_cascade_basic");
+    const adExpSec = baseEq.chains.find((c) => c.id === "ad_cascade_expanded");
+    const lateSec = baseEq.chains.find((c) => c.id === "late");
+    const resilSec = baseEq.chains.find((c) => c.id === "falling_resilience");
+
+    assert.equal(adBasicSec?.active, true);
+    assert.equal(adExpSec?.active, false);
+    assert.equal(lateSec?.active, true);
+    assert.ok(resilSec?.lines.some((l) => l.includes("Falling resilience OFF")));
+
+    // Toggle LATE off, enable Falling Resilience, switch to AD expanded with custom weights, edit rate
+    const mod = createDefaultWorldConfig();
+    mod.p.late = false;
+    mod.p.resFallDbl = 5;
+    mod.p.resFallAge = 78;
+    mod.p.ad = false;
+    mod.p.adx = true;
+    mod.p.xwL = 0.4;
+    mod.p.xwC = 0.35;
+    mod.p.xwA = 0.25;
+    mod.p.xDrv = 80;
+    mod.p.memLin = 0.045;
+    mod.p.term = false;
+
+    const modEq = describeWorldEquations(mod);
+    const modLate = modEq.chains.find((c) => c.id === "late");
+    const modResil = modEq.chains.find((c) => c.id === "falling_resilience");
+    const modAdBasic = modEq.chains.find((c) => c.id === "ad_cascade_basic");
+    const modAdExp = modEq.chains.find((c) => c.id === "ad_cascade_expanded");
+    const modAging = modEq.chains.find((c) => c.id === "aging");
+    const modTerm = modEq.chains.find((c) => c.id === "terminal_decline");
+
+    assert.equal(modLate?.active, false);
+    assert.ok(modLate?.lines[0]?.includes("disabled (late = false)"));
+    assert.ok(
+      modResil?.lines.some((l) => l.includes("Falling resilience ACTIVE") && l.includes("78")),
+    );
+    assert.equal(modAdBasic?.active, false);
+    assert.equal(modAdExp?.active, true);
+    assert.ok(
+      modAdExp?.lines.some(
+        (l) =>
+          l.includes("tauLevel=0.4") &&
+          l.includes("tauRise=0.35") &&
+          l.includes("amyloid=0.25") &&
+          l.includes("plaqueDrive=80%"),
+      ),
+    );
+    assert.ok(modAging?.lines.some((l) => l.includes("mem=0.045 SD/y")));
+    assert.equal(modTerm?.active, false);
+    assert.ok(modTerm?.lines[0]?.includes("disabled (term = false)"));
+  });
+});
