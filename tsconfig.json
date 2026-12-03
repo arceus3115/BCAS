@@ -19,5 +19,11 @@
     "noEmit": true
   },
   "include": ["packages/*/src/**/*.ts", "packages/web/scripts/**/*.ts"],
-  "exclude": ["node_modules", "dist", "packages/web/src/app.ts", "packages/web/src/worker.ts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "packages/web/src/app.ts",
+    "packages/web/src/charts-canvas.ts",
+    "packages/web/src/worker.ts"
+  ]
 }

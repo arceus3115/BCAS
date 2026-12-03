@@ -130,12 +130,51 @@ export interface WorldPopulationCurves {
   readonly survival: readonly SurvivalAgePoint[];
 }
 
+export interface WorldSpaghettiQuantiles {
+  readonly q02: readonly number[];
+  readonly q10: readonly number[];
+  readonly q50: readonly number[];
+  readonly q90: readonly number[];
+  readonly q98: readonly number[];
+  readonly mean: readonly number[];
+}
+
+export const SPAGHETTI_FLAG_BITS = {
+  SUPER_AGER: 1 << 0,
+  MAINTAINER: 1 << 1,
+  SUPER_MAINT: 1 << 2,
+  SUPER_NO_AD: 1 << 3,
+  APOE_E4: 1 << 4,
+  AMY_EARLY_75: 1 << 5,
+  DEM_BY_80: 1 << 6,
+  VASC_BY_60: 1 << 7,
+} as const;
+
+export interface WorldSpaghettiData {
+  readonly ageMin: number;
+  readonly ageMax: number;
+  readonly nAges: number;
+  readonly phenotypes: readonly PhenotypeId[];
+  readonly aliveCount: readonly number[];
+  readonly quantiles: Readonly<Record<PhenotypeId, WorldSpaghettiQuantiles>>;
+  readonly sampleCount: number;
+  readonly requestedSampleSize: number;
+  readonly samplePersonIds: Int32Array;
+  readonly sampleDeathAge: Float32Array;
+  readonly sampleDementiaAge: Float32Array;
+  readonly sampleStudyAge: Int16Array;
+  readonly sampleFlags: Uint16Array;
+  readonly values: Float32Array;
+}
+
 export interface RunWorldPayload {
   readonly overview: WorldOverviewSummary;
   readonly scorecard: RealityCheckScorecard;
   readonly equations: WorldEquationsSummary;
   readonly defaultLife: EvaluateLifePayload;
   readonly populationCurves: WorldPopulationCurves;
+  readonly spaghetti: WorldSpaghettiData;
+  readonly sdAt85: Readonly<Record<PhenotypeId, number>>;
 }
 
 export interface AnalysisSubgroupSummary {
@@ -297,6 +336,12 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: "runWorld";
       readonly settings: SettingsDocument;
+      readonly spaghettiSampleSize?: number;
+    }
+  | {
+      readonly id: number;
+      readonly type: "getWorldSpaghetti";
+      readonly sampleSize: number;
     }
   | {
       readonly id: number;
@@ -331,6 +376,12 @@ export type WorkerResponse =
       readonly type: "result";
       readonly action: "runWorld";
       readonly data: RunWorldPayload;
+    }
+  | {
+      readonly id: number;
+      readonly type: "result";
+      readonly action: "getWorldSpaghetti";
+      readonly data: WorldSpaghettiData;
     }
   | {
       readonly id: number;
