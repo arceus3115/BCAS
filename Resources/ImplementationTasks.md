@@ -31,7 +31,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
       - `packages/core/src/schema.ts`: Zero-dep `ParamDef` registry, config validation/linting, JSON Save/Load + version migration (`v` field compatible with v104 settings).
   - **Verification**: Unit tests for PRNG uniformity/normality/bit-exact stream isolation, config validation/bounds linting, and v104 config round-trip; `npm run check` passes.
 
-- [ ] **Task 2 (`feat/t2-core-population-and-baseline`) — SoA Population Buffers, Mortality, Cohort Curves & Baseline Determinants**
+- [x] **Task 2 (`feat/t2-core-population-and-baseline`) — SoA Population Buffers, Mortality, Cohort Curves & Baseline Determinants**
   - **Deliverables**:
     - `packages/core/src/population.ts`: Dual-tier SoA `PopulationStore` (`Float32Array` / `Int16Array` / `Uint8Array`) for `N = 120,000`.
     - `packages/core/src/mortality.ts`: SSA 2023 sex-specific period life table, childhood mortality module (off by default), and CDR-stage mortality multipliers.
