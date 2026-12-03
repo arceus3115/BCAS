@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": [
+    "src/app.ts",
+    "src/index.ts",
+    "src/protocol.ts",
+    "src/state.ts",
+    "src/svg.ts",
+    "src/worker-core.ts"
+  ],
+  "exclude": ["node_modules", "dist", "src/worker.ts", "src/web.test.ts"]
+}
