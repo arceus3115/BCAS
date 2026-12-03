@@ -431,3 +431,457 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
   );
   return parts.join("\n");
 }
+
+function computeSpanBounds(values: readonly number[]): {
+  readonly lo: number;
+  readonly hi: number;
+} {
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { lo: -1, hi: 1 };
+  const pad = Math.max(0.15, (hi - lo) * 0.12);
+  return { lo: lo - pad, hi: hi + pad };
+}
+
+/**
+ * Pure ES2024 SVG: 2x2 Age x Group Clustered Bars + Jitter + 95% CI + Population Truth + Interaction p.
+ */
+export function renderAnalysisSplitBarsSvg(
+  pipeline: RunPipelinePayload,
+  options?: { readonly showMeasured?: boolean; readonly showTruth?: boolean },
+): string {
+  const a = pipeline.analysis;
+  const split = a.splitSummary;
+  const width = 920;
+  const height = 365;
+  if (!split.enabled || !split.groups) {
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Age-by-group split bar comparison"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants across age/group cells for split comparison.</text></svg>`;
+  }
+
+  const useMeas = options?.showMeasured ?? a.meas;
+  const showTruth = options?.showTruth ?? a.truth;
+  const [g0, g1] = split.groups;
+  const meta = getPhenoLabelUnit(a.yVar);
+
+  const vals: number[] = [];
+  for (const g of [g0, g1]) {
+    if (g.meanAllAliveTrue !== null) vals.push(g.meanAllAliveTrue);
+    for (const c of [g.low, g.high]) {
+      const m = useMeas ? c.meanMeas : c.meanTrue;
+      const lo = useMeas ? c.ciLoMeas : c.ciLoTrue;
+      const hi = useMeas ? c.ciHiMeas : c.ciHiTrue;
+      const jit = useMeas ? c.jitterMeas : c.jitterTrue;
+      if (m !== null) vals.push(m);
+      if (lo !== null) vals.push(lo);
+      if (hi !== null) vals.push(hi);
+      for (const jv of jit) vals.push(jv);
+    }
+  }
+  const { lo: yMinRaw, hi: yMaxRaw } = computeSpanBounds(vals);
+  const yMin = yMinRaw > 0 && yMinRaw < (yMaxRaw - yMinRaw) * 0.35 ? 0 : yMinRaw;
+  const yMax = yMaxRaw;
+
+  const pad = { l: 74, r: 32, t: 68, b: 64 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+  const toY = (v: number): number => pad.t + (1 - (v - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+
+  const pVal = useMeas ? split.interactionPMeas : split.interactionPTrue;
+  const pText =
+    pVal !== null && Number.isFinite(pVal)
+      ? `Interaction p = ${pVal < 0.001 ? pVal.toExponential(2) : pVal.toFixed(3)}`
+      : "Interaction p = N/A";
+
+  const parts: string[] = [
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="2-by-2 Age by Group Clustered Bar Comparison">`,
+    `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} (${meta.unit || "SD"}) by Age Band × ${split.splitByLabel}`)}</text>`,
+    `<text x="24" y="46" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${useMeas ? "Measured" : "True"} values • ${split.thresholdLabel} • ${pText}`)}</text>`,
+  ];
+
+  for (const tick of niceTicks(yMin, yMax, 5)) {
+    const py = toY(tick);
+    if (py < pad.t - 2 || py > pad.t + ph + 2) continue;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(py)}" x2="${pad.l + pw}" y2="${fmtC(py)}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.65" opacity="0.55" />`,
+      `<text x="${pad.l - 8}" y="${fmtC(py + 3)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${tick.toFixed(meta.digits)}</text>`,
+    );
+  }
+  if (yMin <= 0 && yMax >= 0) {
+    const zy = toY(0);
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(zy)}" x2="${pad.l + pw}" y2="${fmtC(zy)}" stroke="var(--svg-muted, #64748b)" stroke-width="1.1" stroke-dasharray="3,3" />`,
+    );
+  }
+  parts.push(
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+  );
+
+  const baselineY = yMin <= 0 && yMax >= 0 ? toY(0) : pad.t + ph;
+  const bandCenters = [pad.l + pw * 0.27, pad.l + pw * 0.73];
+  const barW = 92;
+  const barColors = ["#2563eb", "#dc2626"];
+
+  [g0, g1].forEach((grp, bi) => {
+    const cxBand = bandCenters[bi] ?? pad.l + pw * 0.5;
+    if (showTruth && grp.meanAllAliveTrue !== null) {
+      const ty = toY(grp.meanAllAliveTrue);
+      parts.push(
+        `<line x1="${fmtC(cxBand - 125)}" y1="${fmtC(ty)}" x2="${fmtC(cxBand + 125)}" y2="${fmtC(ty)}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+        `<text x="${fmtC(cxBand + 125)}" y="${fmtC(ty - 4)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#15803d">${escXml(`Truth ${grp.meanAllAliveTrue.toFixed(meta.digits)}`)}</text>`,
+      );
+    }
+
+    [grp.low, grp.high].forEach((cell, gi) => {
+      const cxBar = cxBand + (gi === 0 ? -56 : 56);
+      const mean = useMeas ? cell.meanMeas : cell.meanTrue;
+      const ciLo = useMeas ? cell.ciLoMeas : cell.ciLoTrue;
+      const ciHi = useMeas ? cell.ciHiMeas : cell.ciHiTrue;
+      const jit = useMeas ? cell.jitterMeas : cell.jitterTrue;
+      const col = barColors[gi] ?? "#2563eb";
+
+      if (mean !== null && Number.isFinite(mean)) {
+        const my = toY(mean);
+        const topY = Math.min(my, baselineY);
+        const bh = Math.max(2, Math.abs(baselineY - my));
+        parts.push(
+          `<rect x="${fmtC(cxBar - barW / 2)}" y="${fmtC(topY)}" width="${barW}" height="${fmtC(bh)}" rx="3" fill="${col}" opacity="0.22" stroke="${col}" stroke-width="1.5" />`,
+        );
+
+        // Deterministic horizontal jitter dots inside bar column
+        for (let ji = 0; ji < jit.length; ji++) {
+          const jv = jit[ji];
+          if (jv === undefined || !Number.isFinite(jv)) continue;
+          const hash = ((ji * 2654435761) % 100) / 100 - 0.5;
+          const jx = cxBar + hash * (barW * 0.64);
+          const jy = toY(jv);
+          parts.push(
+            `<circle cx="${fmtC(jx)}" cy="${fmtC(jy)}" r="2.2" fill="${col}" opacity="0.45" />`,
+          );
+        }
+
+        if (ciLo !== null && ciHi !== null) {
+          const yLo = toY(ciLo);
+          const yHi = toY(ciHi);
+          parts.push(
+            `<line x1="${fmtC(cxBar)}" y1="${fmtC(yLo)}" x2="${fmtC(cxBar)}" y2="${fmtC(yHi)}" stroke="var(--svg-text, #0f172a)" stroke-width="1.8" />`,
+            `<line x1="${fmtC(cxBar - 8)}" y1="${fmtC(yLo)}" x2="${fmtC(cxBar + 8)}" y2="${fmtC(yLo)}" stroke="var(--svg-text, #0f172a)" stroke-width="1.8" />`,
+            `<line x1="${fmtC(cxBar - 8)}" y1="${fmtC(yHi)}" x2="${fmtC(cxBar + 8)}" y2="${fmtC(yHi)}" stroke="var(--svg-text, #0f172a)" stroke-width="1.8" />`,
+          );
+        }
+        parts.push(
+          `<circle cx="${fmtC(cxBar)}" cy="${fmtC(my)}" r="4" fill="${col}" stroke="#ffffff" stroke-width="1.2" />`,
+        );
+      }
+
+      parts.push(
+        `<text x="${fmtC(cxBar)}" y="${pad.t + ph + 16}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="${col}">${escXml(`${cell.label} (n=${cell.n})`)}</text>`,
+      );
+    });
+
+    parts.push(
+      `<text x="${fmtC(cxBand)}" y="${pad.t + ph + 36}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(grp.ageLabel)}</text>`,
+    );
+  });
+
+  // Interaction badge & legend
+  const badgeX = width - 210;
+  parts.push(
+    `<rect x="${badgeX}" y="14" width="184" height="24" rx="12" fill="color-mix(in srgb, #2563eb 10%, transparent)" stroke="#2563eb" stroke-width="1" />`,
+    `<text x="${badgeX + 92}" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">${escXml(pText)}</text>`,
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+    `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">All-alive age-band truth mean ± 95% CI bars &amp; sample jitter</text>`,
+    "</svg>",
+  );
+  return parts.join("\n");
+}
+
+/**
+ * Pure ES2024 SVG: Follow-up Longitudinal Courses (thinned traces + 5-yr age-band means / overall mean + truth).
+ */
+export function renderFollowupCoursesSvg(
+  pipeline: RunPipelinePayload,
+  options?: {
+    readonly timeMode?: "age" | "years";
+    readonly showMeasured?: boolean;
+    readonly showMean?: boolean;
+    readonly showTruth?: boolean;
+  },
+): string {
+  const f = pipeline.followup;
+  const courses = f.courses;
+  const meta = getPhenoLabelUnit(f.outcome);
+  const timeMode = options?.timeMode ?? f.ltime;
+  const showMeas = options?.showMeasured ?? f.lmeas;
+  const showMean = options?.showMean ?? f.lmean;
+  const showTruth = options?.showTruth ?? f.ltruth;
+
+  const width = 920;
+  const height = 365;
+  const pad = { l: 72, r: 28, t: 62, b: 48 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+
+  if (courses.length === 0) {
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal follow-up courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No follow-up participants available.</text></svg>`;
+  }
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const c of courses) {
+    const vals = showMeas ? c.measVals : c.trueVals;
+    for (let v = 0; v < vals.length; v++) {
+      const yv = vals[v];
+      const xv = timeMode === "age" ? c.ages[v] : c.years[v];
+      if (yv !== null && yv !== undefined && Number.isFinite(yv) && xv !== undefined) {
+        xs.push(xv);
+        ys.push(yv);
+      }
+    }
+  }
+  for (const m of f.meanByVisit) {
+    if (Number.isFinite(m.meanMeasured)) ys.push(m.meanMeasured);
+    if (Number.isFinite(m.meanTrueAttended)) ys.push(m.meanTrueAttended);
+    if (Number.isFinite(m.meanTrueAllAlive)) ys.push(m.meanTrueAllAlive);
+    if (timeMode === "years") xs.push(m.yearsFromEntry);
+  }
+  const { lo: xMinRaw, hi: xMaxRaw } = computeSpanBounds(xs);
+  const xMin = timeMode === "years" ? 0 : Math.floor(xMinRaw);
+  const xMax = timeMode === "years" ? Math.max(0.5, f.years) : Math.ceil(xMaxRaw);
+  const { lo: yMin, hi: yMax } = computeSpanBounds(ys);
+  const toX = (x: number): number => pad.l + ((x - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
+  const toY = (y: number): number => pad.t + (1 - (y - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+
+  const parts: string[] = [
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal Follow-up Courses">`,
+    `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`Longitudinal ${meta.label} Courses vs ${timeMode === "age" ? "Age" : "Years From Entry"}`)}</text>`,
+    `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${courses.length} strided individuals • Mean ${showMeas ? "measured" : "true attended"} slope = ${(showMeas ? f.meanMeasuredSlope : f.meanTrueAttendedSlope).toFixed(4)}/yr vs true all-alive = ${f.meanTrueAllAliveSlope.toFixed(4)}/yr`)}</text>`,
+  ];
+
+  for (const yt of niceTicks(yMin, yMax, 5)) {
+    const py = toY(yt);
+    if (py < pad.t - 2 || py > pad.t + ph + 2) continue;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(py)}" x2="${pad.l + pw}" y2="${fmtC(py)}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.65" opacity="0.55" />`,
+      `<text x="${pad.l - 8}" y="${fmtC(py + 3)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${yt.toFixed(meta.digits)}</text>`,
+    );
+  }
+  for (const xt of niceTicks(xMin, xMax, 6)) {
+    const px = toX(xt);
+    if (px < pad.l - 2 || px > pad.l + pw + 2) continue;
+    parts.push(
+      `<line x1="${fmtC(px)}" y1="${pad.t}" x2="${fmtC(px)}" y2="${pad.t + ph}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.5" opacity="0.4" />`,
+      `<text x="${fmtC(px)}" y="${pad.t + ph + 15}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${timeMode === "years" ? `${xt.toFixed(1)}y` : `${Math.round(xt)}`}</text>`,
+    );
+  }
+  parts.push(
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+  );
+
+  // Thinned individual trajectories (click-to-inspect via data-person-id)
+  for (const c of courses) {
+    const vals = showMeas ? c.measVals : c.trueVals;
+    const pts: string[] = [];
+    for (let v = 0; v < vals.length; v++) {
+      const yv = vals[v];
+      const xv = timeMode === "age" ? c.ages[v] : c.years[v];
+      if (yv === null || yv === undefined || xv === undefined || !Number.isFinite(yv)) continue;
+      pts.push(`${fmtC(toX(xv))},${fmtC(toY(yv))}`);
+    }
+    if (pts.length >= 2) {
+      parts.push(
+        `<polyline class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-slope-meas="${c.slopeMeas !== null ? c.slopeMeas.toFixed(4) : "N/A"}" data-slope-true="${c.slopeTrueAll !== null ? c.slopeTrueAll.toFixed(4) : "N/A"}" fill="none" stroke="${c.dropped ? "#dc2626" : "#64748b"}" stroke-width="1.05" opacity="${c.dropped ? "0.28" : "0.22"}" points="${pts.join(" ")}" />`,
+      );
+    } else if (pts.length === 1 && pts[0]) {
+      const [cx, cy] = pts[0].split(",");
+      if (cx && cy) {
+        parts.push(
+          `<circle class="study-trace" data-person-id="${c.personId}" data-entry-age="${c.entryAge.toFixed(1)}" data-slope-meas="N/A" data-slope-true="N/A" cx="${cx}" cy="${cy}" r="2" fill="#94a3b8" opacity="0.45" />`,
+        );
+      }
+    }
+  }
+
+  // Group mean overlay
+  if (showMean) {
+    if (timeMode === "age" && f.ageBandCurves.length > 0) {
+      for (const band of f.ageBandCurves) {
+        const measPts: string[] = [];
+        const truePts: string[] = [];
+        for (const p of band.points) {
+          const mv = showMeas ? p.meanMeas : p.meanTrueAttended;
+          if (mv !== null) measPts.push(`${fmtC(toX(p.meanAge))},${fmtC(toY(mv))}`);
+          if (showTruth && p.meanTrueAllAlive !== null) {
+            truePts.push(`${fmtC(toX(p.meanAge))},${fmtC(toY(p.meanTrueAllAlive))}`);
+          }
+        }
+        if (showTruth && truePts.length >= 2) {
+          parts.push(
+            `<polyline fill="none" stroke="#15803d" stroke-width="1.8" stroke-dasharray="4,3" opacity="0.8" points="${truePts.join(" ")}" />`,
+          );
+        }
+        if (measPts.length >= 2) {
+          parts.push(
+            `<polyline fill="none" stroke="#dc2626" stroke-width="2.3" points="${measPts.join(" ")}" />`,
+          );
+        }
+      }
+    } else {
+      const measPts: string[] = [];
+      const truePts: string[] = [];
+      for (const m of f.meanByVisit) {
+        const mv = showMeas ? m.meanMeasured : m.meanTrueAttended;
+        if (Number.isFinite(mv)) measPts.push(`${fmtC(toX(m.yearsFromEntry))},${fmtC(toY(mv))}`);
+        if (showTruth && Number.isFinite(m.meanTrueAllAlive)) {
+          truePts.push(`${fmtC(toX(m.yearsFromEntry))},${fmtC(toY(m.meanTrueAllAlive))}`);
+        }
+      }
+      if (showTruth && truePts.length >= 2) {
+        parts.push(
+          `<polyline fill="none" stroke="#15803d" stroke-width="2.4" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
+        );
+      }
+      if (measPts.length >= 2) {
+        parts.push(
+          `<polyline fill="none" stroke="#dc2626" stroke-width="2.8" points="${measPts.join(" ")}" />`,
+        );
+      }
+    }
+  }
+
+  // Population cross-sectional curve when x-axis is age
+  if (
+    showTruth &&
+    timeMode === "age" &&
+    f.outcome === pipeline.analysis.yVar &&
+    pipeline.analysis.populationTrendPoints.length >= 2
+  ) {
+    const csPts = pipeline.analysis.populationTrendPoints
+      .filter((tp) => tp.age >= xMin && tp.age <= xMax)
+      .map((tp) => `${fmtC(toX(tp.age))},${fmtC(toY(tp.meanY))}`)
+      .join(" ");
+    if (csPts.length > 0) {
+      parts.push(
+        `<polyline fill="none" stroke="#0f766e" stroke-width="2" stroke-dasharray="2,3" points="${csPts}" />`,
+      );
+    }
+  }
+
+  parts.push(
+    `<line x1="${pad.l}" y1="${height - 12}" x2="${pad.l + 18}" y2="${height - 12}" stroke="#dc2626" stroke-width="2.5" />`,
+    `<text x="${pad.l + 24}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">${timeMode === "age" ? "5-yr entry-age mean observed" : "Mean observed"}</text>`,
+    `<line x1="${pad.l + 225}" y1="${height - 12}" x2="${pad.l + 243}" y2="${height - 12}" stroke="#15803d" stroke-width="2.1" stroke-dasharray="5,3" />`,
+    `<text x="${pad.l + 249}" y="${height - 8}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">True all-alive cohort</text>`,
+    `<text x="${width - 26}" y="${height - 8}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="var(--svg-muted, #64748b)">Click any participant trace to inspect full life</text>`,
+    "</svg>",
+  );
+  return parts.join("\n");
+}
+
+/**
+ * Pure ES2024 SVG: Follow-up Individual Change-per-Year Slopes vs Predictor (`lx`).
+ */
+export function renderFollowupSlopesSvg(
+  pipeline: RunPipelinePayload,
+  options?: {
+    readonly showMeasured?: boolean;
+    readonly showFit?: boolean;
+    readonly showTruth?: boolean;
+  },
+): string {
+  const f = pipeline.followup;
+  const courses = f.courses;
+  const meta = getPhenoLabelUnit(f.outcome);
+  const showMeas = options?.showMeasured ?? f.lmeas;
+  const showFit = options?.showFit ?? f.lfit;
+  const showTruth = options?.showTruth ?? f.ltruth;
+
+  const width = 920;
+  const height = 365;
+  const pad = { l: 74, r: 28, t: 62, b: 48 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+
+  const pts: { pid: number; x: number; y: number; dropped: boolean; age: number }[] = [];
+  for (const c of courses) {
+    const xv = c.entryPredictor;
+    const yv = showMeas ? c.slopeMeas : c.slopeTrue;
+    if (xv === null || yv === null || !Number.isFinite(xv) || !Number.isFinite(yv)) continue;
+    pts.push({ pid: c.personId, x: xv, y: yv, dropped: c.dropped, age: c.entryAge });
+  }
+
+  if (pts.length === 0) {
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Individual slopes scatter"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient multi-visit participants to compute OLS slopes.</text></svg>`;
+  }
+
+  const { lo: xMin, hi: xMax } = computeSpanBounds(pts.map((p) => p.x));
+  const { lo: yMinRaw, hi: yMaxRaw } = computeSpanBounds(pts.map((p) => p.y));
+  const yMin = Math.min(yMinRaw, -0.05);
+  const yMax = Math.max(yMaxRaw, 0.05);
+  const toX = (x: number): number => pad.l + ((x - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
+  const toY = (y: number): number => pad.t + (1 - (y - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+
+  const fit = showMeas ? f.slopeVsPredictorFitMeas : f.slopeVsPredictorFitTrue;
+  const rTxt = fit?.r !== null && fit?.r !== undefined ? `r = ${fit.r.toFixed(3)}` : "r = N/A";
+
+  const parts: string[] = [
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Follow-up Change-per-Year Slopes">`,
+    `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} Change per Year (/yr) vs Entry ${f.predictorVar}`)}</text>`,
+    `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`n=${pts.length} plotted (${f.nWithSlope} total with ≥2 visits) • ${rTxt} • Practice/error bias = ${f.practiceAndErrorBias >= 0 ? "+" : ""}${f.practiceAndErrorBias.toFixed(4)}/yr`)}</text>`,
+  ];
+
+  for (const yt of niceTicks(yMin, yMax, 5)) {
+    const py = toY(yt);
+    if (py < pad.t - 2 || py > pad.t + ph + 2) continue;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(py)}" x2="${pad.l + pw}" y2="${fmtC(py)}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.65" opacity="0.55" />`,
+      `<text x="${pad.l - 8}" y="${fmtC(py + 3)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${yt.toFixed(3)}</text>`,
+    );
+  }
+  for (const xt of niceTicks(xMin, xMax, 6)) {
+    const px = toX(xt);
+    if (px < pad.l - 2 || px > pad.l + pw + 2) continue;
+    parts.push(
+      `<text x="${fmtC(px)}" y="${pad.t + ph + 15}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${xt.toFixed(1)}</text>`,
+    );
+  }
+  parts.push(
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.2" />`,
+    `<line x1="${pad.l}" y1="${fmtC(toY(0))}" x2="${pad.l + pw}" y2="${fmtC(toY(0))}" stroke="var(--svg-text, #0f172a)" stroke-width="1.1" stroke-dasharray="3,3" />`,
+  );
+
+  for (const p of pts) {
+    parts.push(
+      `<circle class="study-dot" data-person-id="${p.pid}" data-age="${p.age.toFixed(1)}" data-x-val="${p.x.toFixed(2)}" data-y-val="${p.y.toFixed(4)}" cx="${fmtC(toX(p.x))}" cy="${fmtC(toY(p.y))}" r="3.1" fill="${p.dropped ? "#dc2626" : "#2563eb"}" opacity="0.65" />`,
+    );
+  }
+
+  if (showTruth && Number.isFinite(f.meanTrueAllAliveSlope)) {
+    const ty = toY(Math.max(yMin, Math.min(yMax, f.meanTrueAllAliveSlope)));
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtC(ty)}" x2="${pad.l + pw}" y2="${fmtC(ty)}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" />`,
+    );
+  }
+  if (showFit && fit) {
+    const y0 = fit.intercept + fit.slope * xMin;
+    const y1 = fit.intercept + fit.slope * xMax;
+    parts.push(
+      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="#dc2626" stroke-width="2.1" />`,
+    );
+  }
+
+  parts.push(
+    `<circle cx="${pad.l + 6}" cy="${height - 14}" r="4" fill="#2563eb" /><text x="${pad.l + 15}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Completed</text>`,
+    `<circle cx="${pad.l + 100}" cy="${height - 14}" r="4" fill="#dc2626" /><text x="${pad.l + 109}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Dropped out</text>`,
+    `<line x1="${pad.l + 205}" y1="${height - 14}" x2="${pad.l + 225}" y2="${height - 14}" stroke="#15803d" stroke-width="2" stroke-dasharray="5,3" /><text x="${pad.l + 231}" y="${height - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">True all-alive mean slope</text>`,
+    "</svg>",
+  );
+  return parts.join("\n");
+}

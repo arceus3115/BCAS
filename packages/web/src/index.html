@@ -450,19 +450,66 @@
               <div>
                 <h2>Stage 5 &mdash; Cross-Sectional Analysis &amp; Attenuation</h2>
                 <p class="panel-lead">
-                  Compare true population relationships against selected and measured study estimates across age bands and biomarker subgroups.
+                  Compare true population relationships against selected and measured study estimates with FWL covariate adjustment, 2&times;2 age splits, and individual inspection.
                 </p>
               </div>
               <button type="button" id="btn-run-analysis" class="btn btn-primary btn-compact">Update Analysis</button>
             </div>
+            <div class="toolbar-row compact-toolbar">
+              <div class="field-inline">
+                <label for="analysis-quick-mode">View</label>
+                <select id="analysis-quick-mode">
+                  <option value="split">Age bands (2&times;2 split)</option>
+                  <option value="xy">X vs Y scatter</option>
+                  <option value="age">vs Age</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="analysis-quick-y">Outcome Y</label>
+                <select id="analysis-quick-y"></select>
+              </div>
+              <div class="field-inline">
+                <label for="analysis-quick-x">Predictor X</label>
+                <select id="analysis-quick-x"></select>
+              </div>
+              <div class="field-inline">
+                <label for="analysis-quick-color">Color / Split by</label>
+                <select id="analysis-quick-color">
+                  <option value="bio">AT Biomarker (A/T)</option>
+                  <option value="e4">APOE &epsilon;4</option>
+                  <option value="sex">Sex</option>
+                  <option value="dem">Clinical stage</option>
+                  <option value="age">Age</option>
+                  <option value="ses">SES</option>
+                  <option value="mem">Memory</option>
+                  <option value="none">Uniform</option>
+                </select>
+              </div>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-age"><span>Adj age</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-sex"><span>Adj sex</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-tiv"><span>Adj TIV</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-e4"><span>Adj &epsilon;4</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-quick-meas"><span>Measured</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-quick-fit"><span>Fit line</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="analysis-quick-truth"><span>Truth</span></label>
+            </div>
             <div id="analysis-kpi-grid" class="kpi-grid"></div>
+            <figure class="chart-figure interactive-chart-card">
+              <div id="analysis-scatter-host" class="svg-host scatter-host">
+                <p class="placeholder-note">Run Study to inspect cross-sectional scatter, 2&times;2 age split, and attenuation.</p>
+              </div>
+              <div id="analysis-hover-tip" class="spag-tip" hidden></div>
+              <figcaption>
+                Hover any participant dot for exact values &bull; Click any dot to replay full Life in Detail below.
+              </figcaption>
+            </figure>
+            <div id="analysis-inline-life" class="inline-life-drawer" hidden></div>
             <figure class="chart-figure">
               <div id="analysis-svg-host" class="svg-host">
-                <p class="placeholder-note">Run Study to inspect cross-sectional bias and attenuation.</p>
+                <p class="placeholder-note">Run Study to inspect bias decomposition.</p>
               </div>
-              <div id="analysis-scatter-host" class="svg-host scatter-host" hidden></div>
               <figcaption>
-                Comparison of true population correlation against selected true and noisy measured cohort correlations.
+                Decomposition of correlation bias: Population truth vs. true selected sample vs. noisy measured cohort.
               </figcaption>
             </figure>
             <section aria-labelledby="analysis-table-caption" class="table-wrapper">
@@ -489,34 +536,104 @@
               <div>
                 <h2>Stage 6 &mdash; Longitudinal Follow-up &amp; Practice Masking</h2>
                 <p class="panel-lead">
-                  Track repeated visits over follow-up to separate true biological change from practice gains and selective dropout.
+                  Track repeated visits over follow-up to separate true biological change from practice gains, retest error, and selective dropout.
                 </p>
               </div>
               <button type="button" id="btn-run-follow" class="btn btn-primary btn-compact">Update Follow-up</button>
             </div>
+            <div class="toolbar-row compact-toolbar">
+              <div class="field-inline">
+                <label for="follow-quick-view">Plot</label>
+                <select id="follow-quick-view">
+                  <option value="traj">Courses</option>
+                  <option value="chg">Change per year (/yr)</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="follow-quick-time">X axis</label>
+                <select id="follow-quick-time">
+                  <option value="age">Age (yrs)</option>
+                  <option value="years">Years from entry</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="follow-quick-ly">Outcome</label>
+                <select id="follow-quick-ly"></select>
+              </div>
+              <div class="field-inline">
+                <label for="follow-quick-lx">Slope predictor</label>
+                <select id="follow-quick-lx"></select>
+              </div>
+              <div class="field-inline">
+                <label for="follow-quick-yrs">Duration</label>
+                <select id="follow-quick-yrs">
+                  <option value="3">3 yrs</option>
+                  <option value="6">6 yrs</option>
+                  <option value="10">10 yrs</option>
+                  <option value="15">15 yrs</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="follow-quick-step">Cadence</label>
+                <select id="follow-quick-step">
+                  <option value="6">Every 6 mo</option>
+                  <option value="12">Annual (12 mo)</option>
+                  <option value="24">Every 24 mo</option>
+                </select>
+              </div>
+              <label class="edited-toggle"><input type="checkbox" id="follow-quick-meas"><span>Measured</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="follow-quick-prac"><span>Practice</span></label>
+              <label class="edited-toggle"><input type="checkbox" id="follow-quick-truth"><span>Truth overlay</span></label>
+            </div>
             <div id="follow-kpi-grid" class="kpi-grid"></div>
+            <figure class="chart-figure interactive-chart-card">
+              <div id="follow-courses-host" class="svg-host">
+                <p class="placeholder-note">Run Study to plot longitudinal participant courses and slopes.</p>
+              </div>
+              <div id="follow-hover-tip" class="spag-tip" hidden></div>
+              <figcaption>
+                Hover any individual trajectory or slope point &bull; Click to inspect Life in Detail with entry and follow-up visit markers.
+              </figcaption>
+            </figure>
+            <div id="follow-inline-life" class="inline-life-drawer" hidden></div>
             <figure class="chart-figure">
               <div id="follow-svg-host" class="svg-host">
-                <p class="placeholder-note">Run Study to evaluate longitudinal trajectories and visit attendance.</p>
+                <p class="placeholder-note">Run Study to evaluate visit-mean comparison.</p>
               </div>
               <figcaption>
                 Measured vs. true attended vs. true all-alive mean trajectories across scheduled follow-up visits.
               </figcaption>
             </figure>
-            <section aria-labelledby="follow-table-caption" class="table-wrapper">
-              <table id="follow-table">
-                <caption id="follow-table-caption">Follow-up Slopes &amp; Visit Attendance</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Metric</th>
-                    <th scope="col">Count</th>
-                    <th scope="col">Mean / Rate</th>
-                    <th scope="col">Detail</th>
-                  </tr>
-                </thead>
-                <tbody id="follow-table-body"></tbody>
-              </table>
-            </section>
+            <div class="split-grid-2col">
+              <section aria-labelledby="follow-table-caption" class="table-wrapper">
+                <table id="follow-table">
+                  <caption id="follow-table-caption">Longitudinal vs. Cross-Sectional Slopes</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Metric</th>
+                      <th scope="col">Count</th>
+                      <th scope="col">Mean / Rate</th>
+                      <th scope="col">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody id="follow-table-body"></tbody>
+                </table>
+              </section>
+              <section aria-labelledby="follow-attendance-caption" class="table-wrapper">
+                <table id="follow-attendance-table">
+                  <caption id="follow-attendance-caption">Visit Attendance &amp; Study Retention Matrix</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Visit</th>
+                      <th scope="col">Seen (N / %)</th>
+                      <th scope="col">Alive %</th>
+                      <th scope="col">Left Study %</th>
+                    </tr>
+                  </thead>
+                  <tbody id="follow-attendance-body"></tbody>
+                </table>
+              </section>
+            </div>
           </div>
         </div>
 

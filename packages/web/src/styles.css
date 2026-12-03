@@ -1595,6 +1595,29 @@ details:not([open])::details-content {
   cursor: pointer;
 }
 
+.study-dot,
+.study-trace {
+  cursor: pointer;
+}
+
+.study-trace:hover {
+  stroke-width: 2.3;
+  opacity: 0.9;
+}
+
+.split-grid-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  align-items: start;
+}
+
+@media (width < 1100px) {
+  .split-grid-2col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .row-clickable:hover {
   background: var(--surface-elev);
 }
