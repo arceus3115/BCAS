@@ -1,9 +1,15 @@
 import {
   type AnalysisConfig,
+  COHORT_CURVE_DEFS,
+  COHORT_CURVE_MAP,
+  type CohortCurveKey,
+  createDefaultCohortCurves,
+  createDefaultSettings,
   DROPOUT_PARAM_DEFS,
   type DropoutConfig,
   type EnrollmentConfig,
   type InterventionConfig,
+  MEASUREMENT_FIELD_META,
   MEASUREMENT_PARAM_DEFS,
   MEASUREMENT_PHENOTYPE_SPECS,
   type MeasurementConfig,
@@ -12,6 +18,10 @@ import {
   type ParsedSettingsResult,
   type PhenotypeId,
   parseSettingsJson,
+  SELECTION_STRATEGY_SCHEMAS,
+  type SelectionCriteriaValue,
+  type SelectionStrategyId,
+  type SelectionStrategySchema,
   type SettingsDocument,
   serializeSettingsJson,
   WORLD_PARAM_DEFS,
@@ -23,6 +33,7 @@ import {
   FOLLOWUP_PARAM_DEFS,
   INTERVENTION_PARAM_DEFS,
   SELECTION_PARAM_DEFS,
+  type SelectionPresetId,
 } from "@bcas/stages";
 
 export type WorldControlSectionId = "population" | "baseline" | "chains";
@@ -304,6 +315,485 @@ export function setMeasurementConfigRule(
   value: number,
 ): void {
   ms[pheno][field] = value;
+}
+
+const SELECTION_ALIAS_TO_CANONICAL: Readonly<Record<string, SelectionStrategyId>> = {
+  nondemented: "nondem",
+  biomarker_negative: "nondem",
+  superager: "super",
+  maintainer: "maint",
+  slope_maintainer: "maint",
+  a4_like: "a4",
+};
+
+/** Resolve any selection preset or alias to its canonical `SelectionStrategyId`. */
+export function getCanonicalSelectionStrategyId(preset: SelectionPresetId): SelectionStrategyId {
+  if (preset in SELECTION_ALIAS_TO_CANONICAL) {
+    return SELECTION_ALIAS_TO_CANONICAL[preset] ?? "random";
+  }
+  const found = SELECTION_STRATEGY_SCHEMAS.find((s) => s.id === preset);
+  return found ? found.id : "random";
+}
+
+/** Look up the `SelectionStrategySchema` for any preset or alias. */
+export function getSelectionStrategySchema(preset: SelectionPresetId): SelectionStrategySchema {
+  const canonical = getCanonicalSelectionStrategyId(preset);
+  const found = SELECTION_STRATEGY_SCHEMAS.find((s) => s.id === canonical);
+  if (!found) {
+    throw new Error(`Unknown selection strategy: ${preset}`);
+  }
+  return found;
+}
+
+/** Update a strategy-specific criterion inside `settings.select.q[canonical]`. */
+export function setSelectionCriteriaValue(
+  settings: SettingsDocument,
+  preset: SelectionPresetId,
+  key: string,
+  value: SelectionCriteriaValue,
+): void {
+  const canonical = getCanonicalSelectionStrategyId(preset);
+  const schema = getSelectionStrategySchema(preset);
+  const bucket = settings.select.q[canonical] ?? { ...schema.defaults };
+  bucket[key] = value;
+  settings.select.q[canonical] = bucket;
+}
+
+/** Reset a selection strategy's criteria dictionary back to baseline (or schema defaults). */
+export function resetSelectionPresetCriteria(
+  settings: SettingsDocument,
+  preset: SelectionPresetId,
+  baseline?: SettingsDocument,
+): void {
+  const canonical = getCanonicalSelectionStrategyId(preset);
+  const schema = getSelectionStrategySchema(preset);
+  const baseBucket = baseline?.select.q[canonical] ?? schema.defaults;
+  settings.select.q[canonical] = { ...baseBucket };
+}
+
+/** Update a single knot (for women, men, or both) on a cohort exposure/birth curve. */
+export function setCohortCurveKnot(
+  settings: SettingsDocument,
+  curveKey: CohortCurveKey,
+  sex: "w" | "m" | "both",
+  knotIndex: number,
+  value: number,
+): void {
+  const def = COHORT_CURVE_MAP.get(curveKey);
+  const curve = settings.world.cohort[curveKey];
+  if (!def || !curve || knotIndex < 0 || knotIndex >= curve.w.length) return;
+  const clamped = Math.max(0, Math.min(def.max, Number.isFinite(value) ? value : 0));
+  const decimals = Math.max(0, -Math.floor(Math.log10(def.step) + 1e-9));
+  const snapped = Number((Math.round(clamped / def.step) * def.step).toFixed(decimals));
+  if (sex === "w" || sex === "both") {
+    curve.w[knotIndex] = snapped;
+  }
+  if (sex === "m" || sex === "both") {
+    curve.m[knotIndex] = snapped;
+  }
+}
+
+/** Reset a single cohort curve back to baseline (or v104 defaults). */
+export function resetCohortCurve(
+  settings: SettingsDocument,
+  curveKey: CohortCurveKey,
+  baseline?: SettingsDocument,
+): void {
+  const fallback = createDefaultCohortCurves()[curveKey];
+  const src = baseline?.world.cohort[curveKey] ?? fallback;
+  settings.world.cohort[curveKey] = {
+    w: [...src.w],
+    m: [...src.m],
+  };
+}
+
+/** Reset one `WorldParams` field back to baseline. */
+export function resetWorldParam(
+  settings: SettingsDocument,
+  baseline: SettingsDocument,
+  key: keyof WorldParams,
+): void {
+  const p = settings.world.p as unknown as Record<string, number | boolean>;
+  const b = baseline.world.p as unknown as Record<string, number | boolean>;
+  const val = b[key];
+  if (val !== undefined) {
+    p[key] = val;
+    if (key === "ad" && val === true) settings.world.p.adx = false;
+    if (key === "adx" && val === true) settings.world.p.ad = false;
+  }
+}
+
+/** Reset all parameters in a `WorldParams` group (e.g. `ad`, `aging`, `late`) back to baseline. */
+export function resetWorldGroup(
+  settings: SettingsDocument,
+  baseline: SettingsDocument,
+  groupId: string,
+): void {
+  for (const def of WORLD_PARAM_DEFS) {
+    if (def.group === groupId) {
+      resetWorldParam(settings, baseline, def.key as keyof WorldParams);
+    }
+  }
+}
+
+/** Reset measurement validity/error/practice parameters for a single phenotype back to baseline. */
+export function resetMeasurementPhenotype(
+  settings: SettingsDocument,
+  baseline: SettingsDocument,
+  pheno: PhenotypeId,
+): void {
+  settings.measure.ms[pheno] = { ...baseline.measure.ms[pheno] };
+}
+
+/** Reset all visit missingness & dropout parameters (`mx`) back to baseline. */
+export function resetDropoutConfig(settings: SettingsDocument, baseline: SettingsDocument): void {
+  settings.measure.mx = { ...baseline.measure.mx };
+}
+
+export interface ParamDiffEntry {
+  readonly scope: "world" | "study";
+  readonly section: string;
+  readonly group: string;
+  readonly key: string;
+  readonly label: string;
+  readonly baselineValue: string;
+  readonly currentValue: string;
+  readonly unit?: string;
+  readonly revertKind:
+    | "worldParam"
+    | "cohortCurve"
+    | "measureRule"
+    | "dropout"
+    | "enroll"
+    | "selectTop"
+    | "selectCriteria"
+    | "analysis"
+    | "followup"
+    | "intervention";
+  readonly revertTarget: string;
+}
+
+export interface SettingsDiffReport {
+  readonly entries: readonly ParamDiffEntry[];
+  readonly worldDiffCount: number;
+  readonly studyDiffCount: number;
+  readonly totalDiffCount: number;
+}
+
+function fmtDiffVal(val: unknown): string {
+  if (val === null) return "none";
+  if (val === undefined) return "—";
+  if (typeof val === "boolean") return val ? "ON" : "OFF";
+  if (typeof val === "number") {
+    return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(4)));
+  }
+  return String(val);
+}
+
+/** Compare `current` settings against `baseline` across World, Cohorts, Measurement, Dropout, and Study stages. */
+export function computeSettingsDiff(
+  current: SettingsDocument,
+  baseline: SettingsDocument = createDefaultSettings(),
+): SettingsDiffReport {
+  const entries: ParamDiffEntry[] = [];
+
+  // 1. World params
+  const curP = current.world.p as unknown as Record<string, number | boolean>;
+  const baseP = baseline.world.p as unknown as Record<string, number | boolean>;
+  for (const def of WORLD_PARAM_DEFS) {
+    if (curP[def.key] !== baseP[def.key]) {
+      const meta = WORLD_GROUP_META[def.group];
+      entries.push({
+        scope: "world",
+        section: "World Parameters",
+        group: meta?.label ?? def.group,
+        key: def.key,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseP[def.key]),
+        currentValue: fmtDiffVal(curP[def.key]),
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "worldParam",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  // 2. Cohort curves
+  for (const def of COHORT_CURVE_DEFS) {
+    const curC = current.world.cohort[def.key];
+    const baseC = baseline.world.cohort[def.key];
+    let diffKnots = 0;
+    for (let i = 0; i < def.defaultW.length; i++) {
+      if (curC.w[i] !== baseC.w[i] || curC.m[i] !== baseC.m[i]) {
+        diffKnots++;
+      }
+    }
+    if (diffKnots > 0) {
+      entries.push({
+        scope: "world",
+        section: "Cohort Curves",
+        group: def.label,
+        key: `cohort.${def.key}`,
+        label: `${def.label} curve`,
+        baselineValue: "v104 knots",
+        currentValue: `${diffKnots} modified knot(s)`,
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "cohortCurve",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  // 3. Measurement rules
+  for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
+    const curM = current.measure.ms[spec.key];
+    const baseM = baseline.measure.ms[spec.key];
+    for (const meta of MEASUREMENT_FIELD_META) {
+      if (curM[meta.field] !== baseM[meta.field]) {
+        entries.push({
+          scope: "study",
+          section: "Measurement",
+          group: spec.label,
+          key: `${spec.key}.${meta.field}`,
+          label: `${spec.label} — ${meta.label}`,
+          baselineValue: fmtDiffVal(baseM[meta.field]),
+          currentValue: fmtDiffVal(curM[meta.field]),
+          revertKind: "measureRule",
+          revertTarget: `${spec.key}.${meta.field}`,
+        });
+      }
+    }
+  }
+
+  // 4. Dropout rules
+  const curMx = current.measure.mx as unknown as Record<string, number | boolean>;
+  const baseMx = baseline.measure.mx as unknown as Record<string, number | boolean>;
+  for (const def of DROPOUT_PARAM_DEFS) {
+    if (curMx[def.key] !== baseMx[def.key]) {
+      entries.push({
+        scope: "study",
+        section: "Attrition",
+        group: "Visit Missingness & Dropout",
+        key: def.key,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseMx[def.key]),
+        currentValue: fmtDiffVal(curMx[def.key]),
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "dropout",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  // 5. Enrollment
+  const curEn = current.enroll as unknown as Record<string, unknown>;
+  const baseEn = baseline.enroll as unknown as Record<string, unknown>;
+  for (const def of ENROLLMENT_PARAM_DEFS) {
+    if (curEn[def.key] !== baseEn[def.key]) {
+      entries.push({
+        scope: "study",
+        section: "Enrollment",
+        group: "Enrollment",
+        key: `enroll.${def.key}`,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseEn[def.key]),
+        currentValue: fmtDiffVal(curEn[def.key]),
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "enroll",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  // 6. Selection top-level & per-strategy criteria
+  if (current.select.strat !== baseline.select.strat) {
+    entries.push({
+      scope: "study",
+      section: "Selection",
+      group: "Selection",
+      key: "select.strat",
+      label: "Selection preset",
+      baselineValue: baseline.select.strat,
+      currentValue: current.select.strat,
+      revertKind: "selectTop",
+      revertTarget: "strat",
+    });
+  }
+  if (current.select.seed !== baseline.select.seed) {
+    entries.push({
+      scope: "study",
+      section: "Selection",
+      group: "Selection",
+      key: "select.seed",
+      label: "Selection PRNG seed",
+      baselineValue: String(baseline.select.seed),
+      currentValue: String(current.select.seed),
+      revertKind: "selectTop",
+      revertTarget: "seed",
+    });
+  }
+  if (current.select.meas !== baseline.select.meas) {
+    entries.push({
+      scope: "study",
+      section: "Selection",
+      group: "Selection",
+      key: "select.meas",
+      label: "Select on measured values",
+      baselineValue: fmtDiffVal(baseline.select.meas),
+      currentValue: fmtDiffVal(current.select.meas),
+      revertKind: "selectTop",
+      revertTarget: "meas",
+    });
+  }
+
+  for (const schema of SELECTION_STRATEGY_SCHEMAS) {
+    const curQ = current.select.q[schema.id] ?? {};
+    const baseQ = baseline.select.q[schema.id] ?? schema.defaults;
+    const keys = new Set([...Object.keys(baseQ), ...Object.keys(curQ)]);
+    for (const k of keys) {
+      if (curQ[k] !== baseQ[k]) {
+        entries.push({
+          scope: "study",
+          section: "Selection Criteria",
+          group: schema.label,
+          key: `select.q.${schema.id}.${k}`,
+          label: `${schema.id}.${k}`,
+          baselineValue: fmtDiffVal(baseQ[k]),
+          currentValue: fmtDiffVal(curQ[k]),
+          revertKind: "selectCriteria",
+          revertTarget: `${schema.id}:${k}`,
+        });
+      }
+    }
+  }
+
+  // 7. Analysis & Follow-up
+  const curAn = current.analysis as unknown as Record<string, unknown>;
+  const baseAn = baseline.analysis as unknown as Record<string, unknown>;
+  for (const def of ANALYSIS_PARAM_DEFS) {
+    if (curAn[def.key] !== baseAn[def.key]) {
+      entries.push({
+        scope: "study",
+        section: "Analysis",
+        group: "Cross-Sectional Analysis",
+        key: `analysis.${def.key}`,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseAn[def.key]),
+        currentValue: fmtDiffVal(curAn[def.key]),
+        revertKind: "analysis",
+        revertTarget: def.key,
+      });
+    }
+  }
+  for (const def of FOLLOWUP_PARAM_DEFS) {
+    if (curAn[def.key] !== baseAn[def.key]) {
+      entries.push({
+        scope: "study",
+        section: "Follow-up",
+        group: "Longitudinal Follow-up",
+        key: `followup.${def.key}`,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseAn[def.key]),
+        currentValue: fmtDiffVal(curAn[def.key]),
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "followup",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  // 8. Intervention
+  const curIv = current.interv as unknown as Record<string, unknown>;
+  const baseIv = baseline.interv as unknown as Record<string, unknown>;
+  for (const def of INTERVENTION_PARAM_DEFS) {
+    if (curIv[def.key] !== baseIv[def.key]) {
+      entries.push({
+        scope: "study",
+        section: "Intervention",
+        group: "Intervention Trial",
+        key: `interv.${def.key}`,
+        label: def.label,
+        baselineValue: fmtDiffVal(baseIv[def.key]),
+        currentValue: fmtDiffVal(curIv[def.key]),
+        ...(def.unit ? { unit: def.unit } : {}),
+        revertKind: "intervention",
+        revertTarget: def.key,
+      });
+    }
+  }
+
+  const worldDiffCount = entries.filter((e) => e.scope === "world").length;
+  const studyDiffCount = entries.length - worldDiffCount;
+  return {
+    entries,
+    worldDiffCount,
+    studyDiffCount,
+    totalDiffCount: entries.length,
+  };
+}
+
+/** Revert a single parameter entry from `SettingsDiffReport` back to `baseline`. */
+export function revertSettingsDiffEntry(
+  settings: SettingsDocument,
+  baseline: SettingsDocument,
+  entry: ParamDiffEntry,
+): void {
+  switch (entry.revertKind) {
+    case "worldParam":
+      resetWorldParam(settings, baseline, entry.revertTarget as keyof WorldParams);
+      break;
+    case "cohortCurve":
+      resetCohortCurve(settings, entry.revertTarget as CohortCurveKey, baseline);
+      break;
+    case "measureRule": {
+      const [pheno, field] = entry.revertTarget.split(".") as [PhenotypeId, MeasureRuleField];
+      settings.measure.ms[pheno][field] = baseline.measure.ms[pheno][field];
+      break;
+    }
+    case "dropout": {
+      const cur = settings.measure.mx as unknown as Record<string, number | boolean>;
+      const base = baseline.measure.mx as unknown as Record<string, number | boolean>;
+      const val = base[entry.revertTarget];
+      if (val !== undefined) cur[entry.revertTarget] = val;
+      break;
+    }
+    case "enroll": {
+      const cur = settings.enroll as unknown as Record<string, string | number>;
+      const base = baseline.enroll as unknown as Record<string, string | number>;
+      const val = base[entry.revertTarget];
+      if (val !== undefined) cur[entry.revertTarget] = val;
+      break;
+    }
+    case "selectTop": {
+      if (entry.revertTarget === "strat") settings.select.strat = baseline.select.strat;
+      else if (entry.revertTarget === "seed") settings.select.seed = baseline.select.seed;
+      else if (entry.revertTarget === "meas") settings.select.meas = baseline.select.meas;
+      break;
+    }
+    case "selectCriteria": {
+      const [stratId, critKey] = entry.revertTarget.split(":");
+      if (stratId && critKey) {
+        const baseVal = baseline.select.q[stratId]?.[critKey];
+        if (baseVal !== undefined && settings.select.q[stratId]) {
+          settings.select.q[stratId][critKey] = baseVal;
+        }
+      }
+      break;
+    }
+    case "analysis":
+    case "followup": {
+      const cur = settings.analysis as unknown as Record<string, unknown>;
+      const base = baseline.analysis as unknown as Record<string, unknown>;
+      cur[entry.revertTarget] = base[entry.revertTarget];
+      break;
+    }
+    case "intervention": {
+      const cur = settings.interv as unknown as Record<string, unknown>;
+      const base = baseline.interv as unknown as Record<string, unknown>;
+      cur[entry.revertTarget] = base[entry.revertTarget];
+      break;
+    }
+  }
 }
 
 /** Serialize active BCAS settings to versioned v104-compatible JSON text. */

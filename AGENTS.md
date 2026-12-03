@@ -65,3 +65,12 @@ npm run typecheck   # Strict TypeScript check across all workspaces
 npm test            # Run unit tests via Node built-in test runner
 npm run check       # Full pre-commit gate: lint + typecheck + test
 ```
+
+---
+
+## 4. Orchestration & Branching Workflow
+
+Whenever an orchestrator is run or a design is decomposed into smaller tasks, follow this workflow:
+1. **Make the larger system design**: Define the overall architecture, interfaces, and integration points first.
+2. **Break it up into smaller tasks**: Split the system design into discrete, well-scoped tasks.
+3. **Branch per task and merge back**: Create a dedicated branch for each smaller task, implement and verify it on that branch, and merge it back into the original working branch.

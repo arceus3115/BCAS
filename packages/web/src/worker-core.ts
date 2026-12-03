@@ -6,6 +6,8 @@ import {
   describeWorldEquations,
   evaluateLife,
   evaluateRealityChecks,
+  PHENOTYPE_IDS,
+  type PhenotypeId,
   type RealityCheckScorecard,
   runWorld,
   type SettingsDocument,
@@ -35,16 +37,21 @@ import {
   type WorldStageOutput,
 } from "@bcas/stages";
 import type {
+  AnalysisScatterPoint,
   EvaluateLifePayload,
   ExportCsvPayload,
   LifeEventMarker,
   LifePoint,
   PersonQuickInfo,
+  PhenotypeAgeBinStats,
   RunPipelinePayload,
   RunWorldPayload,
+  SurvivalAgePoint,
   WorkerRequest,
   WorkerResponse,
+  WorldAgeBinSummary,
   WorldOverviewSummary,
+  WorldPopulationCurves,
 } from "./protocol.ts";
 
 const APOE_LABELS = ["e2/e2", "e2/e3", "e2/e4", "e3/e3", "e3/e4", "e4/e4"] as const;
@@ -432,6 +439,269 @@ function validateMeasurementPrecheck(settings: SettingsDocument): void {
   }
 }
 
+const AGE_BIN_START = 20;
+const AGE_BIN_WIDTH = 2;
+const AGE_BIN_COUNT = 41; // 20..21 through 100..101
+const HIST_BINS = 128;
+
+interface PhenoHistSpec {
+  readonly lo: number;
+  readonly hi: number;
+  readonly log: boolean;
+}
+
+const PHENO_HIST_SPECS: Readonly<Record<PhenotypeId, PhenoHistSpec>> = {
+  mem: { lo: -8, hi: 4, log: false },
+  sem: { lo: -8, hi: 4, log: false },
+  spd: { lo: -8, hi: 4, log: false },
+  exe: { lo: -8, hi: 4, log: false },
+  mot: { lo: -8, hi: 4, log: false },
+  mmse: { lo: 0, hi: 30.5, log: false },
+  cdr: { lo: 0, hi: 18.2, log: false },
+  wba: { lo: 500, hi: 1700, log: false },
+  tiv: { lo: 1000, hi: 2100, log: false },
+  hip: { lo: 0.5, hi: 12.5, log: false },
+  ctx: { lo: 1.6, hi: 3.6, log: false },
+  wmh: { lo: Math.log(0.02), hi: Math.log(500), log: true },
+  amy: { lo: -25, hi: 200, log: false },
+  ptau: { lo: Math.log(0.03), hi: Math.log(12), log: true },
+  tau: { lo: 0.85, hi: 3.6, log: false },
+};
+
+function histQuantile(
+  hist: Uint32Array,
+  offset: number,
+  total: number,
+  q: number,
+  spec: PhenoHistSpec,
+): number {
+  if (total <= 0) return Number.NaN;
+  const target = q * (total - 1);
+  let cum = 0;
+  for (let h = 0; h < HIST_BINS; h++) {
+    const c = hist[offset + h] ?? 0;
+    const nextCum = cum + c;
+    if (nextCum > target || h === HIST_BINS - 1) {
+      const frac = c > 0 ? Math.max(0, Math.min(1, (target - cum) / c)) : 0.5;
+      const u = (h + frac) / HIST_BINS;
+      const raw = spec.lo + u * (spec.hi - spec.lo);
+      return spec.log ? Math.exp(raw) : raw;
+    }
+    cum = nextCum;
+  }
+  return Number.NaN;
+}
+
+function computeWorldPopulationCurves(world: WorldState): WorldPopulationCurves {
+  const snap = world.snapshot;
+  const pop = world.population;
+  const nPhenos = PHENOTYPE_IDS.length;
+  const cells = AGE_BIN_COUNT * nPhenos;
+
+  const binLiving = new Uint32Array(AGE_BIN_COUNT);
+  const binCu = new Uint32Array(AGE_BIN_COUNT);
+  const binMci = new Uint32Array(AGE_BIN_COUNT);
+  const binDem = new Uint32Array(AGE_BIN_COUNT);
+  const binAmyPos = new Uint32Array(AGE_BIN_COUNT);
+  const binTauPos = new Uint32Array(AGE_BIN_COUNT);
+
+  const countAll = new Uint32Array(cells);
+  const sumAll = new Float64Array(cells);
+  const sumSqAll = new Float64Array(cells);
+  const countF = new Uint32Array(cells);
+  const sumF = new Float64Array(cells);
+  const countM = new Uint32Array(cells);
+  const sumM = new Float64Array(cells);
+  const countE4Pos = new Uint32Array(cells);
+  const sumE4Pos = new Float64Array(cells);
+  const countE4Neg = new Uint32Array(cells);
+  const sumE4Neg = new Float64Array(cells);
+  const countNonDem = new Uint32Array(cells);
+  const sumNonDem = new Float64Array(cells);
+  const countDem = new Uint32Array(cells);
+  const sumDem = new Float64Array(cells);
+  const hist = new Uint32Array(cells * HIST_BINS);
+
+  // Survival accumulators over ages 0..106
+  const deadAtAll = new Uint32Array(107);
+  const deadAtF = new Uint32Array(107);
+  const deadAtM = new Uint32Array(107);
+  let totalAll = 0;
+  let totalF = 0;
+  let totalM = 0;
+
+  const phenoArrays = PHENOTYPE_IDS.map((k) => snap.byPhenotype[k]);
+  const phenoSpecs = PHENOTYPE_IDS.map((k) => PHENO_HIST_SPECS[k]);
+
+  for (let i = 0; i < world.count; i++) {
+    const isFemale = pop.sex[i] === 1;
+    totalAll++;
+    if (isFemale) totalF++;
+    else totalM++;
+
+    const rawDeath = pop.deathAge[i];
+    if (pop.diedInChildhood[i] === 1) {
+      deadAtAll[0] = (deadAtAll[0] ?? 0) + 1;
+      if (isFemale) deadAtF[0] = (deadAtF[0] ?? 0) + 1;
+      else deadAtM[0] = (deadAtM[0] ?? 0) + 1;
+    } else if (rawDeath !== undefined && Number.isFinite(rawDeath)) {
+      const bucket = rawDeath < 18 ? 0 : Math.min(106, Math.floor(rawDeath));
+      deadAtAll[bucket] = (deadAtAll[bucket] ?? 0) + 1;
+      if (isFemale) deadAtF[bucket] = (deadAtF[bucket] ?? 0) + 1;
+      else deadAtM[bucket] = (deadAtM[bucket] ?? 0) + 1;
+    }
+
+    if (snap.aliveAtStudyYear[i] !== 1) continue;
+    const age = snap.ageAtStudyYear[i] ?? -1;
+    if (age < AGE_BIN_START) continue;
+    const bIdx = Math.floor((age - AGE_BIN_START) / AGE_BIN_WIDTH);
+    if (bIdx < 0 || bIdx >= AGE_BIN_COUNT) continue;
+
+    binLiving[bIdx] = (binLiving[bIdx] ?? 0) + 1;
+    const stage = snap.clinicalStage[i] ?? 0;
+    if (stage === ClinicalStageCode.DEMENTIA) {
+      binDem[bIdx] = (binDem[bIdx] ?? 0) + 1;
+    } else if (stage === ClinicalStageCode.MCI) {
+      binMci[bIdx] = (binMci[bIdx] ?? 0) + 1;
+    } else {
+      binCu[bIdx] = (binCu[bIdx] ?? 0) + 1;
+    }
+    if ((snap.amyloidCl[i] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL) {
+      binAmyPos[bIdx] = (binAmyPos[bIdx] ?? 0) + 1;
+    }
+    if ((snap.tauSuvr[i] ?? 0) >= T_POS_SUVR) {
+      binTauPos[bIdx] = (binTauPos[bIdx] ?? 0) + 1;
+    }
+
+    const isE4 = (pop.apoeE4[i] ?? 0) > 0;
+    const isDem = snap.dementiaFlag[i] === 1;
+
+    for (let pIdx = 0; pIdx < nPhenos; pIdx++) {
+      const val = phenoArrays[pIdx]?.[i];
+      if (val === undefined || !Number.isFinite(val)) continue;
+      const cell = bIdx * nPhenos + pIdx;
+
+      countAll[cell] = (countAll[cell] ?? 0) + 1;
+      sumAll[cell] = (sumAll[cell] ?? 0) + val;
+      sumSqAll[cell] = (sumSqAll[cell] ?? 0) + val * val;
+
+      if (isFemale) {
+        countF[cell] = (countF[cell] ?? 0) + 1;
+        sumF[cell] = (sumF[cell] ?? 0) + val;
+      } else {
+        countM[cell] = (countM[cell] ?? 0) + 1;
+        sumM[cell] = (sumM[cell] ?? 0) + val;
+      }
+
+      if (isE4) {
+        countE4Pos[cell] = (countE4Pos[cell] ?? 0) + 1;
+        sumE4Pos[cell] = (sumE4Pos[cell] ?? 0) + val;
+      } else {
+        countE4Neg[cell] = (countE4Neg[cell] ?? 0) + 1;
+        sumE4Neg[cell] = (sumE4Neg[cell] ?? 0) + val;
+      }
+
+      if (isDem) {
+        countDem[cell] = (countDem[cell] ?? 0) + 1;
+        sumDem[cell] = (sumDem[cell] ?? 0) + val;
+      } else {
+        countNonDem[cell] = (countNonDem[cell] ?? 0) + 1;
+        sumNonDem[cell] = (sumNonDem[cell] ?? 0) + val;
+      }
+
+      const spec = phenoSpecs[pIdx];
+      if (spec) {
+        const mapped = spec.log ? Math.log(Math.max(1e-6, val)) : val;
+        const frac = (mapped - spec.lo) / (spec.hi - spec.lo);
+        const hIdx = Math.max(0, Math.min(HIST_BINS - 1, Math.floor(frac * HIST_BINS)));
+        const slot = cell * HIST_BINS + hIdx;
+        hist[slot] = (hist[slot] ?? 0) + 1;
+      }
+    }
+  }
+
+  const bins: WorldAgeBinSummary[] = [];
+  for (let b = 0; b < AGE_BIN_COUNT; b++) {
+    const nLiv = binLiving[b] ?? 0;
+    const ageMin = AGE_BIN_START + b * AGE_BIN_WIDTH;
+    const ageMax = ageMin + AGE_BIN_WIDTH - 1;
+    const denom = nLiv > 0 ? nLiv : 1;
+    bins.push({
+      ageMin,
+      ageMax,
+      ageMid: ageMin + (AGE_BIN_WIDTH - 1) * 0.5,
+      nLiving: nLiv,
+      cuPct: nLiv > 0 ? (100 * (binCu[b] ?? 0)) / denom : 0,
+      mciPct: nLiv > 0 ? (100 * (binMci[b] ?? 0)) / denom : 0,
+      demPct: nLiv > 0 ? (100 * (binDem[b] ?? 0)) / denom : 0,
+      amyPosPct: nLiv > 0 ? (100 * (binAmyPos[b] ?? 0)) / denom : 0,
+      tauPosPct: nLiv > 0 ? (100 * (binTauPos[b] ?? 0)) / denom : 0,
+    });
+  }
+
+  const byPhenotypeObj: Record<string, PhenotypeAgeBinStats[]> = {};
+  for (let pIdx = 0; pIdx < nPhenos; pIdx++) {
+    const pheno = PHENOTYPE_IDS[pIdx];
+    const spec = phenoSpecs[pIdx];
+    if (!pheno || !spec) continue;
+    const series: PhenotypeAgeBinStats[] = [];
+    for (let b = 0; b < AGE_BIN_COUNT; b++) {
+      const cell = b * nPhenos + pIdx;
+      const n = countAll[cell] ?? 0;
+      const sum = sumAll[cell] ?? 0;
+      const sumSq = sumSqAll[cell] ?? 0;
+      const mean = n > 0 ? sum / n : Number.NaN;
+      const variance = n >= 2 ? Math.max(0, (sumSq - (sum * sum) / n) / (n - 1)) : 0;
+      const nF = countF[cell] ?? 0;
+      const nM = countM[cell] ?? 0;
+      const nE4P = countE4Pos[cell] ?? 0;
+      const nE4N = countE4Neg[cell] ?? 0;
+      const nND = countNonDem[cell] ?? 0;
+      const nD = countDem[cell] ?? 0;
+      series.push({
+        ageMid: AGE_BIN_START + b * AGE_BIN_WIDTH + (AGE_BIN_WIDTH - 1) * 0.5,
+        n,
+        mean,
+        sd: n >= 2 ? Math.sqrt(variance) : Number.NaN,
+        p10: histQuantile(hist, cell * HIST_BINS, n, 0.1, spec),
+        p50: histQuantile(hist, cell * HIST_BINS, n, 0.5, spec),
+        p90: histQuantile(hist, cell * HIST_BINS, n, 0.9, spec),
+        meanFemale: nF > 0 ? (sumF[cell] ?? 0) / nF : Number.NaN,
+        meanMale: nM > 0 ? (sumM[cell] ?? 0) / nM : Number.NaN,
+        meanE4Pos: nE4P > 0 ? (sumE4Pos[cell] ?? 0) / nE4P : Number.NaN,
+        meanE4Neg: nE4N > 0 ? (sumE4Neg[cell] ?? 0) / nE4N : Number.NaN,
+        meanNonDem: nND > 0 ? (sumNonDem[cell] ?? 0) / nND : Number.NaN,
+        meanDem: nD > 0 ? (sumDem[cell] ?? 0) / nD : Number.NaN,
+      });
+    }
+    byPhenotypeObj[pheno] = series;
+  }
+
+  const survival: SurvivalAgePoint[] = [];
+  let cumDeadAll = deadAtAll[0] ?? 0;
+  let cumDeadF = deadAtF[0] ?? 0;
+  let cumDeadM = deadAtM[0] ?? 0;
+  for (let age = 18; age <= 105; age++) {
+    survival.push({
+      age,
+      allPct: totalAll > 0 ? (100 * (totalAll - cumDeadAll)) / totalAll : 0,
+      femalePct: totalF > 0 ? (100 * (totalF - cumDeadF)) / totalF : 0,
+      malePct: totalM > 0 ? (100 * (totalM - cumDeadM)) / totalM : 0,
+    });
+    cumDeadAll += deadAtAll[age] ?? 0;
+    cumDeadF += deadAtF[age] ?? 0;
+    cumDeadM += deadAtM[age] ?? 0;
+  }
+
+  return {
+    bins,
+    byPhenotype: byPhenotypeObj as unknown as Readonly<
+      Record<PhenotypeId, readonly PhenotypeAgeBinStats[]>
+    >,
+    survival,
+  };
+}
+
 function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState): RunWorldPayload {
   // Always run fresh when explicitly requested by user, updating cache cleanly
   const validation = validateWorldConfig(settings.world);
@@ -447,6 +717,7 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
   const worldMs = performance.now() - t0;
   const scorecard = evaluateRealityChecks(world);
   const equations = describeWorldEquations(settings.world);
+  const populationCurves = computeWorldPopulationCurves(world);
 
   state.worldConfigKey = JSON.stringify(settings.world);
   state.world = world;
@@ -463,6 +734,7 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
     scorecard,
     equations,
     defaultLife,
+    populationCurves,
   };
 }
 
@@ -499,6 +771,70 @@ function executeRunPipeline(
   }
   const meanProb = enroll.livingCount > 0 ? probSum / enroll.livingCount : 0;
 
+  // Summarize selected cohort demographics & clinical/biomarker mix
+  const snap = ensured.world.snapshot;
+  const pop = ensured.world.population;
+  const selIds = select.selectedIds;
+  let selFemale = 0;
+  let selAgeSum = 0;
+  let selCu = 0;
+  let selMci = 0;
+  let selDem = 0;
+  let selAmyPos = 0;
+  let selTauPos = 0;
+  for (let k = 0; k < selIds.length; k++) {
+    const pid = selIds[k] ?? 0;
+    if (pop.sex[pid] === 1) selFemale++;
+    selAgeSum += snap.ageAtStudyYear[pid] ?? 0;
+    const st = snap.clinicalStage[pid] ?? 0;
+    if (st === ClinicalStageCode.DEMENTIA) selDem++;
+    else if (st === ClinicalStageCode.MCI) selMci++;
+    else selCu++;
+    if ((snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL) selAmyPos++;
+    if ((snap.tauSuvr[pid] ?? 0) >= T_POS_SUVR) selTauPos++;
+  }
+  const selDenom = selIds.length > 0 ? selIds.length : 1;
+
+  // Deterministically strided scatter points (up to 350) for Cross-Sectional Analysis
+  const scatterPoints: AnalysisScatterPoint[] = [];
+  const totalMeas = measure.personIds.length;
+  const stride = Math.max(1, Math.ceil(totalMeas / 350));
+  const xVar = analysis.xVar;
+  const yVar = analysis.yVar;
+  for (let k = 0; k < totalMeas && scatterPoints.length < 350; k += stride) {
+    const pid = measure.personIds[k] ?? 0;
+    const age = snap.ageAtStudyYear[pid] ?? 70;
+    const xTrue = xVar === "age" ? age : (measure.trueValues[xVar][k] ?? Number.NaN);
+    const xMeas = xVar === "age" ? age : (measure.measured.byPhenotype[xVar][k] ?? Number.NaN);
+    const yTrue = measure.trueValues[yVar][k] ?? Number.NaN;
+    const yMeas = measure.measured.byPhenotype[yVar][k] ?? Number.NaN;
+    if (
+      !Number.isFinite(xTrue) ||
+      !Number.isFinite(yTrue) ||
+      !Number.isFinite(xMeas) ||
+      !Number.isFinite(yMeas)
+    ) {
+      continue;
+    }
+    const stCode = snap.clinicalStage[pid] ?? 0;
+    const stage: AnalysisScatterPoint["stage"] =
+      stCode === ClinicalStageCode.DEMENTIA
+        ? "Dementia"
+        : stCode === ClinicalStageCode.MCI
+          ? "MCI"
+          : "CU";
+    const amyPos = (snap.amyloidCl[pid] ?? Number.NEGATIVE_INFINITY) >= A_POS_CL;
+    const tauPos = (snap.tauSuvr[pid] ?? 0) >= T_POS_SUVR;
+    const bioGroup: AnalysisScatterPoint["bioGroup"] = amyPos
+      ? tauPos
+        ? "A+T+"
+        : "A+T-"
+      : tauPos
+        ? "A-T+"
+        : "A-T-";
+    scatterPoints.push({ xTrue, yTrue, xMeas, yMeas, age, stage, bioGroup });
+  }
+
   return {
     elapsedMs: result.elapsedMs + ensured.worldMs,
     enrollment: {
@@ -512,10 +848,18 @@ function executeRunPipeline(
       strategy: select.strategy,
       criterionBasis: select.criterionBasis,
       targetN: select.targetN,
+      targetWomenPct: select.targetWomenPct,
       eligibleCount: select.eligibleCount,
       selectedCount: select.selectedCount,
       ageMin: select.ageMin,
       ageMax: select.ageMax,
+      selectedWomenPct: selIds.length > 0 ? (100 * selFemale) / selDenom : 0,
+      selectedMeanAge: selIds.length > 0 ? selAgeSum / selDenom : 0,
+      selectedCuPct: selIds.length > 0 ? (100 * selCu) / selDenom : 0,
+      selectedMciPct: selIds.length > 0 ? (100 * selMci) / selDenom : 0,
+      selectedDemPct: selIds.length > 0 ? (100 * selDem) / selDenom : 0,
+      selectedAmyPosPct: selIds.length > 0 ? (100 * selAmyPos) / selDenom : 0,
+      selectedTauPosPct: selIds.length > 0 ? (100 * selTauPos) / selDenom : 0,
     },
     measurement: {
       count: measure.count,
@@ -540,6 +884,23 @@ function executeRunPipeline(
       selectionBiasR: analysis.bias.selectionBiasR,
       measurementAttenuationR: analysis.bias.measurementAttenuationR,
       totalBiasR: analysis.bias.totalBiasR,
+      attenuationRatio: analysis.bias.attenuationRatio,
+      selectionMeanDeltaY: analysis.bias.selectionMeanDeltaY,
+      measurementMeanDeltaY: analysis.bias.measurementMeanDeltaY,
+      byAgeBand: {
+        trueSample: analysis.byAgeBand.trueSample.map((sub) => ({
+          label: sub.label,
+          n: sub.stats.n,
+          r: sub.stats.r,
+          pValue: sub.stats.pValue,
+        })),
+        measuredSample: analysis.byAgeBand.measuredSample.map((sub) => ({
+          label: sub.label,
+          n: sub.stats.n,
+          r: sub.stats.r,
+          pValue: sub.stats.pValue,
+        })),
+      },
       byBiomarkerStatus: {
         trueBasis: analysis.byBiomarkerStatus.trueBasis.map((sub) => ({
           label: sub.label,
@@ -554,6 +915,7 @@ function executeRunPipeline(
           pValue: sub.stats.pValue,
         })),
       },
+      scatterPoints,
     },
     followup: {
       outcome: followup.outcome,
@@ -562,13 +924,23 @@ function executeRunPipeline(
       visitsPerParticipant: followup.visitsPerParticipant,
       nWithSlope: followup.measuredSlopeStats.n,
       meanMeasuredSlope: followup.measuredSlopeStats.mean,
+      measuredSlopeSd: followup.measuredSlopeStats.sd,
       meanTrueAttendedSlope: followup.trueAttendedSlopeStats.mean,
+      trueAttendedSlopeSd: followup.trueAttendedSlopeStats.sd,
       meanTrueAllAliveSlope: followup.trueAllAliveSlopeStats.mean,
+      trueAllAliveSlopeSd: followup.trueAllAliveSlopeStats.sd,
       practiceAndErrorBias: followup.practiceAndErrorBias,
       attritionBias: followup.attritionBias,
       totalSlopeBias: followup.totalSlopeBias,
       attendanceRatePct: followup.attendance.attendanceRatePct,
       dropoutParticipantPct: followup.attendance.dropoutParticipantPct,
+      attendance: {
+        attendedVisits: followup.attendance.attendedVisits,
+        missedVisits: followup.attendance.missedVisits,
+        droppedVisits: followup.attendance.droppedVisits,
+        deadVisits: followup.attendance.deadVisits,
+        insufficientVisitsCount: followup.attendance.insufficientVisitsCount,
+      },
       meanByVisit: followup.meanByVisit,
     },
     intervention: {
@@ -588,10 +960,14 @@ function executeRunPipeline(
       welchTStat: interv.welchTest.tStat,
       welchDf: interv.welchTest.df,
       welchPValue: interv.welchTest.pValue,
+      trueWelchTStat: interv.trueWelchTest.tStat,
+      trueWelchPValue: interv.trueWelchTest.pValue,
       cohensD: interv.welchTest.cohensD,
       pctSlowingVsControl: interv.welchTest.pctSlowingVsControl,
       counterfactualMeanDiffTrue: interv.counterfactualEffect.meanDiffTrue,
       counterfactualMeanDiffObserved: interv.counterfactualEffect.meanDiffObserved,
+      counterfactualObservedPValue: interv.counterfactualEffect.observedPairedTest.pValue,
+      counterfactualTruePValue: interv.counterfactualEffect.truePairedTest.pValue,
       meanByVisit: interv.meanByVisit,
     },
   };

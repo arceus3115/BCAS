@@ -9,16 +9,19 @@ import {
   DROPOUT_PARAM_DEFS,
   MEASUREMENT_PARAM_DEFS,
   type RealityCheckScorecard,
+  SELECTION_STRATEGY_SCHEMAS,
   WORLD_PARAM_DEFS,
 } from "@bcas/core";
 import ts from "typescript";
 import { buildWeb } from "../scripts/build.ts";
 import { handleStaticHttpRequest } from "../scripts/serve.ts";
 import {
+  computeSettingsDiff,
   createWorkerSessionState,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
   getMeasurementControlSections,
+  getSelectionStrategySchema,
   getStageControlSections,
   getWorldControlSections,
   handleWorkerRequest,
@@ -26,9 +29,18 @@ import {
   normalizeInsightsDocument,
   type RunPipelinePayload,
   type RunWorldPayload,
+  renderAnalysisScatterSvg,
+  renderCohortCurveSvg,
+  renderCompactRealityChecksStripSvg,
   renderLifeTrajectorySvg,
   renderPipelineSummarySvg,
   renderRealityChecksChartSvg,
+  renderWorldPhenotypeByAgeSvg,
+  renderWorldPrevalenceByAgeSvg,
+  renderWorldSurvivalSvg,
+  revertSettingsDiffEntry,
+  setCohortCurveKnot,
+  setSelectionCriteriaValue,
   setWorldParamValue,
 } from "./index.ts";
 
@@ -246,6 +258,75 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       const pipeSvg = renderPipelineSummarySvg(pipeData, view);
       assert.ok(pipeSvg.startsWith("<svg "));
       assert.ok(pipeSvg.endsWith("</svg>"));
+    }
+
+    // 8. World population curves & new SVG generators
+    assert.ok(worldData.populationCurves.bins.length >= 35);
+    assert.ok(worldData.populationCurves.survival.length >= 80);
+    assert.ok(worldData.populationCurves.byPhenotype.mem.length >= 35);
+    assert.ok(pipeData.analysis.scatterPoints.length > 0);
+    assert.ok(pipeData.analysis.byAgeBand.trueSample.length > 0);
+
+    for (const strat of ["percentiles", "sex", "apoe", "stage"] as const) {
+      const wSvg = renderWorldPhenotypeByAgeSvg(worldData.populationCurves, "mem", strat);
+      assert.ok(wSvg.startsWith("<svg "));
+      assert.ok(wSvg.endsWith("</svg>"));
+    }
+    const prevSvg = renderWorldPrevalenceByAgeSvg(worldData.populationCurves);
+    assert.ok(prevSvg.startsWith("<svg "));
+    const survSvg = renderWorldSurvivalSvg(worldData.populationCurves);
+    assert.ok(survSvg.startsWith("<svg "));
+    const hudSvg = renderCompactRealityChecksStripSvg(worldData.scorecard);
+    assert.ok(hudSvg.startsWith("<svg "));
+    const cohortSvg = renderCohortCurveSvg("edu", settings.world.cohort.edu);
+    assert.ok(cohortSvg.startsWith("<svg "));
+    const scatterSvg = renderAnalysisScatterSvg(pipeData);
+    assert.ok(scatterSvg.startsWith("<svg "));
+    const customTracksLifeSvg = renderLifeTrajectorySvg(syntheticLife, [
+      "mem",
+      "ptau",
+      "wmh",
+      "mmse",
+    ]);
+    assert.ok(customTracksLifeSvg.startsWith("<svg "));
+    assert.ok(customTracksLifeSvg.includes("Plasma pTau217"));
+  });
+
+  it("supports selection schemas, cohort curve edits, settings diff/revert, and DOM ID parity", () => {
+    assert.equal(SELECTION_STRATEGY_SCHEMAS.length, 12);
+    const a4Schema = getSelectionStrategySchema("a4_like");
+    assert.equal(a4Schema.id, "a4");
+    assert.ok(a4Schema.controls.length >= 3);
+
+    const baseline = createDefaultSettings();
+    const current = createDefaultSettings();
+    assert.equal(computeSettingsDiff(current, baseline).totalDiffCount, 0);
+
+    setWorldParamValue(current, "seed", 42);
+    setSelectionCriteriaValue(current, "a4_like", "n", 1200);
+    setCohortCurveKnot(current, "edu", "both", 0, 50);
+
+    const diff = computeSettingsDiff(current, baseline);
+    assert.equal(diff.totalDiffCount, 3);
+    assert.equal(diff.worldDiffCount, 2);
+    assert.equal(diff.studyDiffCount, 1);
+
+    for (const entry of diff.entries) {
+      revertSettingsDiffEntry(current, baseline, entry);
+    }
+    assert.equal(computeSettingsDiff(current, baseline).totalDiffCount, 0);
+
+    // Ensure every static byId(...) selector in app.ts exists in index.html
+    const html = readFileSync(join(TEST_DIR, "index.html"), "utf8");
+    const appSrc = readFileSync(join(TEST_DIR, "app.ts"), "utf8");
+    const idMatches = appSrc.matchAll(/byId(?:<[^>]+>)?\("([^"]+)"\)/g);
+    for (const match of idMatches) {
+      const id = match[1];
+      if (!id) continue;
+      assert.ok(
+        html.includes(`id="${id}"`),
+        `index.html is missing DOM element #${id} referenced in app.ts`,
+      );
     }
   });
 

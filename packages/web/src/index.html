@@ -10,24 +10,46 @@
 <body>
   <a href="#main-heading" class="skip-link visually-hidden">Skip to main content</a>
 
-  <header class="site-header">
-    <div class="header-inner">
-      <div class="brand">
-        <h1 id="main-heading" tabindex="-1">BCAS — Brain &amp; Cognitive Aging Simulator</h1>
-        <p class="subtitle">
-          Modular TypeScript microsimulation in a Web Worker &bull; Dual-tier SoA trajectories &bull; Empirical v104 Reality Checks
-        </p>
+  <header class="hud-bar">
+    <div class="hud-top-row">
+      <div class="hud-brand">
+        <h1 id="main-heading" tabindex="-1">BCAS</h1>
+        <span id="hud-telemetry" class="hud-telemetry">N=120,000 &bull; Seed 7 &bull; Year 2026</span>
+        <button type="button" id="hud-checks-badge" class="hud-pill hud-pill-neutral" title="Jump to Reality Checks">
+          Checks: &mdash;
+        </button>
+        <button type="button" id="hud-diff-badge" class="hud-pill hud-pill-neutral" title="Review modified parameters">
+          v104 Baseline
+        </button>
       </div>
 
-      <nav class="action-bar" aria-label="Simulation actions and configuration">
-        <button type="button" id="btn-run-world" class="btn btn-primary">Run World</button>
-        <button type="button" id="btn-run-pipeline" class="btn btn-secondary">Run Study Pipeline</button>
-        <button type="button" id="btn-export-csv" class="btn">Export CSVs</button>
-        <button type="button" id="btn-save-json" class="btn">Save JSON</button>
-        <label for="input-load-json" class="btn file-btn">Load JSON</label>
-        <input type="file" id="input-load-json" accept="application/json,.json" class="visually-hidden">
-        <button type="button" id="btn-reset-baseline" class="btn">Reset v104</button>
-      </nav>
+      <div class="hud-tablist" role="tablist" aria-label="Simulator views">
+        <button type="button" role="tab" id="tab-world" aria-selected="true" tabindex="0">World</button>
+        <button type="button" role="tab" id="tab-checks" aria-selected="false" tabindex="-1">Reality Checks</button>
+        <button type="button" role="tab" id="tab-life" aria-selected="false" tabindex="-1">Life in Detail</button>
+        <button type="button" role="tab" id="tab-pipeline" aria-selected="false" tabindex="-1">Study Lab</button>
+        <button type="button" role="tab" id="tab-equations" aria-selected="false" tabindex="-1">Model &amp; Notes</button>
+      </div>
+
+      <div class="hud-actions">
+        <button type="button" id="btn-toggle-inspector" class="btn btn-compact mobile-only" aria-expanded="true" aria-controls="inspector-pane">
+          Settings
+        </button>
+        <button type="button" id="btn-run-world" class="btn btn-primary btn-compact">Run World</button>
+        <button type="button" id="btn-run-pipeline" class="btn btn-secondary btn-compact">Run Study</button>
+        <button type="button" id="btn-config-menu" class="btn btn-compact" popovertarget="config-popover">
+          Config &#9662;
+        </button>
+      </div>
+    </div>
+
+    <div id="config-popover" popover="auto" class="config-popover">
+      <button type="button" id="btn-open-diff" class="btn btn-compact">Review Modified (0)</button>
+      <button type="button" id="btn-save-json" class="btn btn-compact">Save JSON</button>
+      <label for="input-load-json" class="btn btn-compact file-btn">Load JSON</label>
+      <input type="file" id="input-load-json" accept="application/json,.json" class="visually-hidden">
+      <button type="button" id="btn-export-csv" class="btn btn-compact">Export CSVs</button>
+      <button type="button" id="btn-reset-baseline" class="btn btn-compact btn-danger">Reset All v104</button>
     </div>
 
     <div class="status-strip">
@@ -40,48 +62,99 @@
     </div>
   </header>
 
-  <main class="main-shell">
-    <div class="tabs-shell">
-      <div class="tablist" role="tablist" aria-label="Simulator views">
-        <button type="button" role="tab" id="tab-world" aria-selected="true" tabindex="0">World &amp; Controls</button>
-        <button type="button" role="tab" id="tab-checks" aria-selected="false" tabindex="-1">Reality Checks</button>
-        <button type="button" role="tab" id="tab-life" aria-selected="false" tabindex="-1">Life in Detail</button>
-        <button type="button" role="tab" id="tab-pipeline" aria-selected="false" tabindex="-1">Study Pipeline</button>
-        <button type="button" role="tab" id="tab-equations" aria-selected="false" tabindex="-1">How the Model Works</button>
-        <button type="button" role="tab" id="tab-insights" aria-selected="false" tabindex="-1">Insights &amp; Puzzles</button>
+  <main class="cockpit-shell">
+    <!-- Left Settings Inspector (Game-style top-down parameter cockpit) -->
+    <aside id="inspector-pane" class="inspector-pane" aria-label="Simulator settings inspector">
+      <div class="inspector-header">
+        <fieldset class="scope-switch">
+          <legend class="visually-hidden">Parameter scope</legend>
+          <button type="button" id="scope-btn-world" class="scope-btn" aria-pressed="true">World Rules</button>
+          <button type="button" id="scope-btn-study" class="scope-btn" aria-pressed="false">Study Pipeline</button>
+        </fieldset>
+
+        <div class="inspector-search-row">
+          <label for="param-filter" class="visually-hidden">Filter parameters</label>
+          <input type="search" id="param-filter" placeholder="Search parameter, key, or citation...">
+          <label class="edited-toggle">
+            <input type="checkbox" id="filter-edited-only">
+            <span>Edited</span>
+          </label>
+          <button type="button" id="btn-toggle-all-groups" class="btn btn-compact" aria-expanded="false">
+            Expand all
+          </button>
+        </div>
+
+        <fieldset id="inspector-category-bar" class="category-pills" aria-label="Parameter category filter"></fieldset>
       </div>
 
+      <div class="inspector-scroll">
+        <div id="inspector-world-body">
+          <div id="world-controls-root" class="controls-root"></div>
+          <div id="cohort-controls-root" class="controls-root"></div>
+        </div>
+        <div id="inspector-study-body" hidden>
+          <div id="stage-controls-root" class="controls-root"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Live Viewport -->
+    <section class="viewport-pane" aria-label="Simulation outputs and diagnostics">
       <div class="panels-stack">
-        <!-- Tab 1: World & Controls -->
+        <!-- Tab 1: World -->
         <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
           <div class="panel-inner">
-            <h2>World Overview &amp; Schema-Driven Parameters</h2>
-            <p class="panel-lead">
-              Every parameter below is generated directly from <code>WORLD_PARAM_DEFS</code>, <code>MEASUREMENT_PARAM_DEFS</code>, and <code>DROPOUT_PARAM_DEFS</code>. Latent ground truth (<code>true</code>) never mixes with downstream study error (<code>measured</code>).
-            </p>
+            <div class="panel-header-row">
+              <div>
+                <h2>World Overview &amp; Population Curves</h2>
+                <p class="panel-lead">
+                  Latent ground-truth trajectories (<code>true</code>) across <code>N</code> simulated lives. Modify any World Rule on the left and press <strong>Run World</strong>.
+                </p>
+              </div>
+            </div>
 
             <div id="world-kpi-grid" class="kpi-grid"></div>
 
-            <div class="toolbar-row">
-              <div class="field-inline">
-                <label for="param-filter">Filter parameters</label>
-                <input type="search" id="param-filter" placeholder="Search key, label, or citation">
+            <section class="card chart-card" aria-label="Population trajectory explorer">
+              <div class="toolbar-row compact-toolbar">
+                <div class="field-inline">
+                  <label for="world-chart-mode">Plot type</label>
+                  <select id="world-chart-mode">
+                    <option value="phenotype">Phenotype by Age</option>
+                    <option value="prevalence">Clinical &amp; Pathology Prevalence</option>
+                    <option value="survival">Cohort Survival Curve</option>
+                  </select>
+                </div>
+                <div class="field-inline" id="world-chart-pheno-wrap">
+                  <label for="world-chart-pheno">Phenotype</label>
+                  <select id="world-chart-pheno"></select>
+                </div>
+                <div class="field-inline" id="world-chart-stratify-wrap">
+                  <label for="world-chart-stratify">Stratify</label>
+                  <select id="world-chart-stratify">
+                    <option value="percentiles">Median + 10th–90th Band</option>
+                    <option value="sex">By Sex (Women vs. Men)</option>
+                    <option value="apoe">By APOE &epsilon;4 Status</option>
+                    <option value="stage">By Dementia Status</option>
+                  </select>
+                </div>
               </div>
-              <div class="field-inline">
-                <label for="meas-phenotype-select">Measurement phenotype</label>
-                <select id="meas-phenotype-select"></select>
+              <div id="world-chart-svg-host" class="svg-host">
+                <p class="placeholder-note">Run World to generate population distribution charts.</p>
               </div>
-            </div>
+            </section>
 
-            <div id="world-controls-root" class="controls-root"></div>
-
-            <div class="card">
-              <h3>Measurement Error, Validity, Practice &amp; Attrition</h3>
-              <p class="hint">Configure phenotype-specific <code>e70</code>, validity <code>r</code>, saturating practice gains, and selective visit dropout.</p>
-              <div id="measurement-controls-root" class="control-grid"></div>
-              <h4 class="sub-heading">Visit Missingness &amp; Dropout Odds</h4>
-              <div id="dropout-controls-root" class="control-grid"></div>
-            </div>
+            <section class="card chart-card" aria-label="Compact reality checks overview">
+              <div class="hud-strip-header">
+                <h3>Empirical Calibration HUD</h3>
+                <button type="button" id="btn-jump-checks" class="btn btn-compact btn-secondary">
+                  Full Scorecard &rarr;
+                </button>
+              </div>
+              <div id="world-checks-hud-host" class="svg-host">
+                <p class="placeholder-note">Run World to evaluate all 12 Reality Checks.</p>
+              </div>
+            </section>
           </div>
         </div>
 
@@ -93,6 +166,13 @@
               All 12 empirical invariants matched to published birth cohorts, calendar windows, test reliabilities, and denominators.
             </p>
             <div id="checks-summary-strip" class="kpi-grid"></div>
+            <fieldset id="checks-filter-bar" class="chip-bar">
+              <legend class="visually-hidden">Filter reality checks by status</legend>
+              <button type="button" class="chip-btn" data-status="all" aria-pressed="true">All (12)</button>
+              <button type="button" class="chip-btn" data-status="pass" aria-pressed="false">Pass</button>
+              <button type="button" class="chip-btn" data-status="warn" aria-pressed="false">Known Puzzle</button>
+              <button type="button" class="chip-btn" data-status="fail" aria-pressed="false">Fail</button>
+            </fieldset>
             <figure class="chart-figure">
               <div id="checks-svg-host" class="svg-host">
                 <p class="placeholder-note">Run World to evaluate all 12 Reality Checks.</p>
@@ -109,6 +189,7 @@
                   <tr>
                     <th scope="col">Benchmark</th>
                     <th scope="col">Simulated</th>
+                    <th scope="col">&Delta; vs v104</th>
                     <th scope="col">Empirical Ref</th>
                     <th scope="col">Target Band</th>
                     <th scope="col">Sample N</th>
@@ -125,31 +206,46 @@
         <!-- Tab 3: Life in Detail -->
         <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden="until-found">
           <div class="panel-inner">
-            <h2>Life in Detail — Deterministic Trajectory Replay</h2>
+            <h2>Life in Detail &mdash; Deterministic Trajectory Replay</h2>
             <p class="panel-lead">
-              Inspect any simulated individual's bit-identical latent trajectory from age 40 through death with life-course milestone markers.
+              Inspect any simulated individual's bit-identical latent trajectory with life-course milestone markers and customizable phenotype tracks.
             </p>
 
-            <div class="toolbar-row">
+            <div class="toolbar-row compact-toolbar">
               <div class="field-inline">
                 <label for="life-sample-select">Representative profiles</label>
                 <select id="life-sample-select"></select>
               </div>
-              <div class="field-inline">
+              <div class="field-inline field-narrow">
                 <label for="life-person-id">Person ID</label>
                 <input type="number" id="life-person-id" min="0" step="1" value="0">
               </div>
-              <button type="button" id="btn-inspect-life" class="btn btn-primary">Inspect Life</button>
+              <div class="field-inline field-xs">
+                <label for="life-age-min">Min age</label>
+                <input type="number" id="life-age-min" min="18" max="109" step="1" value="40">
+              </div>
+              <div class="field-inline field-xs">
+                <label for="life-age-max">Max age</label>
+                <input type="number" id="life-age-max" min="19" max="110" step="1" value="110">
+              </div>
+              <div class="btn-group">
+                <button type="button" id="btn-life-prev" class="btn btn-compact" title="Previous person">&larr;</button>
+                <button type="button" id="btn-inspect-life" class="btn btn-primary btn-compact">Inspect</button>
+                <button type="button" id="btn-life-next" class="btn btn-compact" title="Next person">&rarr;</button>
+                <button type="button" id="btn-life-random" class="btn btn-compact" title="Random person">&#127922;</button>
+              </div>
             </div>
 
             <div id="life-meta-strip" class="kpi-grid"></div>
+
+            <fieldset id="life-tracks-bar" class="chip-bar" aria-label="Toggle trajectory tracks"></fieldset>
 
             <figure class="chart-figure">
               <div id="life-svg-host" class="svg-host">
                 <p class="placeholder-note">Run World to inspect an individual life trajectory.</p>
               </div>
               <figcaption>
-                Normalized trajectories for global cognition, episodic memory, amyloid PET, tau PET, hippocampus, and whole brain across age 40 through death.
+                Normalized life-course curves across selected phenotypes from age 40 (or custom window) through death.
               </figcaption>
             </figure>
 
@@ -176,23 +272,23 @@
           </div>
         </div>
 
-        <!-- Tab 4: Study Pipeline -->
+        <!-- Tab 4: Study Lab -->
         <div role="tabpanel" id="panel-pipeline" aria-labelledby="tab-pipeline" hidden="until-found">
           <div class="panel-inner">
-            <h2>Downstream Study Pipeline</h2>
+            <h2>Downstream Study Lab</h2>
             <p class="panel-lead">
-              Execute Enrollment, Selection, Measurement, Cross-sectional Analysis, Longitudinal Follow-up, Intervention Trials, and CSV Export strictly downstream of latent truth.
+              Enrollment, Selection, Measurement, Cross-Sectional Analysis, Longitudinal Follow-up, and Intervention Trials strictly downstream of latent truth.
             </p>
 
-            <div id="stage-controls-root" class="stage-controls-grid"></div>
+            <fieldset id="pipeline-funnel-bar" class="funnel-bar" aria-label="Study pipeline stages"></fieldset>
 
-            <div class="toolbar-row">
-              <button type="button" id="btn-pipeline-run-inline" class="btn btn-primary">Run Study Pipeline</button>
-              <button type="button" id="btn-pipeline-export-inline" class="btn btn-secondary">Generate &amp; Download CSVs</button>
+            <div class="toolbar-row compact-toolbar">
+              <button type="button" id="btn-pipeline-run-inline" class="btn btn-primary btn-compact">Run Study Pipeline</button>
+              <button type="button" id="btn-pipeline-export-inline" class="btn btn-secondary btn-compact">Generate &amp; Download CSVs</button>
               <div class="field-inline">
-                <label for="pipeline-chart-view">Chart focus</label>
+                <label for="pipeline-chart-view">Diagnostic view</label>
                 <select id="pipeline-chart-view">
-                  <option value="analysis">Cross-Sectional Attenuation</option>
+                  <option value="analysis">Cross-Sectional Attenuation &amp; Scatter</option>
                   <option value="followup">Follow-up Practice &amp; Attrition</option>
                   <option value="intervention">Intervention Trial &amp; Counterfactual</option>
                 </select>
@@ -205,6 +301,7 @@
               <div id="pipeline-svg-host" class="svg-host">
                 <p class="placeholder-note">Run Study Pipeline to view cross-sectional, follow-up, and intervention diagnostics.</p>
               </div>
+              <div id="pipeline-scatter-host" class="svg-host scatter-host" hidden></div>
               <figcaption>
                 Comparison of ground truth against selected/measured study cohorts, practice-masked longitudinal slopes, or randomized trial arms.
               </figcaption>
@@ -214,13 +311,13 @@
 
             <section aria-labelledby="pipeline-table-caption" class="table-wrapper">
               <table id="pipeline-table">
-                <caption id="pipeline-table-caption">Biomarker Subgroup Correlations (True vs. Measured Basis)</caption>
+                <caption id="pipeline-table-caption">Study Diagnostics Breakdown</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Subgroup</th>
-                    <th scope="col">N</th>
-                    <th scope="col">Pearson r</th>
-                    <th scope="col">p-value</th>
+                    <th scope="col">Group / Metric</th>
+                    <th scope="col">N / Count</th>
+                    <th scope="col">Estimate / r</th>
+                    <th scope="col">p-value / Detail</th>
                   </tr>
                 </thead>
                 <tbody id="pipeline-table-body"></tbody>
@@ -229,36 +326,58 @@
           </div>
         </div>
 
-        <!-- Tab 5: How the Model Works -->
+        <!-- Tab 5: Model & Notes -->
         <div role="tabpanel" id="panel-equations" aria-labelledby="tab-equations" hidden="until-found">
           <div class="panel-inner">
-            <h2>How the Model Works — Live Parameter-Derived Equations</h2>
-            <p class="panel-lead">
-              Generated dynamically from active <code>WorldConfig</code> parameters and topologically ordered <code>ChainRegistry</code> plugins. Editing any parameter updates these equations immediately.
-            </p>
-            <div id="equations-root" class="equations-root"></div>
-          </div>
-        </div>
+            <div class="hud-strip-header">
+              <div>
+                <h2>How the Model Works &amp; Scientific Notes</h2>
+                <p class="panel-lead">
+                  Live equations derived from active <code>WorldConfig</code> parameters and <code>ChainRegistry</code> plugins, plus dated v104 Insights &amp; Puzzles.
+                </p>
+              </div>
+              <fieldset class="scope-switch">
+                <legend class="visually-hidden">Model notes view</legend>
+                <button type="button" id="notes-mode-eq" class="scope-btn" aria-pressed="true">Live Equations</button>
+                <button type="button" id="notes-mode-insights" class="scope-btn" aria-pressed="false">Insights &amp; Puzzles</button>
+              </fieldset>
+            </div>
 
-        <!-- Tab 6: Insights & Puzzles -->
-        <div role="tabpanel" id="panel-insights" aria-labelledby="tab-insights" hidden="until-found">
-          <div class="panel-inner">
-            <h2>Insights &amp; Puzzles — Institutionalized Scientific Memory</h2>
-            <p class="panel-lead" id="insights-description">
-              Dated modeling observations, calibration trade-offs, and empirical tensions preserved from Buckner Lab v104.
-            </p>
-            <div id="insights-root" class="insights-root"></div>
+            <div id="equations-view">
+              <div class="toolbar-row compact-toolbar">
+                <div class="field-inline">
+                  <label for="eq-filter">Filter equations</label>
+                  <input type="search" id="eq-filter" placeholder="Search chain or formula...">
+                </div>
+              </div>
+              <div id="equations-root" class="equations-root"></div>
+            </div>
+
+            <div id="insights-view" hidden>
+              <p class="panel-lead" id="insights-description">
+                Dated modeling observations, calibration trade-offs, and empirical tensions preserved from Buckner Lab v104.
+              </p>
+              <div id="insights-root" class="insights-root"></div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   </main>
 
-  <footer class="site-footer">
-    <p>
-      BCAS &bull; Zero-bundler TypeScript ESM SPA &bull; Scientific domain model from Buckner Lab Aging-Brain-Simulator (v104).
-    </p>
-  </footer>
+  <dialog id="diff-dialog" class="diff-dialog" aria-labelledby="diff-dialog-title">
+    <div class="diff-dialog-header">
+      <div>
+        <h2 id="diff-dialog-title">Modified Parameters vs. v104 Baseline</h2>
+        <p id="diff-dialog-summary" class="hint">No parameters differ from v104 baseline.</p>
+      </div>
+      <div class="btn-group">
+        <button type="button" id="btn-diff-reset-all" class="btn btn-compact btn-danger">Reset All</button>
+        <button type="button" id="btn-diff-close" commandfor="diff-dialog" command="close" class="btn btn-compact">Close</button>
+      </div>
+    </div>
+    <div id="diff-dialog-body" class="diff-dialog-body"></div>
+  </dialog>
 
   <script type="module" src="./app.js"></script>
 </body>

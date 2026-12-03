@@ -592,7 +592,7 @@ function buildFiveYearAgeBands(
 
 function quantileDescendingTop(values: readonly number[], topPct: number): number {
   if (values.length === 0) return Number.POSITIVE_INFINITY;
-  const sorted = [...values].sort((a, b) => a - b);
+  const sorted = values.toSorted((a, b) => a - b);
   const idx = Math.max(
     0,
     Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - topPct / 100))),

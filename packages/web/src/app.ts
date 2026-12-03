@@ -1,12 +1,18 @@
 import {
   type AnalysisConfig,
+  COHORT_CURVE_DEFS,
+  COHORT_CURVE_MAP,
+  COHORT_YEARS,
+  type CohortCurveKey,
   createDefaultSettings,
   type EnrollmentConfig,
+  INTERVENTION_RANGES,
   type InterventionConfig,
   MEASUREMENT_PHENOTYPE_SPECS,
   type ParamDef,
   type PhenotypeId,
   type RealityCheckScorecard,
+  type SelectionCriteriaValue,
   type SettingsDocument,
   type WorldEquationsSummary,
   type WorldParams,
@@ -21,25 +27,45 @@ import type {
   WorkerResponse,
 } from "./protocol.ts";
 import {
+  computeSettingsDiff,
   exportSettingsToJsonText,
+  getCanonicalSelectionStrategyId,
   getMeasurementControlSections,
   getMeasurementParamValue,
+  getSelectionStrategySchema,
   getStageControlSections,
   getWorldControlSections,
   getWorldParamValue,
   loadSettingsFromJsonText,
   type NormalizedInsightsDocument,
   normalizeInsightsDocument,
+  resetCohortCurve,
+  resetDropoutConfig,
+  resetMeasurementPhenotype,
+  resetSelectionPresetCriteria,
+  resetWorldGroup,
+  resetWorldParam,
+  revertSettingsDiffEntry,
   setAnalysisParamValue,
+  setCohortCurveKnot,
   setEnrollmentParamValue,
   setInterventionParamValue,
   setMeasurementParamValue,
+  setSelectionCriteriaValue,
   setWorldParamValue,
 } from "./state.ts";
 import {
+  LIFE_TRACK_SPECS,
+  type LifeTrackKey,
+  renderAnalysisScatterSvg,
+  renderCohortCurveSvg,
+  renderCompactRealityChecksStripSvg,
   renderLifeTrajectorySvg,
   renderPipelineSummarySvg,
   renderRealityChecksChartSvg,
+  renderWorldPhenotypeByAgeSvg,
+  renderWorldPrevalenceByAgeSvg,
+  renderWorldSurvivalSvg,
 } from "./svg.ts";
 
 type RequestWithoutId =
@@ -67,6 +93,16 @@ interface PendingRequest {
   readonly reject: (err: Error) => void;
 }
 
+type WorldCategory = "all" | "population" | "baseline" | "chains" | "cohorts";
+type StudyCategory =
+  | "all"
+  | "enrollment"
+  | "selection"
+  | "measurement"
+  | "analysis"
+  | "followup"
+  | "intervention";
+
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) {
@@ -76,9 +112,7 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 function clearElement(el: Element): void {
-  while (el.firstChild) {
-    el.removeChild(el.firstChild);
-  }
+  el.replaceChildren();
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -122,17 +156,62 @@ function renderKpiCards(
   }
 }
 
+function deriveStep(min: number, max: number, explicitStep?: number, integer?: boolean): number {
+  if (explicitStep !== undefined && explicitStep > 0) return explicitStep;
+  if (integer) return 1;
+  const span = Math.abs(max - min);
+  if (span <= 2) return 0.05;
+  if (span <= 10) return 0.1;
+  if (span <= 50) return 0.5;
+  return 1;
+}
+
 class BcasWebApp {
+  private baselineSettings: SettingsDocument = createDefaultSettings();
   private settings: SettingsDocument = createDefaultSettings();
   private selectionPreset: SelectionPresetId = "random";
   private selectedMeasurePheno: PhenotypeId = "mem";
   private pipelineChartView: "analysis" | "followup" | "intervention" = "analysis";
+
+  private baselineScorecard: RealityCheckScorecard | null = null;
+  private latestWorld: RunWorldPayload | null = null;
+  private latestLife: EvaluateLifePayload | null = null;
   private latestPipeline: RunPipelinePayload | null = null;
+  private latestEquations: WorldEquationsSummary | null = null;
   private csvObjectUrls: string[] = [];
 
+  private lastRunWorldJson = "";
+  private lastRunPipelineJson = "";
+
+  private inspectorScope: "world" | "study" = "world";
+  private worldCategory: WorldCategory = "all";
+  private studyCategory: StudyCategory = "all";
+  private editedOnly = false;
+  private readonly openGroupIds = new Set<string>([
+    "pop",
+    "ad",
+    "stage-selection",
+    "stage-intervention",
+  ]);
+
+  private worldChartMode: "phenotype" | "prevalence" | "survival" = "phenotype";
+  private worldChartPheno: PhenotypeId = "mem";
+  private worldChartStratify: "percentiles" | "sex" | "apoe" | "stage" = "percentiles";
+  private checksStatusFilter: "all" | "pass" | "warn" | "fail" = "all";
+  private readonly activeLifeTracks = new Set<LifeTrackKey>([
+    "globalCog",
+    "mem",
+    "amy",
+    "tau",
+    "hip",
+    "wba",
+  ]);
+  private selectedCohortKey: CohortCurveKey = "edu";
+  private selectedCohortSex: "w" | "m" | "both" = "w";
+
   private worker: Worker | null = null;
-  private workerReadyPromise: Promise<void>;
-  private resolveWorkerReady: (() => void) | null = null;
+  private readonly workerReadyPromise: Promise<void>;
+  private readonly resolveWorkerReady: () => void;
   private nextReqId = 1;
   private activeCount = 0;
   private readonly pending = new Map<number, PendingRequest>();
@@ -149,23 +228,27 @@ class BcasWebApp {
       document.querySelectorAll<HTMLElement>('.panels-stack > [role="tabpanel"]'),
     );
 
-    this.workerReadyPromise = new Promise<void>((resolve) => {
-      this.resolveWorkerReady = resolve;
-    });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.workerReadyPromise = promise;
+    this.resolveWorkerReady = resolve;
 
     this.bindTabs();
     this.bindTopActions();
-    this.bindControlsToolbar();
+    this.bindInspectorToolbar();
+    this.bindViewportControls();
+    this.renderLifeTrackChips();
     this.renderAllControls();
+    this.syncHudBadges();
   }
 
   async init(): Promise<void> {
     this.initWorker();
     await Promise.all([this.loadBaselineFromDist(), this.loadInsightsFromDist()]);
     this.renderAllControls();
+    this.syncHudBadges();
     await this.workerReadyPromise;
     await this.refreshEquations();
-    await this.runWorldAction();
+    await this.runWorldAction(true);
     await this.runPipelineAction();
   }
 
@@ -174,7 +257,7 @@ class BcasWebApp {
     worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
       const msg = event.data;
       if (msg.type === "ready") {
-        this.resolveWorkerReady?.();
+        this.resolveWorkerReady();
         this.setStatus("Web Worker ready.");
         return;
       }
@@ -225,11 +308,7 @@ class BcasWebApp {
 
   private syncBusyState(): void {
     const progress = byId<HTMLProgressElement>("worker-progress");
-    if (this.activeCount > 0) {
-      progress.hidden = false;
-    } else {
-      progress.hidden = true;
-    }
+    progress.hidden = this.activeCount <= 0;
   }
 
   private setStatus(text: string, announce = false): void {
@@ -283,7 +362,6 @@ class BcasWebApp {
       }
     });
 
-    // Sync tab state when browser find-in-page reveals a hidden="until-found" panel
     for (const panel of this.tabPanels) {
       panel.addEventListener("beforematch", () => {
         const tabId = panel.getAttribute("aria-labelledby");
@@ -292,6 +370,11 @@ class BcasWebApp {
         if (tab) this.selectTab(tab, false);
       });
     }
+  }
+
+  private selectTabById(tabId: string): void {
+    const tab = this.tabButtons.find((btn) => btn.id === tabId);
+    if (tab) this.selectTab(tab, false);
   }
 
   private selectTab(selected: HTMLButtonElement, moveFocus: boolean): void {
@@ -308,6 +391,11 @@ class BcasWebApp {
       } else {
         panel.setAttribute("hidden", "until-found");
       }
+    }
+
+    // Automatically align inspector scope when jumping into Study Lab
+    if (selected.id === "tab-pipeline" && this.inspectorScope !== "study") {
+      this.setInspectorScope("study");
     }
 
     selected.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -341,18 +429,241 @@ class BcasWebApp {
     byId<HTMLInputElement>("input-load-json").addEventListener("change", (ev) => {
       void this.handleJsonUpload(ev);
     });
+    byId<HTMLButtonElement>("hud-checks-badge").addEventListener("click", () => {
+      this.selectTabById("tab-checks");
+    });
+    byId<HTMLButtonElement>("btn-jump-checks").addEventListener("click", () => {
+      this.selectTabById("tab-checks");
+    });
+    byId<HTMLButtonElement>("hud-diff-badge").addEventListener("click", () => {
+      this.openDiffDialog();
+    });
+    byId<HTMLButtonElement>("btn-open-diff").addEventListener("click", () => {
+      const popover = document.getElementById("config-popover");
+      if (popover && "hidePopover" in popover && typeof popover.hidePopover === "function") {
+        popover.hidePopover();
+      }
+      this.openDiffDialog();
+    });
+    if (!("commandForElement" in HTMLButtonElement.prototype)) {
+      byId<HTMLButtonElement>("btn-diff-close").addEventListener("click", () => {
+        byId<HTMLDialogElement>("diff-dialog").close();
+      });
+    }
+    byId<HTMLButtonElement>("btn-diff-reset-all").addEventListener("click", () => {
+      byId<HTMLDialogElement>("diff-dialog").close();
+      void this.resetBaselineAction();
+    });
+
+    const toggleInspectorBtn = byId<HTMLButtonElement>("btn-toggle-inspector");
+    toggleInspectorBtn.addEventListener("click", () => {
+      const pane = byId<HTMLElement>("inspector-pane");
+      const nextCollapsed = pane.dataset.collapsed !== "true";
+      pane.dataset.collapsed = nextCollapsed ? "true" : "false";
+      toggleInspectorBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+    });
+  }
+
+  private bindInspectorToolbar(): void {
+    byId<HTMLButtonElement>("scope-btn-world").addEventListener("click", () => {
+      this.setInspectorScope("world");
+    });
+    byId<HTMLButtonElement>("scope-btn-study").addEventListener("click", () => {
+      this.setInspectorScope("study");
+    });
+    byId<HTMLInputElement>("param-filter").addEventListener("input", () => {
+      this.renderInspectorByScope();
+    });
+    byId<HTMLInputElement>("filter-edited-only").addEventListener("change", (ev) => {
+      this.editedOnly = (ev.currentTarget as HTMLInputElement).checked;
+      this.renderInspectorByScope();
+    });
+    byId<HTMLButtonElement>("btn-toggle-all-groups").addEventListener("click", () => {
+      this.toggleAllVisibleGroups();
+    });
+    this.renderCategoryPills();
+  }
+
+  private setInspectorScope(scope: "world" | "study"): void {
+    this.inspectorScope = scope;
+    byId<HTMLButtonElement>("scope-btn-world").setAttribute(
+      "aria-pressed",
+      scope === "world" ? "true" : "false",
+    );
+    byId<HTMLButtonElement>("scope-btn-study").setAttribute(
+      "aria-pressed",
+      scope === "study" ? "true" : "false",
+    );
+    byId<HTMLElement>("inspector-world-body").hidden = scope !== "world";
+    byId<HTMLElement>("inspector-study-body").hidden = scope !== "study";
+    this.renderCategoryPills();
+    this.syncExpandAllButton();
+  }
+
+  private renderCategoryPills(): void {
+    const bar = byId<HTMLElement>("inspector-category-bar");
+    clearElement(bar);
+    const items: readonly { readonly id: string; readonly label: string }[] =
+      this.inspectorScope === "world"
+        ? [
+            { id: "all", label: "All" },
+            { id: "population", label: "Pop & Mort" },
+            { id: "baseline", label: "Baseline" },
+            { id: "chains", label: "Chains" },
+            { id: "cohorts", label: "Cohorts" },
+          ]
+        : [
+            { id: "all", label: "All" },
+            { id: "enrollment", label: "Enroll" },
+            { id: "selection", label: "Select" },
+            { id: "measurement", label: "Measure" },
+            { id: "analysis", label: "Analyze" },
+            { id: "followup", label: "Follow-up" },
+            { id: "intervention", label: "Trial" },
+          ];
+
+    const activeId = this.inspectorScope === "world" ? this.worldCategory : this.studyCategory;
+    for (const item of items) {
+      const btn = createEl("button", "cat-pill", item.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", item.id === activeId ? "true" : "false");
+      btn.addEventListener("click", () => {
+        if (this.inspectorScope === "world") {
+          this.worldCategory = item.id as WorldCategory;
+        } else {
+          this.studyCategory = item.id as StudyCategory;
+        }
+        this.renderCategoryPills();
+        this.renderInspectorByScope();
+      });
+      bar.appendChild(btn);
+    }
+  }
+
+  private toggleAllVisibleGroups(): void {
+    const containerId =
+      this.inspectorScope === "world" ? "inspector-world-body" : "inspector-study-body";
+    const detailsList = Array.from(
+      byId<HTMLElement>(containerId).querySelectorAll<HTMLDetailsElement>("details.group-details"),
+    );
+    const allOpen = detailsList.length > 0 && detailsList.every((d) => d.open);
+    const targetOpen = !allOpen;
+    for (const d of detailsList) {
+      d.open = targetOpen;
+      const gid = d.dataset.groupId;
+      if (gid) {
+        if (targetOpen) this.openGroupIds.add(gid);
+        else this.openGroupIds.delete(gid);
+      }
+    }
+    this.syncExpandAllButton();
+  }
+
+  private syncExpandAllButton(): void {
+    const containerId =
+      this.inspectorScope === "world" ? "inspector-world-body" : "inspector-study-body";
+    const detailsList = Array.from(
+      byId<HTMLElement>(containerId).querySelectorAll<HTMLDetailsElement>("details.group-details"),
+    );
+    const allOpen = detailsList.length > 0 && detailsList.every((d) => d.open);
+    const btn = byId<HTMLButtonElement>("btn-toggle-all-groups");
+    btn.textContent = allOpen ? "Collapse all" : "Expand all";
+    btn.setAttribute("aria-expanded", allOpen ? "true" : "false");
+  }
+
+  private bindViewportControls(): void {
+    // World population chart controls
+    const worldPhenoSelect = byId<HTMLSelectElement>("world-chart-pheno");
+    clearElement(worldPhenoSelect);
+    for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
+      const opt = createEl("option", undefined, `${spec.label} (${spec.unit})`);
+      opt.value = spec.key;
+      if (spec.key === this.worldChartPheno) opt.selected = true;
+      worldPhenoSelect.appendChild(opt);
+    }
+    byId<HTMLSelectElement>("world-chart-mode").addEventListener("change", (ev) => {
+      this.worldChartMode = (ev.currentTarget as HTMLSelectElement).value as
+        | "phenotype"
+        | "prevalence"
+        | "survival";
+      const isPheno = this.worldChartMode === "phenotype";
+      byId<HTMLElement>("world-chart-pheno-wrap").hidden = !isPheno;
+      byId<HTMLElement>("world-chart-stratify-wrap").hidden = !isPheno;
+      this.renderWorldPopulationChart();
+    });
+    worldPhenoSelect.addEventListener("change", () => {
+      this.worldChartPheno = worldPhenoSelect.value as PhenotypeId;
+      this.renderWorldPopulationChart();
+    });
+    byId<HTMLSelectElement>("world-chart-stratify").addEventListener("change", (ev) => {
+      this.worldChartStratify = (ev.currentTarget as HTMLSelectElement).value as
+        | "percentiles"
+        | "sex"
+        | "apoe"
+        | "stage";
+      this.renderWorldPopulationChart();
+    });
+
+    // Reality checks status filter chips
+    const filterBar = byId<HTMLElement>("checks-filter-bar");
+    for (const btn of Array.from(
+      filterBar.querySelectorAll<HTMLButtonElement>("button.chip-btn"),
+    )) {
+      btn.addEventListener("click", () => {
+        const nextStatus = btn.dataset.status as "all" | "pass" | "warn" | "fail";
+        this.checksStatusFilter = nextStatus;
+        for (const sibling of Array.from(
+          filterBar.querySelectorAll<HTMLButtonElement>("button.chip-btn"),
+        )) {
+          sibling.setAttribute(
+            "aria-pressed",
+            sibling.dataset.status === nextStatus ? "true" : "false",
+          );
+        }
+        if (this.latestWorld) {
+          this.renderRealityChecks(this.latestWorld.scorecard);
+        }
+      });
+    }
+
+    // Life in Detail controls
+    const inspectWithBounds = (personId: number): void => {
+      const minAge = Number(byId<HTMLInputElement>("life-age-min").value);
+      const maxAge = Number(byId<HTMLInputElement>("life-age-max").value);
+      void this.evaluateLifeAction(
+        personId,
+        Number.isFinite(minAge) ? minAge : 40,
+        Number.isFinite(maxAge) ? maxAge : 110,
+      );
+    };
     byId<HTMLButtonElement>("btn-inspect-life").addEventListener("click", () => {
       const idVal = Number(byId<HTMLInputElement>("life-person-id").value);
-      void this.evaluateLifeAction(idVal);
+      inspectWithBounds(idVal);
+    });
+    byId<HTMLButtonElement>("btn-life-prev").addEventListener("click", () => {
+      const cur = Number(byId<HTMLInputElement>("life-person-id").value);
+      inspectWithBounds(Math.max(0, cur - 1));
+    });
+    byId<HTMLButtonElement>("btn-life-next").addEventListener("click", () => {
+      const maxId = Math.max(0, (this.latestWorld?.overview.count ?? 1) - 1);
+      const cur = Number(byId<HTMLInputElement>("life-person-id").value);
+      inspectWithBounds(Math.min(maxId, cur + 1));
+    });
+    byId<HTMLButtonElement>("btn-life-random").addEventListener("click", () => {
+      const count = this.latestWorld?.overview.count ?? 1;
+      const randId = Math.floor(Math.random() * count);
+      inspectWithBounds(randId);
     });
     byId<HTMLSelectElement>("life-sample-select").addEventListener("change", (ev) => {
       const sel = ev.currentTarget as HTMLSelectElement;
       const idVal = Number(sel.value);
       if (Number.isInteger(idVal) && idVal >= 0) {
         byId<HTMLInputElement>("life-person-id").value = String(idVal);
-        void this.evaluateLifeAction(idVal);
+        inspectWithBounds(idVal);
       }
     });
+
+    // Study Lab chart selector
     byId<HTMLSelectElement>("pipeline-chart-view").addEventListener("change", (ev) => {
       const val = (ev.currentTarget as HTMLSelectElement).value;
       if (val === "analysis" || val === "followup" || val === "intervention") {
@@ -362,25 +673,52 @@ class BcasWebApp {
         }
       }
     });
+
+    // Model & Notes mode toggle + equation filter
+    byId<HTMLButtonElement>("notes-mode-eq").addEventListener("click", () => {
+      byId<HTMLButtonElement>("notes-mode-eq").setAttribute("aria-pressed", "true");
+      byId<HTMLButtonElement>("notes-mode-insights").setAttribute("aria-pressed", "false");
+      byId<HTMLElement>("equations-view").hidden = false;
+      byId<HTMLElement>("insights-view").hidden = true;
+    });
+    byId<HTMLButtonElement>("notes-mode-insights").addEventListener("click", () => {
+      byId<HTMLButtonElement>("notes-mode-eq").setAttribute("aria-pressed", "false");
+      byId<HTMLButtonElement>("notes-mode-insights").setAttribute("aria-pressed", "true");
+      byId<HTMLElement>("equations-view").hidden = true;
+      byId<HTMLElement>("insights-view").hidden = false;
+    });
+    byId<HTMLInputElement>("eq-filter").addEventListener("input", () => {
+      if (this.latestEquations) {
+        this.renderEquations(this.latestEquations);
+      }
+    });
   }
 
-  private bindControlsToolbar(): void {
-    byId<HTMLInputElement>("param-filter").addEventListener("input", () => {
-      this.renderWorldControls();
-    });
-
-    const phenoSelect = byId<HTMLSelectElement>("meas-phenotype-select");
-    clearElement(phenoSelect);
-    for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
-      const opt = createEl("option", undefined, `${spec.label} (${spec.key})`);
-      opt.value = spec.key;
-      if (spec.key === this.selectedMeasurePheno) opt.selected = true;
-      phenoSelect.appendChild(opt);
+  private renderLifeTrackChips(): void {
+    const bar = byId<HTMLElement>("life-tracks-bar");
+    clearElement(bar);
+    for (const spec of LIFE_TRACK_SPECS) {
+      const btn = createEl("button", "chip-btn", spec.shortLabel);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", this.activeLifeTracks.has(spec.key) ? "true" : "false");
+      btn.addEventListener("click", () => {
+        if (this.activeLifeTracks.has(spec.key)) {
+          if (this.activeLifeTracks.size > 1) {
+            this.activeLifeTracks.delete(spec.key);
+          }
+        } else {
+          this.activeLifeTracks.add(spec.key);
+        }
+        btn.setAttribute("aria-pressed", this.activeLifeTracks.has(spec.key) ? "true" : "false");
+        if (this.latestLife) {
+          mountSvg(
+            byId("life-svg-host"),
+            renderLifeTrajectorySvg(this.latestLife, Array.from(this.activeLifeTracks)),
+          );
+        }
+      });
+      bar.appendChild(btn);
     }
-    phenoSelect.addEventListener("change", () => {
-      this.selectedMeasurePheno = phenoSelect.value as PhenotypeId;
-      this.renderMeasurementControls();
-    });
   }
 
   private async loadBaselineFromDist(): Promise<void> {
@@ -390,10 +728,12 @@ class BcasWebApp {
       const text = await resp.text();
       const parsed = loadSettingsFromJsonText(text);
       if (parsed.validation.valid) {
+        this.baselineSettings = structuredClone(parsed.settings);
         this.settings = parsed.settings;
         this.selectionPreset = parsed.settings.select.strat;
       }
     } catch {
+      this.baselineSettings = createDefaultSettings();
       this.settings = createDefaultSettings();
     }
   }
@@ -433,38 +773,91 @@ class BcasWebApp {
       card.appendChild(heading);
 
       for (const para of entry.paragraphs) {
-        const p = createEl("p", undefined, para.text);
-        card.appendChild(p);
+        card.appendChild(createEl("p", undefined, para.text));
       }
       root.appendChild(card);
     }
   }
 
+  private renderInspectorByScope(): void {
+    if (this.inspectorScope === "world") {
+      this.renderWorldControls();
+      this.renderCohortControls();
+    } else {
+      this.renderStageControls();
+    }
+    this.syncExpandAllButton();
+  }
+
   private renderAllControls(): void {
     this.renderWorldControls();
-    this.renderMeasurementControls();
+    this.renderCohortControls();
     this.renderStageControls();
+    this.syncExpandAllButton();
+    this.syncHudBadges();
+  }
+
+  private syncHudBadges(): void {
+    byId<HTMLElement>("hud-telemetry").textContent =
+      `N=${this.settings.world.p.N.toLocaleString("en-US")} • Seed ${this.settings.world.p.seed} • Year ${this.settings.world.p.studyYear}`;
+
+    const diff = computeSettingsDiff(this.settings, this.baselineSettings);
+    const diffBadge = byId<HTMLButtonElement>("hud-diff-badge");
+    const diffMenuBtn = byId<HTMLButtonElement>("btn-open-diff");
+    diffMenuBtn.textContent = `Review Modified (${diff.totalDiffCount})`;
+    if (diff.totalDiffCount > 0) {
+      diffBadge.textContent = `${diff.totalDiffCount} edited`;
+      diffBadge.className = "hud-pill hud-pill-dirty";
+    } else {
+      diffBadge.textContent = "v104 Baseline";
+      diffBadge.className = "hud-pill";
+    }
+
+    const worldStale =
+      this.lastRunWorldJson !== "" && JSON.stringify(this.settings.world) !== this.lastRunWorldJson;
+    const pipeKey = JSON.stringify({
+      world: this.settings.world,
+      enroll: this.settings.enroll,
+      select: this.settings.select,
+      preset: this.selectionPreset,
+      measure: this.settings.measure,
+      analysis: this.settings.analysis,
+      interv: this.settings.interv,
+    });
+    const pipeStale = this.lastRunPipelineJson !== "" && pipeKey !== this.lastRunPipelineJson;
+
+    const runWorldBtn = byId<HTMLButtonElement>("btn-run-world");
+    runWorldBtn.classList.toggle("btn-stale", worldStale);
+    runWorldBtn.textContent = worldStale ? "Run World *" : "Run World";
+
+    const runPipeBtn = byId<HTMLButtonElement>("btn-run-pipeline");
+    runPipeBtn.classList.toggle("btn-stale", pipeStale);
+    runPipeBtn.textContent = pipeStale ? "Run Study *" : "Run Study";
   }
 
   private buildControlNode(
     idPrefix: string,
     def: ParamDef,
     currentVal: number | boolean | string,
+    baselineVal: number | boolean | string | undefined,
     onChange: (nextVal: number | boolean | string) => void,
+    onReset?: () => void,
   ): HTMLElement {
     const inputId = `${idPrefix}-${def.key.replaceAll(".", "-")}`;
     const hintId = `${inputId}-hint`;
+    const isModified = baselineVal !== undefined && currentVal !== baselineVal;
 
     if (def.type === "boolean") {
-      const wrap = createEl("div", "control-item control-item-toggle");
+      const wrap = createEl(
+        "div",
+        `control-item control-item-toggle${isModified ? " is-modified" : ""}`,
+      );
+      const toggleMain = createEl("div", "toggle-main");
       const input = createEl("input");
       input.type = "checkbox";
       input.id = inputId;
       input.checked = Boolean(currentVal);
       input.setAttribute("aria-describedby", hintId);
-      input.addEventListener("change", () => {
-        onChange(input.checked);
-      });
 
       const textWrap = createEl("div");
       const label = createEl("label", undefined, def.label);
@@ -476,15 +869,52 @@ class BcasWebApp {
       );
       hint.id = hintId;
       textWrap.append(label, hint);
-      wrap.append(input, textWrap);
+      toggleMain.append(input, textWrap);
+      wrap.appendChild(toggleMain);
+
+      let resetBtn: HTMLButtonElement | null = null;
+      if (onReset) {
+        resetBtn = createEl("button", "mini-btn", "Reset");
+        resetBtn.type = "button";
+        resetBtn.hidden = !isModified;
+        resetBtn.addEventListener("click", onReset);
+        wrap.appendChild(resetBtn);
+      }
+
+      input.addEventListener("change", () => {
+        onChange(input.checked);
+        const nowMod = baselineVal !== undefined && input.checked !== baselineVal;
+        wrap.classList.toggle("is-modified", nowMod);
+        if (resetBtn) resetBtn.hidden = !nowMod;
+        this.syncHudBadges();
+      });
+
       return wrap;
     }
 
-    const wrap = createEl("div", "control-item");
+    const wrap = createEl("div", `control-item${isModified ? " is-modified" : ""}`);
+    const head = createEl("div", "control-head");
     const labelText = def.unit ? `${def.label} (${def.unit})` : def.label;
     const label = createEl("label", undefined, labelText);
     label.htmlFor = inputId;
-    wrap.appendChild(label);
+    head.appendChild(label);
+
+    let resetBtn: HTMLButtonElement | null = null;
+    if (onReset) {
+      resetBtn = createEl("button", "mini-btn", "Reset");
+      resetBtn.type = "button";
+      resetBtn.hidden = !isModified;
+      resetBtn.addEventListener("click", onReset);
+      head.appendChild(resetBtn);
+    }
+    wrap.appendChild(head);
+
+    const markModified = (val: number | boolean | string): void => {
+      const nowMod = baselineVal !== undefined && val !== baselineVal;
+      wrap.classList.toggle("is-modified", nowMod);
+      if (resetBtn) resetBtn.hidden = !nowMod;
+      this.syncHudBadges();
+    };
 
     if (def.type === "select" && def.options && def.options.length > 0) {
       const select = createEl("select");
@@ -499,13 +929,88 @@ class BcasWebApp {
         select.appendChild(opt);
       }
       select.addEventListener("change", () => {
-        if (typeof def.default === "number") {
-          onChange(Number(select.value));
-        } else {
-          onChange(select.value);
-        }
+        const nextVal = typeof def.default === "number" ? Number(select.value) : select.value;
+        onChange(nextVal);
+        markModified(nextVal);
       });
       wrap.appendChild(select);
+    } else if (def.key === "seed") {
+      const row = createEl("div", "control-inline-row");
+      const input = createEl("input");
+      input.type = "number";
+      input.id = inputId;
+      input.value = String(currentVal);
+      if (def.min !== undefined) input.min = String(def.min);
+      if (def.max !== undefined) input.max = String(def.max);
+      input.step = "1";
+      input.setAttribute("aria-describedby", hintId);
+
+      const randBtn = createEl("button", "mini-btn", "Random");
+      randBtn.type = "button";
+      randBtn.title = "Pick a random PRNG seed";
+      randBtn.addEventListener("click", () => {
+        const lo = Math.max(1, def.min ?? 1);
+        const nextSeed = lo + Math.floor(Math.random() * 99999);
+        input.value = String(nextSeed);
+        onChange(nextSeed);
+        markModified(nextSeed);
+      });
+
+      input.addEventListener("change", () => {
+        const parsed = Number(input.value);
+        if (Number.isFinite(parsed)) {
+          onChange(parsed);
+          markModified(parsed);
+        }
+      });
+      row.append(input, randBtn);
+      wrap.appendChild(row);
+    } else if (
+      def.min !== undefined &&
+      def.max !== undefined &&
+      Number.isFinite(def.min) &&
+      Number.isFinite(def.max) &&
+      def.key !== "N"
+    ) {
+      const stepVal = deriveStep(def.min, def.max, def.step, def.integer);
+      const row = createEl("div", "control-slider-row");
+      const range = createEl("input");
+      range.type = "range";
+      range.min = String(def.min);
+      range.max = String(def.max);
+      range.step = String(stepVal);
+      range.value = String(currentVal);
+      range.setAttribute("aria-label", `${def.label} slider`);
+
+      const numInput = createEl("input");
+      numInput.type = "number";
+      numInput.id = inputId;
+      numInput.min = String(def.min);
+      numInput.max = String(def.max);
+      numInput.step = String(stepVal);
+      numInput.value = String(currentVal);
+      numInput.setAttribute("aria-describedby", hintId);
+
+      range.addEventListener("input", () => {
+        const parsed = Number(range.value);
+        if (Number.isFinite(parsed)) {
+          numInput.value = String(parsed);
+          onChange(parsed);
+          markModified(parsed);
+        }
+      });
+      numInput.addEventListener("change", () => {
+        const parsed = Number(numInput.value);
+        if (Number.isFinite(parsed)) {
+          const clamped = Math.max(def.min ?? parsed, Math.min(def.max ?? parsed, parsed));
+          numInput.value = String(clamped);
+          range.value = String(clamped);
+          onChange(clamped);
+          markModified(clamped);
+        }
+      });
+      row.append(range, numInput);
+      wrap.appendChild(row);
     } else {
       const input = createEl("input");
       input.type = "number";
@@ -519,9 +1024,25 @@ class BcasWebApp {
         const parsed = Number(input.value);
         if (Number.isFinite(parsed)) {
           onChange(parsed);
+          markModified(parsed);
         }
       });
       wrap.appendChild(input);
+
+      if (def.key === "N") {
+        const presets = createEl("div", "preset-row");
+        for (const nVal of [10000, 30000, 60000, 120000, 240000]) {
+          const pBtn = createEl("button", "mini-btn", `${nVal / 1000}k`);
+          pBtn.type = "button";
+          pBtn.addEventListener("click", () => {
+            input.value = String(nVal);
+            onChange(nVal);
+            markModified(nVal);
+          });
+          presets.appendChild(pBtn);
+        }
+        wrap.appendChild(presets);
+      }
     }
 
     const hintParts = [def.key];
@@ -542,80 +1063,850 @@ class BcasWebApp {
     const root = byId<HTMLElement>("world-controls-root");
     clearElement(root);
 
+    if (this.worldCategory === "cohorts") return;
+
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
     const sections = getWorldControlSections();
+    const baseP = this.baselineSettings.world.p;
+    const curP = this.settings.world.p;
 
     for (const sec of sections) {
-      const card = createEl("section", "section-card");
-      card.appendChild(createEl("h3", undefined, sec.title));
-      card.appendChild(createEl("p", "hint", sec.description));
+      if (this.worldCategory !== "all" && this.worldCategory !== sec.id) {
+        continue;
+      }
+
+      const secBlock = createEl("div");
+      const secHeading = createEl("div", "section-block-title", sec.title);
+      secBlock.appendChild(secHeading);
 
       let anyVisibleInSection = false;
       for (const grp of sec.groups) {
-        const matchingParams = filterText
-          ? grp.params.filter((d) => {
-              const hay = `${d.key} ${d.label} ${d.description} ${d.citation ?? ""}`.toLowerCase();
-              return hay.includes(filterText);
-            })
-          : grp.params;
+        const matchingParams = grp.params.filter((d) => {
+          const key = d.key as keyof WorldParams;
+          const isMod = getWorldParamValue(curP, key) !== getWorldParamValue(baseP, key);
+          if (this.editedOnly && !isMod) return false;
+          if (!filterText) return true;
+          const hay = `${d.key} ${d.label} ${d.description} ${d.citation ?? ""}`.toLowerCase();
+          return hay.includes(filterText);
+        });
 
         if (matchingParams.length === 0) continue;
         anyVisibleInSection = true;
 
-        const details = createEl("details", "group-details");
-        if (filterText || grp.id === "pop" || grp.id === "ad") {
+        const modCount = grp.params.filter((d) => {
+          const k = d.key as keyof WorldParams;
+          return getWorldParamValue(curP, k) !== getWorldParamValue(baseP, k);
+        }).length;
+
+        const toggleKey =
+          grp.toggleKey ?? (grp.id === "adx" ? ("adx" as keyof WorldParams) : undefined);
+        const isGroupEnabled =
+          toggleKey !== undefined ? Boolean(getWorldParamValue(curP, toggleKey)) : true;
+
+        const card = createEl("div", "group-card");
+        card.dataset.groupId = grp.id;
+        card.dataset.enabled = isGroupEnabled ? "true" : "false";
+
+        const details = createEl(
+          "details",
+          `group-details${toggleKey ? " has-master-toggle" : ""}`,
+        );
+        details.dataset.groupId = grp.id;
+        if (filterText || this.editedOnly || this.openGroupIds.has(grp.id)) {
           details.open = true;
         }
+        details.addEventListener("toggle", () => {
+          if (details.open) this.openGroupIds.add(grp.id);
+          else this.openGroupIds.delete(grp.id);
+          this.syncExpandAllButton();
+        });
+
         const summary = createEl("summary");
         summary.appendChild(createEl("span", undefined, grp.label));
-        summary.appendChild(createEl("span", "control-hint", `${matchingParams.length} params`));
+        const metaSpan = createEl("span", "summary-meta", `${matchingParams.length}`);
+        if (modCount > 0) {
+          const dot = createEl("span", "summary-diff-dot", `${modCount} edited`);
+          summary.appendChild(dot);
+        }
+        summary.appendChild(metaSpan);
         details.appendChild(summary);
+
+        // Master chain ON/OFF toggle placed as a sibling outside <summary>
+        if (toggleKey) {
+          const masterWrap = createEl("label", "master-toggle-wrap");
+          const masterInput = createEl("input");
+          masterInput.type = "checkbox";
+          masterInput.checked = isGroupEnabled;
+          masterInput.setAttribute("aria-label", `Enable ${grp.label}`);
+          masterInput.addEventListener("change", () => {
+            setWorldParamValue(this.settings, toggleKey, masterInput.checked);
+            // Sync any mirrored checkbox inside the group body & mutual ad/adx sibling
+            this.syncWorldToggleInDom(toggleKey, masterInput.checked);
+            if (toggleKey === "ad" && masterInput.checked) {
+              this.syncWorldToggleInDom("adx", false);
+            } else if (toggleKey === "adx" && masterInput.checked) {
+              this.syncWorldToggleInDom("ad", false);
+            }
+            this.syncHudBadges();
+            this.scheduleEquationRefresh();
+          });
+          masterWrap.append(masterInput, document.createTextNode("ON"));
+          card.appendChild(masterWrap);
+        }
+
+        const body = createEl("div", "group-body");
+        if (modCount > 0) {
+          const actionsBar = createEl("div", "group-actions-bar");
+          actionsBar.appendChild(createEl("span", "control-hint", `${modCount} modified in group`));
+          const resetGrpBtn = createEl("button", "mini-btn", "Reset group");
+          resetGrpBtn.type = "button";
+          resetGrpBtn.addEventListener("click", () => {
+            resetWorldGroup(this.settings, this.baselineSettings, grp.id);
+            this.renderWorldControls();
+            this.syncHudBadges();
+            this.scheduleEquationRefresh();
+          });
+          actionsBar.appendChild(resetGrpBtn);
+          body.appendChild(actionsBar);
+        }
 
         const grid = createEl("div", "control-grid");
         for (const def of matchingParams) {
           const key = def.key as keyof WorldParams;
-          const val = getWorldParamValue(this.settings.world.p, key);
-          const node = this.buildControlNode("world", def, val, (nextVal) => {
-            setWorldParamValue(this.settings, key, nextVal as number | boolean);
-            // Refresh controls when ad/adx toggle mutually switches
-            if (key === "ad" || key === "adx") {
+          const val = getWorldParamValue(curP, key);
+          const baseVal = getWorldParamValue(baseP, key);
+          const node = this.buildControlNode(
+            "world",
+            def,
+            val,
+            baseVal,
+            (nextVal) => {
+              setWorldParamValue(this.settings, key, nextVal as number | boolean);
+              if (key === toggleKey) {
+                this.syncWorldToggleInDom(key, Boolean(nextVal));
+              }
+              if (key === "ad" && nextVal === true) {
+                this.syncWorldToggleInDom("adx", false);
+              } else if (key === "adx" && nextVal === true) {
+                this.syncWorldToggleInDom("ad", false);
+              }
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+            () => {
+              resetWorldParam(this.settings, this.baselineSettings, key);
               this.renderWorldControls();
-            }
-            this.scheduleEquationRefresh();
-          });
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+          );
           grid.appendChild(node);
         }
-        details.appendChild(grid);
+
+        body.appendChild(grid);
+        details.appendChild(body);
         card.appendChild(details);
+        secBlock.appendChild(card);
       }
 
       if (anyVisibleInSection) {
-        root.appendChild(card);
+        root.appendChild(secBlock);
       }
     }
   }
 
-  private renderMeasurementControls(): void {
-    const sections = getMeasurementControlSections();
-    const measRoot = byId<HTMLElement>("measurement-controls-root");
-    clearElement(measRoot);
+  private syncWorldToggleInDom(key: keyof WorldParams, checked: boolean): void {
+    const innerInput = document.getElementById(`world-${key}`);
+    if (innerInput instanceof HTMLInputElement && innerInput.type === "checkbox") {
+      innerInput.checked = checked;
+      const baseVal = getWorldParamValue(this.baselineSettings.world.p, key);
+      const wrap = innerInput.closest(".control-item");
+      if (wrap) {
+        wrap.classList.toggle("is-modified", checked !== baseVal);
+      }
+    }
+    const groupId = key === "mets" ? "cv" : key === "reserve" ? "res" : String(key);
+    const card = document.querySelector<HTMLElement>(`.group-card[data-group-id="${groupId}"]`);
+    if (card) {
+      card.dataset.enabled = checked ? "true" : "false";
+      const master = card.querySelector<HTMLInputElement>(".master-toggle-wrap input");
+      if (master) master.checked = checked;
+    }
+  }
 
-    const phenoDefs = sections.byPhenotype.get(this.selectedMeasurePheno) ?? [];
-    for (const def of phenoDefs) {
-      const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
-      measRoot.appendChild(
-        this.buildControlNode("meas", def, val, (nextVal) => {
-          setMeasurementParamValue(this.settings, def.key, Number(nextVal));
+  private renderCohortControls(): void {
+    const root = byId<HTMLElement>("cohort-controls-root");
+    clearElement(root);
+
+    if (this.worldCategory !== "all" && this.worldCategory !== "cohorts") return;
+
+    const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
+    const curDef = COHORT_CURVE_MAP.get(this.selectedCohortKey) ?? COHORT_CURVE_DEFS[0];
+    if (!curDef) return;
+
+    if (filterText) {
+      const matchesAny = COHORT_CURVE_DEFS.some((d) =>
+        `${d.key} ${d.label} ${d.note}`.toLowerCase().includes(filterText),
+      );
+      if (!matchesAny && !"cohort curves 1926 2026".includes(filterText)) return;
+    }
+
+    const curveData = this.settings.world.cohort[this.selectedCohortKey];
+    const baseCurveData = this.baselineSettings.world.cohort[this.selectedCohortKey];
+    let diffKnots = 0;
+    for (let i = 0; i < COHORT_YEARS.length; i++) {
+      if (curveData.w[i] !== baseCurveData.w[i] || curveData.m[i] !== baseCurveData.m[i]) {
+        diffKnots++;
+      }
+    }
+    if (this.editedOnly && diffKnots === 0) return;
+
+    const secHeading = createEl("div", "section-block-title", "Cohort Exposure & Birth Curves");
+    root.appendChild(secHeading);
+
+    const card = createEl("div", "group-card");
+    const details = createEl("details", "group-details");
+    details.dataset.groupId = "cohort-curves";
+    if (
+      this.worldCategory === "cohorts" ||
+      filterText ||
+      this.editedOnly ||
+      this.openGroupIds.has("cohort-curves")
+    ) {
+      details.open = true;
+    }
+    details.addEventListener("toggle", () => {
+      if (details.open) this.openGroupIds.add("cohort-curves");
+      else this.openGroupIds.delete("cohort-curves");
+      this.syncExpandAllButton();
+    });
+
+    const summary = createEl("summary");
+    summary.appendChild(createEl("span", undefined, "1926–2026 Sex-Specific Curves"));
+    if (diffKnots > 0) {
+      summary.appendChild(createEl("span", "summary-diff-dot", `${diffKnots} knots`));
+    }
+    summary.appendChild(createEl("span", "summary-meta", "10 curves"));
+    details.appendChild(summary);
+
+    const body = createEl("div", "group-body");
+
+    const curveSelectWrap = createEl("div", "control-item");
+    const curveLbl = createEl("label", undefined, "Cohort curve");
+    curveLbl.htmlFor = "cohort-curve-select";
+    const curveSelect = createEl("select");
+    curveSelect.id = "cohort-curve-select";
+    for (const def of COHORT_CURVE_DEFS) {
+      const opt = createEl("option", undefined, `${def.label} (${def.key})`);
+      opt.value = def.key;
+      if (def.key === this.selectedCohortKey) opt.selected = true;
+      curveSelect.appendChild(opt);
+    }
+    curveSelect.addEventListener("change", () => {
+      this.selectedCohortKey = curveSelect.value as CohortCurveKey;
+      this.renderCohortControls();
+    });
+    curveSelectWrap.append(curveLbl, curveSelect, createEl("div", "control-hint", curDef.note));
+    body.appendChild(curveSelectWrap);
+
+    const svgHost = createEl("div", "svg-host");
+    mountSvg(svgHost, renderCohortCurveSvg(this.selectedCohortKey, curveData));
+    body.appendChild(svgHost);
+
+    const sexBar = createEl("div", "group-actions-bar");
+    const sexGroup = createEl("div", "btn-group");
+    for (const sexMode of [
+      { id: "w", label: "Women" },
+      { id: "m", label: "Men" },
+      { id: "both", label: "Both" },
+    ] as const) {
+      const btn = createEl("button", "mini-btn", sexMode.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", this.selectedCohortSex === sexMode.id ? "true" : "false");
+      if (this.selectedCohortSex === sexMode.id) {
+        btn.style.borderColor = "var(--accent)";
+        btn.style.color = "var(--accent)";
+      }
+      btn.addEventListener("click", () => {
+        this.selectedCohortSex = sexMode.id;
+        this.renderCohortControls();
+      });
+      sexGroup.appendChild(btn);
+    }
+    const resetCurveBtn = createEl("button", "mini-btn", "Reset curve");
+    resetCurveBtn.type = "button";
+    resetCurveBtn.addEventListener("click", () => {
+      resetCohortCurve(this.settings, this.selectedCohortKey, this.baselineSettings);
+      this.renderCohortControls();
+      this.syncHudBadges();
+    });
+    sexBar.append(sexGroup, resetCurveBtn);
+    body.appendChild(sexBar);
+
+    const knotsGrid = createEl("div", "cohort-knots-grid");
+    for (let kIdx = 0; kIdx < COHORT_YEARS.length; kIdx++) {
+      const yr = COHORT_YEARS[kIdx];
+      if (yr === undefined) continue;
+      const cell = createEl("div", "knot-cell");
+      const kId = `cohort-knot-${this.selectedCohortKey}-${kIdx}`;
+      const lbl = createEl("label", undefined, String(yr));
+      lbl.htmlFor = kId;
+      const input = createEl("input");
+      input.type = "number";
+      input.id = kId;
+      input.min = "0";
+      input.max = String(curDef.max);
+      input.step = String(curDef.step);
+      const val =
+        this.selectedCohortSex === "m" ? (curveData.m[kIdx] ?? 0) : (curveData.w[kIdx] ?? 0);
+      input.value = String(val);
+      input.addEventListener("change", () => {
+        const parsed = Number(input.value);
+        if (Number.isFinite(parsed)) {
+          setCohortCurveKnot(
+            this.settings,
+            this.selectedCohortKey,
+            this.selectedCohortSex,
+            kIdx,
+            parsed,
+          );
+          mountSvg(
+            svgHost,
+            renderCohortCurveSvg(
+              this.selectedCohortKey,
+              this.settings.world.cohort[this.selectedCohortKey],
+            ),
+          );
+          this.syncHudBadges();
+        }
+      });
+      cell.append(lbl, input);
+      knotsGrid.appendChild(cell);
+    }
+    body.appendChild(knotsGrid);
+    details.appendChild(body);
+    card.appendChild(details);
+    root.appendChild(card);
+  }
+
+  private renderStageControls(): void {
+    const root = byId<HTMLElement>("stage-controls-root");
+    clearElement(root);
+
+    const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
+    const sections = getStageControlSections();
+    const measSections = getMeasurementControlSections();
+
+    const orderedOrder: readonly (
+      | "enrollment"
+      | "selection"
+      | "measurement"
+      | "analysis"
+      | "followup"
+      | "intervention"
+    )[] = ["enrollment", "selection", "measurement", "analysis", "followup", "intervention"];
+
+    for (const catId of orderedOrder) {
+      if (this.studyCategory !== "all" && this.studyCategory !== catId) continue;
+
+      if (catId === "measurement") {
+        this.renderMeasurementGroupInto(root, measSections, filterText);
+        continue;
+      }
+
+      const sec = sections.find((s) => s.stageId === catId);
+      if (!sec) continue;
+
+      const groupId = `stage-${sec.stageId}`;
+      const card = createEl("div", "group-card");
+      const details = createEl("details", "group-details");
+      details.dataset.groupId = groupId;
+      if (
+        this.studyCategory === catId ||
+        filterText ||
+        this.editedOnly ||
+        this.openGroupIds.has(groupId)
+      ) {
+        details.open = true;
+      }
+      details.addEventListener("toggle", () => {
+        if (details.open) this.openGroupIds.add(groupId);
+        else this.openGroupIds.delete(groupId);
+        this.syncExpandAllButton();
+      });
+
+      const summary = createEl("summary");
+      summary.appendChild(createEl("span", undefined, sec.title));
+      summary.appendChild(createEl("span", "summary-meta", `${sec.params.length}`));
+      details.appendChild(summary);
+
+      const body = createEl("div", "group-body");
+      const grid = createEl("div", "control-grid");
+      let renderedCount = 0;
+
+      for (const baseDef of sec.params) {
+        let def = baseDef;
+        // Dynamically adjust intervention efficacy bounds/step when kind is sleep/eng
+        if (sec.stageId === "intervention" && def.key === "x") {
+          const kind = this.settings.interv.kind;
+          const range = INTERVENTION_RANGES[kind];
+          const isSd = kind === "sleep" || kind === "eng";
+          def = {
+            ...def,
+            max: range.max,
+            step: isSd ? 0.1 : 1,
+            unit: isSd ? "SD" : "%",
+          };
+        }
+
+        let currentVal: number | boolean | string = def.default;
+        let baseVal: number | boolean | string = def.default;
+        if (sec.stageId === "enrollment") {
+          currentVal = this.settings.enroll[def.key as keyof EnrollmentConfig];
+          baseVal = this.baselineSettings.enroll[def.key as keyof EnrollmentConfig];
+        } else if (sec.stageId === "selection") {
+          if (def.key === "strat") {
+            currentVal = this.selectionPreset;
+            baseVal = this.baselineSettings.select.strat;
+          } else if (def.key === "seed") {
+            currentVal = this.settings.select.seed;
+            baseVal = this.baselineSettings.select.seed;
+          } else if (def.key === "meas") {
+            currentVal = this.settings.select.meas;
+            baseVal = this.baselineSettings.select.meas;
+          }
+        } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
+          const v = this.settings.analysis[def.key as keyof AnalysisConfig];
+          const bv = this.baselineSettings.analysis[def.key as keyof AnalysisConfig];
+          if (typeof v === "number" || typeof v === "boolean" || typeof v === "string") {
+            currentVal = v;
+          }
+          if (typeof bv === "number" || typeof bv === "boolean" || typeof bv === "string") {
+            baseVal = bv;
+          }
+        } else if (sec.stageId === "intervention") {
+          currentVal = this.settings.interv[def.key as keyof InterventionConfig];
+          baseVal = this.baselineSettings.interv[def.key as keyof InterventionConfig];
+        }
+
+        if (this.editedOnly && currentVal === baseVal) continue;
+        if (filterText) {
+          const hay = `${def.key} ${def.label} ${def.description}`.toLowerCase();
+          if (!hay.includes(filterText)) continue;
+        }
+
+        renderedCount++;
+        const node = this.buildControlNode(
+          `stage-${sec.stageId}`,
+          def,
+          currentVal,
+          baseVal,
+          (nextVal) => {
+            if (sec.stageId === "enrollment") {
+              setEnrollmentParamValue(
+                this.settings.enroll,
+                def.key as keyof EnrollmentConfig,
+                nextVal as string | number,
+              );
+            } else if (sec.stageId === "selection") {
+              if (def.key === "strat") {
+                this.selectionPreset = String(nextVal) as SelectionPresetId;
+                this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
+                this.renderStageControls();
+              } else if (def.key === "seed") {
+                this.settings.select.seed = Number(nextVal);
+              } else if (def.key === "meas") {
+                this.settings.select.meas = Boolean(nextVal);
+              }
+            } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
+              setAnalysisParamValue(
+                this.settings.analysis,
+                def.key as keyof AnalysisConfig,
+                nextVal,
+              );
+            } else if (sec.stageId === "intervention") {
+              setInterventionParamValue(
+                this.settings.interv,
+                def.key as keyof InterventionConfig,
+                nextVal,
+              );
+              if (def.key === "kind") {
+                const nextKind = String(nextVal) as InterventionConfig["kind"];
+                const nextRange = INTERVENTION_RANGES[nextKind];
+                this.settings.interv.x = nextRange.d;
+                this.renderStageControls();
+              }
+            }
+            this.syncHudBadges();
+          },
+        );
+        grid.appendChild(node);
+      }
+
+      body.appendChild(grid);
+
+      // Render strategy-specific Selection criteria (n, women, lo, hi, cutoffs, toggles)
+      if (sec.stageId === "selection") {
+        const critNodes = this.buildSelectionCriteriaNodes(filterText);
+        if (critNodes.length > 0) {
+          renderedCount += critNodes.length;
+          for (const cNode of critNodes) {
+            body.appendChild(cNode);
+          }
+        }
+      }
+
+      if (renderedCount === 0) continue;
+      details.appendChild(body);
+      card.appendChild(details);
+      root.appendChild(card);
+    }
+  }
+
+  private buildSelectionCriteriaNodes(filterText: string): HTMLElement[] {
+    const schema = getSelectionStrategySchema(this.selectionPreset);
+    const canonical = schema.id;
+    const bucket = this.settings.select.q[canonical] ?? { ...schema.defaults };
+    const baseBucket = this.baselineSettings.select.q[canonical] ?? schema.defaults;
+    const out: HTMLElement[] = [];
+
+    const hdr = createEl("div", "group-actions-bar");
+    hdr.appendChild(createEl("span", "control-hint", `${schema.label} — inclusion criteria`));
+    const rstBtn = createEl("button", "mini-btn", "Reset preset");
+    rstBtn.type = "button";
+    rstBtn.addEventListener("click", () => {
+      resetSelectionPresetCriteria(this.settings, this.selectionPreset, this.baselineSettings);
+      this.renderStageControls();
+      this.syncHudBadges();
+    });
+    hdr.appendChild(rstBtn);
+    out.push(hdr);
+
+    const grid = createEl("div", "control-grid");
+    const commonDefs: readonly ParamDef[] = [
+      {
+        key: "n",
+        label: "Target sample N",
+        type: "number",
+        group: "selection",
+        default: Number(schema.defaults.n ?? 400),
+        min: 1,
+        max: 5000,
+        step: 10,
+        integer: true,
+        description: "Maximum number of participants selected.",
+      },
+      {
+        key: "women",
+        label: "Target % women",
+        type: "number",
+        group: "selection",
+        default: Number(schema.defaults.women ?? 55),
+        min: 0,
+        max: 100,
+        step: 1,
+        unit: "%",
+        integer: true,
+        description: "Target female quota percentage.",
+      },
+      {
+        key: "lo",
+        label: "Min age (blank = none)",
+        type: "number",
+        group: "selection",
+        default: typeof schema.defaults.lo === "number" ? schema.defaults.lo : 18,
+        min: 18,
+        max: 110,
+        step: 1,
+        integer: true,
+        description: "Minimum eligible age at study year.",
+      },
+      {
+        key: "hi",
+        label: "Max age (blank = none)",
+        type: "number",
+        group: "selection",
+        default: typeof schema.defaults.hi === "number" ? schema.defaults.hi : 110,
+        min: 18,
+        max: 110,
+        step: 1,
+        integer: true,
+        description: "Maximum eligible age at study year.",
+      },
+    ];
+
+    for (const cDef of commonDefs) {
+      const rawVal = bucket[cDef.key];
+      const baseRawVal = baseBucket[cDef.key];
+      if (this.editedOnly && rawVal === baseRawVal) continue;
+      if (filterText && !`${cDef.key} ${cDef.label}`.toLowerCase().includes(filterText)) continue;
+
+      if (cDef.key === "lo" || cDef.key === "hi") {
+        // Nullable age bound input so random preset can keep/clear null
+        const wrap = createEl("div", `control-item${rawVal !== baseRawVal ? " is-modified" : ""}`);
+        const head = createEl("div", "control-head");
+        const inputId = `selcrit-${canonical}-${cDef.key}`;
+        const lbl = createEl("label", undefined, cDef.label);
+        lbl.htmlFor = inputId;
+        head.appendChild(lbl);
+        wrap.appendChild(head);
+
+        const input = createEl("input");
+        input.type = "number";
+        input.id = inputId;
+        input.min = "18";
+        input.max = "110";
+        input.step = "1";
+        input.placeholder = "none";
+        input.value = typeof rawVal === "number" ? String(rawVal) : "";
+        input.addEventListener("change", () => {
+          const trimmed = input.value.trim();
+          const next: SelectionCriteriaValue =
+            trimmed === "" ? null : Math.max(18, Math.min(110, Math.round(Number(trimmed))));
+          setSelectionCriteriaValue(
+            this.settings,
+            this.selectionPreset,
+            cDef.key,
+            next !== null && !Number.isFinite(next) ? null : next,
+          );
+          wrap.classList.toggle(
+            "is-modified",
+            (this.settings.select.q[canonical]?.[cDef.key] ?? null) !== baseRawVal,
+          );
+          this.syncHudBadges();
+        });
+        wrap.appendChild(input);
+        grid.appendChild(wrap);
+        continue;
+      }
+
+      const numVal = typeof rawVal === "number" ? rawVal : Number(cDef.default);
+      const baseNumVal = typeof baseRawVal === "number" ? baseRawVal : Number(cDef.default);
+      grid.appendChild(
+        this.buildControlNode(`selcrit-${canonical}`, cDef, numVal, baseNumVal, (nextVal) => {
+          setSelectionCriteriaValue(this.settings, this.selectionPreset, cDef.key, Number(nextVal));
         }),
       );
     }
 
-    const dropRoot = byId<HTMLElement>("dropout-controls-root");
-    clearElement(dropRoot);
-    for (const def of sections.dropout) {
+    // Strategy-specific controls from SELECTION_STRATEGY_SCHEMAS
+    for (const ctl of schema.controls) {
+      const keysToRender: readonly {
+        readonly k: string;
+        readonly label: string;
+        readonly type: string;
+      }[] =
+        ctl.type === "range" && ctl.k && ctl.k2
+          ? [
+              { k: ctl.k, label: ctl.label ?? ctl.k, type: "number" },
+              { k: ctl.k2, label: ctl.label2 ?? ctl.k2, type: "number" },
+            ]
+          : ctl.k
+            ? [{ k: ctl.k, label: ctl.label ?? ctl.k, type: ctl.type }]
+            : [];
+
+      for (const item of keysToRender) {
+        const curV = bucket[item.k] ?? schema.defaults[item.k] ?? 0;
+        const baseV = baseBucket[item.k] ?? schema.defaults[item.k] ?? 0;
+        if (this.editedOnly && curV === baseV) continue;
+        if (filterText && !`${item.k} ${item.label}`.toLowerCase().includes(filterText)) continue;
+
+        if (item.type === "check") {
+          const pDef: ParamDef = {
+            key: item.k,
+            label: item.label,
+            type: "boolean",
+            group: "selection",
+            default: Boolean(schema.defaults[item.k]),
+            description: ctl.description ?? "",
+          };
+          grid.appendChild(
+            this.buildControlNode(
+              `selcrit-${canonical}`,
+              pDef,
+              Boolean(curV),
+              Boolean(baseV),
+              (nextVal) => {
+                setSelectionCriteriaValue(
+                  this.settings,
+                  this.selectionPreset,
+                  item.k,
+                  Boolean(nextVal),
+                );
+              },
+            ),
+          );
+        } else if (item.type === "select" && ctl.options) {
+          const pDef: ParamDef = {
+            key: item.k,
+            label: item.label,
+            type: "select",
+            group: "selection",
+            default: String(schema.defaults[item.k] ?? ctl.options[0] ?? ""),
+            options: ctl.options.map((optVal) => ({
+              value: optVal,
+              label: ctl.optionLabels?.[String(optVal)] ?? String(optVal),
+            })),
+            description: ctl.description ?? "",
+          };
+          grid.appendChild(
+            this.buildControlNode(
+              `selcrit-${canonical}`,
+              pDef,
+              curV as string | number,
+              baseV as string | number,
+              (nextVal) => {
+                setSelectionCriteriaValue(
+                  this.settings,
+                  this.selectionPreset,
+                  item.k,
+                  nextVal as string | number,
+                );
+              },
+            ),
+          );
+        } else {
+          const pDef: ParamDef = {
+            key: item.k,
+            label: item.label,
+            type: "number",
+            group: "selection",
+            default: Number(schema.defaults[item.k] ?? 0),
+            ...(ctl.min !== undefined ? { min: ctl.min } : {}),
+            ...(ctl.max !== undefined ? { max: ctl.max } : {}),
+            ...(ctl.step !== undefined ? { step: ctl.step } : {}),
+            ...(ctl.unit !== undefined ? { unit: ctl.unit } : {}),
+            description: ctl.description ?? "",
+          };
+          grid.appendChild(
+            this.buildControlNode(
+              `selcrit-${canonical}`,
+              pDef,
+              Number(curV),
+              Number(baseV),
+              (nextVal) => {
+                setSelectionCriteriaValue(
+                  this.settings,
+                  this.selectionPreset,
+                  item.k,
+                  Number(nextVal),
+                );
+              },
+            ),
+          );
+        }
+      }
+    }
+
+    if (grid.childElementCount > 0) {
+      out.push(grid);
+    }
+    return out;
+  }
+
+  private renderMeasurementGroupInto(
+    root: HTMLElement,
+    measSections: ReturnType<typeof getMeasurementControlSections>,
+    filterText: string,
+  ): void {
+    const groupId = "stage-measurement";
+    const card = createEl("div", "group-card");
+    const details = createEl("details", "group-details");
+    details.dataset.groupId = groupId;
+    if (
+      this.studyCategory === "measurement" ||
+      filterText ||
+      this.editedOnly ||
+      this.openGroupIds.has(groupId)
+    ) {
+      details.open = true;
+    }
+    details.addEventListener("toggle", () => {
+      if (details.open) this.openGroupIds.add(groupId);
+      else this.openGroupIds.delete(groupId);
+      this.syncExpandAllButton();
+    });
+
+    const summary = createEl("summary");
+    summary.appendChild(createEl("span", undefined, "Measurement Error & Attrition"));
+    summary.appendChild(createEl("span", "summary-meta", "15 phenotypes + dropout"));
+    details.appendChild(summary);
+
+    const body = createEl("div", "group-body");
+
+    // Phenotype selector + reset
+    const phenoWrap = createEl("div", "control-item");
+    const head = createEl("div", "control-head");
+    const phenoLbl = createEl("label", undefined, "Focus phenotype");
+    phenoLbl.htmlFor = "meas-phenotype-select";
+    const rstPhenoBtn = createEl("button", "mini-btn", "Reset phenotype");
+    rstPhenoBtn.type = "button";
+    rstPhenoBtn.addEventListener("click", () => {
+      resetMeasurementPhenotype(this.settings, this.baselineSettings, this.selectedMeasurePheno);
+      this.renderStageControls();
+      this.syncHudBadges();
+    });
+    head.append(phenoLbl, rstPhenoBtn);
+    const phenoSelect = createEl("select");
+    phenoSelect.id = "meas-phenotype-select";
+    for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
+      const opt = createEl("option", undefined, `${spec.label} (${spec.key})`);
+      opt.value = spec.key;
+      if (spec.key === this.selectedMeasurePheno) opt.selected = true;
+      phenoSelect.appendChild(opt);
+    }
+    phenoSelect.addEventListener("change", () => {
+      this.selectedMeasurePheno = phenoSelect.value as PhenotypeId;
+      this.renderStageControls();
+    });
+    phenoWrap.append(head, phenoSelect);
+    body.appendChild(phenoWrap);
+
+    const measGrid = createEl("div", "control-grid");
+    const phenoDefs = measSections.byPhenotype.get(this.selectedMeasurePheno) ?? [];
+    for (const def of phenoDefs) {
       const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
-      dropRoot.appendChild(
-        this.buildControlNode("drop", def, val, (nextVal) => {
+      const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
+      if (this.editedOnly && val === baseVal) continue;
+      if (
+        filterText &&
+        !`${def.key} ${def.label} ${def.description}`.toLowerCase().includes(filterText)
+      ) {
+        continue;
+      }
+      measGrid.appendChild(
+        this.buildControlNode("meas", def, val, baseVal, (nextVal) => {
+          setMeasurementParamValue(this.settings, def.key, Number(nextVal));
+        }),
+      );
+    }
+    if (measGrid.childElementCount > 0) body.appendChild(measGrid);
+
+    const dropBar = createEl("div", "group-actions-bar");
+    dropBar.appendChild(createEl("span", "control-hint", "Visit Missingness & Selective Dropout"));
+    const rstDropBtn = createEl("button", "mini-btn", "Reset dropout");
+    rstDropBtn.type = "button";
+    rstDropBtn.addEventListener("click", () => {
+      resetDropoutConfig(this.settings, this.baselineSettings);
+      this.renderStageControls();
+      this.syncHudBadges();
+    });
+    dropBar.appendChild(rstDropBtn);
+    body.appendChild(dropBar);
+
+    const dropGrid = createEl("div", "control-grid");
+    for (const def of measSections.dropout) {
+      const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
+      const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
+      if (this.editedOnly && val === baseVal) continue;
+      if (
+        filterText &&
+        !`${def.key} ${def.label} ${def.description}`.toLowerCase().includes(filterText)
+      ) {
+        continue;
+      }
+      dropGrid.appendChild(
+        this.buildControlNode("drop", def, val, baseVal, (nextVal) => {
           setMeasurementParamValue(
             this.settings,
             def.key,
@@ -624,64 +1915,66 @@ class BcasWebApp {
         }),
       );
     }
+    if (dropGrid.childElementCount > 0) body.appendChild(dropGrid);
+
+    if (
+      measGrid.childElementCount === 0 &&
+      dropGrid.childElementCount === 0 &&
+      (filterText || this.editedOnly)
+    ) {
+      return;
+    }
+
+    details.appendChild(body);
+    card.appendChild(details);
+    root.appendChild(card);
   }
 
-  private renderStageControls(): void {
-    const root = byId<HTMLElement>("stage-controls-root");
-    clearElement(root);
+  private openDiffDialog(): void {
+    const dialog = byId<HTMLDialogElement>("diff-dialog");
+    const report = computeSettingsDiff(this.settings, this.baselineSettings);
+    byId<HTMLElement>("diff-dialog-summary").textContent =
+      report.totalDiffCount === 0
+        ? "All parameters match the locked v104 baseline."
+        : `${report.totalDiffCount} modified (${report.worldDiffCount} World, ${report.studyDiffCount} Study Pipeline).`;
 
-    for (const sec of getStageControlSections()) {
-      const card = createEl("section", "card");
-      card.appendChild(createEl("h3", undefined, sec.title));
-      const grid = createEl("div", "control-grid");
+    const body = byId<HTMLElement>("diff-dialog-body");
+    clearElement(body);
+    if (report.entries.length === 0) {
+      body.appendChild(createEl("p", "placeholder-note", "No parameter edits vs. v104 baseline."));
+    } else {
+      for (const entry of report.entries) {
+        const row = createEl("div", "diff-row");
+        const meta = createEl("div", "diff-row-meta");
+        meta.appendChild(createEl("strong", undefined, entry.label));
+        meta.appendChild(
+          createEl("span", "control-hint", `${entry.section} • ${entry.group} (${entry.key})`),
+        );
 
-      for (const def of sec.params) {
-        let currentVal: number | boolean | string = def.default;
-        if (sec.stageId === "enrollment") {
-          currentVal = this.settings.enroll[def.key as keyof EnrollmentConfig];
-        } else if (sec.stageId === "selection") {
-          if (def.key === "strat") currentVal = this.selectionPreset;
-          else if (def.key === "seed") currentVal = this.settings.select.seed;
-          else if (def.key === "meas") currentVal = this.settings.select.meas;
-        } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
-          const val = this.settings.analysis[def.key as keyof AnalysisConfig];
-          if (typeof val === "number" || typeof val === "boolean" || typeof val === "string") {
-            currentVal = val;
-          }
-        } else if (sec.stageId === "intervention") {
-          currentVal = this.settings.interv[def.key as keyof InterventionConfig];
-        }
-
-        const node = this.buildControlNode(`stage-${sec.stageId}`, def, currentVal, (nextVal) => {
-          if (sec.stageId === "enrollment") {
-            setEnrollmentParamValue(
-              this.settings.enroll,
-              def.key as keyof EnrollmentConfig,
-              nextVal as string | number,
-            );
-          } else if (sec.stageId === "selection") {
-            if (def.key === "strat") {
-              this.selectionPreset = String(nextVal) as SelectionPresetId;
-            } else if (def.key === "seed") {
-              this.settings.select.seed = Number(nextVal);
-            } else if (def.key === "meas") {
-              this.settings.select.meas = Boolean(nextVal);
-            }
-          } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
-            setAnalysisParamValue(this.settings.analysis, def.key as keyof AnalysisConfig, nextVal);
-          } else if (sec.stageId === "intervention") {
-            setInterventionParamValue(
-              this.settings.interv,
-              def.key as keyof InterventionConfig,
-              nextVal,
-            );
-          }
+        const vals = createEl("div", "diff-row-vals");
+        vals.appendChild(
+          createEl(
+            "span",
+            undefined,
+            `${entry.baselineValue} → ${entry.currentValue}${entry.unit ? ` ${entry.unit}` : ""}`,
+          ),
+        );
+        const revBtn = createEl("button", "mini-btn", "Revert");
+        revBtn.type = "button";
+        revBtn.addEventListener("click", () => {
+          revertSettingsDiffEntry(this.settings, this.baselineSettings, entry);
+          this.renderAllControls();
+          this.scheduleEquationRefresh();
+          this.openDiffDialog();
         });
-        grid.appendChild(node);
+        vals.appendChild(revBtn);
+        row.append(meta, vals);
+        body.appendChild(row);
       }
+    }
 
-      card.appendChild(grid);
-      root.appendChild(card);
+    if (!dialog.open) {
+      dialog.showModal();
     }
   }
 
@@ -700,6 +1993,7 @@ class BcasWebApp {
         type: "getEquations",
         world: this.settings.world,
       });
+      this.latestEquations = res.data;
       this.renderEquations(res.data);
       this.setError(null);
     } catch (err: unknown) {
@@ -707,7 +2001,7 @@ class BcasWebApp {
     }
   }
 
-  private async runWorldAction(): Promise<void> {
+  private async runWorldAction(captureBaselineScorecard = false): Promise<void> {
     try {
       this.setError(null);
       this.setStatus(
@@ -717,10 +2011,21 @@ class BcasWebApp {
         type: "runWorld",
         settings: this.settings,
       });
+      this.latestWorld = res.data;
+      this.latestEquations = res.data.equations;
+      this.latestLife = res.data.defaultLife;
+      this.lastRunWorldJson = JSON.stringify(this.settings.world);
+      if (captureBaselineScorecard && this.baselineScorecard === null) {
+        this.baselineScorecard = res.data.scorecard;
+      }
+
       this.renderWorldResults(res.data);
+      this.renderWorldPopulationChart();
       this.renderRealityChecks(res.data.scorecard);
       this.renderEquations(res.data.equations);
       this.renderLifeResults(res.data.defaultLife);
+      this.syncHudBadges();
+
       this.setStatus(
         `World complete (${res.data.overview.worldMs.toFixed(0)} ms) • Checks ${res.data.scorecard.passCount}/${res.data.scorecard.totalCount} PASS`,
         true,
@@ -732,13 +2037,16 @@ class BcasWebApp {
     }
   }
 
-  private async evaluateLifeAction(personId: number): Promise<void> {
+  private async evaluateLifeAction(personId: number, minAge = 40, maxAge = 110): Promise<void> {
     try {
       this.setError(null);
       const res = await this.callWorker({
         type: "evaluateLife",
         personId,
+        minAge,
+        maxAge,
       });
+      this.latestLife = res.data;
       this.renderLifeResults(res.data);
       this.setStatus(`Evaluated trajectory for person #${personId}.`, true);
     } catch (err: unknown) {
@@ -756,7 +2064,17 @@ class BcasWebApp {
         selectionPreset: this.selectionPreset,
       });
       this.latestPipeline = res.data;
+      this.lastRunPipelineJson = JSON.stringify({
+        world: this.settings.world,
+        enroll: this.settings.enroll,
+        select: this.settings.select,
+        preset: this.selectionPreset,
+        measure: this.settings.measure,
+        analysis: this.settings.analysis,
+        interv: this.settings.interv,
+      });
       this.renderPipelineResults(res.data);
+      this.syncHudBadges();
       this.setStatus(
         `Study pipeline complete (${res.data.elapsedMs.toFixed(1)} ms) • Selected ${res.data.selection.selectedCount}/${res.data.selection.eligibleCount}`,
         true,
@@ -776,10 +2094,7 @@ class BcasWebApp {
         selectionPreset: this.selectionPreset,
       });
       this.renderCsvDownloads(res.data);
-      const pipelineTab = this.tabButtons.find((btn) => btn.id === "tab-pipeline");
-      if (pipelineTab) {
-        this.selectTab(pipelineTab, false);
-      }
+      this.selectTabById("tab-pipeline");
       this.setStatus(
         `CSV ready: studyyear (${res.data.rowCounts.studyyear} rows), visits (${res.data.rowCounts.visits} rows), dictionary (${res.data.rowCounts.dictionary} rows).`,
         true,
@@ -862,6 +2177,8 @@ class BcasWebApp {
       { label: "Tau+ Living", value: `${ov.tauPosLivingPct.toFixed(1)}%` },
     ]);
 
+    mountSvg(byId("world-checks-hud-host"), renderCompactRealityChecksStripSvg(payload.scorecard));
+
     const select = byId<HTMLSelectElement>("life-sample-select");
     clearElement(select);
     for (const person of ov.samplePersons) {
@@ -876,9 +2193,31 @@ class BcasWebApp {
     byId<HTMLInputElement>("life-person-id").value = String(payload.defaultLife.personId);
   }
 
+  private renderWorldPopulationChart(): void {
+    if (!this.latestWorld) return;
+    const curves = this.latestWorld.populationCurves;
+    const host = byId("world-chart-svg-host");
+    if (this.worldChartMode === "phenotype") {
+      mountSvg(
+        host,
+        renderWorldPhenotypeByAgeSvg(curves, this.worldChartPheno, this.worldChartStratify),
+      );
+    } else if (this.worldChartMode === "prevalence") {
+      mountSvg(host, renderWorldPrevalenceByAgeSvg(curves));
+    } else {
+      mountSvg(host, renderWorldSurvivalSvg(curves));
+    }
+  }
+
   private renderRealityChecks(scorecard: RealityCheckScorecard): void {
     const warnCount = scorecard.checks.filter((c) => c.status === "warn").length;
     const failCount = scorecard.checks.filter((c) => c.status === "fail").length;
+
+    const checksBadge = byId<HTMLButtonElement>("hud-checks-badge");
+    checksBadge.textContent = `Checks: ${scorecard.passCount}/${scorecard.totalCount}`;
+    checksBadge.className = `hud-pill ${
+      failCount > 0 ? "hud-pill-fail" : warnCount > 0 ? "hud-pill-warn" : "hud-pill-pass"
+    }`;
 
     renderKpiCards(byId("checks-summary-strip"), [
       { label: "Passing", value: `${scorecard.passCount} / ${scorecard.totalCount}` },
@@ -891,17 +2230,34 @@ class BcasWebApp {
 
     const table = byId<HTMLTableElement>("checks-table");
     table.style.setProperty("--label-2", '"Simulated"');
-    table.style.setProperty("--label-3", '"Empirical Ref"');
-    table.style.setProperty("--label-4", '"Target Band"');
-    table.style.setProperty("--label-5", '"Sample N"');
-    table.style.setProperty("--label-6", '"Status"');
-    table.style.setProperty("--label-7", '"Cohort & Source"');
+    table.style.setProperty("--label-3", '"Δ vs v104"');
+    table.style.setProperty("--label-4", '"Empirical Ref"');
+    table.style.setProperty("--label-5", '"Target Band"');
+    table.style.setProperty("--label-6", '"Sample N"');
+    table.style.setProperty("--label-7", '"Status"');
+    table.style.setProperty("--label-8", '"Cohort & Source"');
 
     const tbody = byId("checks-table-body");
     clearElement(tbody);
     for (let i = 0; i < scorecard.checks.length; i++) {
       const check = scorecard.checks[i];
       if (!check) continue;
+      if (this.checksStatusFilter !== "all" && check.status !== this.checksStatusFilter) {
+        continue;
+      }
+
+      const baseCheck = this.baselineScorecard?.checks.find((c) => c.id === check.id);
+      const deltaVal =
+        check.simulated !== null &&
+        baseCheck?.simulated !== null &&
+        baseCheck?.simulated !== undefined
+          ? check.simulated - baseCheck.simulated
+          : null;
+      const deltaStr =
+        deltaVal === null
+          ? "—"
+          : `${deltaVal >= 0 ? "+" : ""}${deltaVal.toFixed(check.unit === "r" ? 3 : 2)}`;
+
       const tr = createEl("tr");
       const th = createEl("th", undefined, `${i + 1}. ${check.label}`);
       th.scope = "row";
@@ -914,6 +2270,7 @@ class BcasWebApp {
           fmtOpt(check.simulated, check.unit === "r" ? 3 : 2, check.unit ? ` ${check.unit}` : ""),
         ),
       );
+      tr.appendChild(createEl("td", undefined, deltaStr));
       tr.appendChild(
         createEl(
           "td",
@@ -966,7 +2323,10 @@ class BcasWebApp {
       },
     ]);
 
-    mountSvg(byId("life-svg-host"), renderLifeTrajectorySvg(life));
+    mountSvg(
+      byId("life-svg-host"),
+      renderLifeTrajectorySvg(life, Array.from(this.activeLifeTracks)),
+    );
 
     const table = byId<HTMLTableElement>("life-table");
     table.style.setProperty("--label-2", '"Stage"');
@@ -1001,15 +2361,87 @@ class BcasWebApp {
   }
 
   private renderPipelineResults(pipeline: RunPipelinePayload): void {
+    const e = pipeline.enrollment;
+    const s = pipeline.selection;
+    const m = pipeline.measurement;
     const a = pipeline.analysis;
     const f = pipeline.followup;
     const iv = pipeline.intervention;
 
-    renderKpiCards(byId("pipeline-kpi-grid"), [
-      { label: "Enrolled Pool", value: pipeline.enrollment.enrolledCount.toLocaleString("en-US") },
+    // Interactive Top-Down Funnel Bar
+    const funnelBar = byId<HTMLElement>("pipeline-funnel-bar");
+    clearElement(funnelBar);
+    const steps: readonly {
+      readonly name: string;
+      readonly value: string;
+      readonly category: StudyCategory;
+      readonly view?: "analysis" | "followup" | "intervention";
+    }[] = [
       {
-        label: `Selected (${pipeline.selection.preset})`,
-        value: `${pipeline.selection.selectedCount} (${pipeline.selection.criterionBasis})`,
+        name: "1. Enrollment",
+        value: `${e.enrolledCount.toLocaleString("en-US")} (${e.rec})`,
+        category: "enrollment",
+      },
+      {
+        name: "2. Selection",
+        value: `${s.selectedCount}/${s.eligibleCount} (${s.preset})`,
+        category: "selection",
+      },
+      {
+        name: "3. Measurement",
+        value: `${m.focusPhenotype} • miss ${m.missRatePct}%`,
+        category: "measurement",
+      },
+      {
+        name: "4. Analysis",
+        value: `r=${fmtOpt(a.measuredSampleR, 3)} (true ${fmtOpt(a.truePopulationR, 3)})`,
+        category: "analysis",
+        view: "analysis",
+      },
+      {
+        name: "5. Follow-up",
+        value: `slope ${fmtOpt(f.meanMeasuredSlope, 3)}/y`,
+        category: "followup",
+        view: "followup",
+      },
+      {
+        name: "6. Trial",
+        value: `${iv.kind} p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(1) : "N/A"}`,
+        category: "intervention",
+        view: "intervention",
+      },
+    ];
+
+    for (const st of steps) {
+      const btn = createEl("button", "funnel-step");
+      btn.type = "button";
+      const isPressed = st.view !== undefined && st.view === this.pipelineChartView;
+      btn.setAttribute("aria-pressed", isPressed ? "true" : "false");
+      btn.appendChild(createEl("span", "funnel-step-name", st.name));
+      btn.appendChild(createEl("span", "funnel-step-val", st.value));
+      btn.addEventListener("click", () => {
+        this.setInspectorScope("study");
+        this.studyCategory = st.category;
+        this.renderCategoryPills();
+        this.renderStageControls();
+        if (st.view) {
+          this.pipelineChartView = st.view;
+          byId<HTMLSelectElement>("pipeline-chart-view").value = st.view;
+          this.renderPipelineResults(pipeline);
+        }
+      });
+      funnelBar.appendChild(btn);
+    }
+
+    renderKpiCards(byId("pipeline-kpi-grid"), [
+      { label: "Enrolled Pool", value: e.enrolledCount.toLocaleString("en-US") },
+      {
+        label: `Selected (${s.preset})`,
+        value: `${s.selectedCount} (${s.criterionBasis}, ${s.selectedWomenPct.toFixed(0)}% W)`,
+      },
+      {
+        label: "Selected Mean Age / Aβ+",
+        value: `${s.selectedMeanAge.toFixed(1)}y / ${s.selectedAmyPosPct.toFixed(0)}%`,
       },
       { label: `True Pop r (${a.xVar}→${a.yVar})`, value: fmtOpt(a.truePopulationR, 3) },
       {
@@ -1032,37 +2464,141 @@ class BcasWebApp {
 
     mountSvg(byId("pipeline-svg-host"), renderPipelineSummarySvg(pipeline, this.pipelineChartView));
 
+    const scatterHost = byId<HTMLElement>("pipeline-scatter-host");
+    if (this.pipelineChartView === "analysis" && a.scatterPoints.length > 0) {
+      scatterHost.hidden = false;
+      mountSvg(scatterHost, renderAnalysisScatterSvg(pipeline));
+    } else {
+      scatterHost.hidden = true;
+      clearElement(scatterHost);
+    }
+
     const table = byId<HTMLTableElement>("pipeline-table");
     table.style.setProperty("--label-2", '"N"');
-    table.style.setProperty("--label-3", '"Pearson r"');
-    table.style.setProperty("--label-4", '"p-value"');
+    table.style.setProperty("--label-3", '"Estimate / r"');
+    table.style.setProperty("--label-4", '"p-value / Detail"');
 
     const tbody = byId("pipeline-table-body");
     clearElement(tbody);
-    const appendRows = (
-      basisLabel: string,
-      list: readonly {
-        readonly label: string;
-        readonly n: number;
-        readonly r: number | null;
-        readonly pValue: number | null;
-      }[],
-    ): void => {
-      for (const item of list) {
+
+    if (this.pipelineChartView === "analysis") {
+      const appendRows = (
+        basisLabel: string,
+        list: readonly {
+          readonly label: string;
+          readonly n: number;
+          readonly r: number | null;
+          readonly pValue: number | null;
+        }[],
+      ): void => {
+        for (const item of list) {
+          const tr = createEl("tr");
+          const th = createEl("th", undefined, `${basisLabel}: ${item.label}`);
+          th.scope = "row";
+          tr.appendChild(th);
+          tr.appendChild(createEl("td", undefined, String(item.n)));
+          tr.appendChild(createEl("td", undefined, fmtOpt(item.r, 3)));
+          tr.appendChild(
+            createEl("td", undefined, item.pValue !== null ? item.pValue.toExponential(2) : "N/A"),
+          );
+          tbody.appendChild(tr);
+        }
+      };
+      appendRows("True", a.byBiomarkerStatus.trueBasis);
+      appendRows("Measured", a.byBiomarkerStatus.measuredBasis);
+      appendRows("Age Band (True)", a.byAgeBand.trueSample);
+      appendRows("Age Band (Measured)", a.byAgeBand.measuredSample);
+    } else if (this.pipelineChartView === "followup") {
+      const rows = [
+        [
+          "Measured OLS Slopes",
+          String(f.nWithSlope),
+          `${fmtOpt(f.meanMeasuredSlope, 4)}/y`,
+          `SD ${fmtOpt(f.measuredSlopeSd, 4)}`,
+        ],
+        [
+          "True Attended Slopes",
+          String(f.nWithSlope),
+          `${fmtOpt(f.meanTrueAttendedSlope, 4)}/y`,
+          `SD ${fmtOpt(f.trueAttendedSlopeSd, 4)}`,
+        ],
+        [
+          "True All Alive Slopes",
+          String(s.selectedCount),
+          `${fmtOpt(f.meanTrueAllAliveSlope, 4)}/y`,
+          `SD ${fmtOpt(f.trueAllAliveSlopeSd, 4)}`,
+        ],
+        [
+          "Practice & Error Bias",
+          String(f.nWithSlope),
+          `${fmtOpt(f.practiceAndErrorBias, 4)}/y`,
+          `Total bias ${fmtOpt(f.totalSlopeBias, 4)}/y`,
+        ],
+        [
+          "Attendance Breakdown",
+          String(f.attendance.attendedVisits),
+          `${f.attendanceRatePct.toFixed(1)}% attended`,
+          `Missed ${f.attendance.missedVisits}, Dropped ${f.attendance.droppedVisits}, Dead ${f.attendance.deadVisits}`,
+        ],
+      ] as const;
+      for (const [label, nStr, est, det] of rows) {
         const tr = createEl("tr");
-        const th = createEl("th", undefined, `${basisLabel}: ${item.label}`);
+        const th = createEl("th", undefined, label);
         th.scope = "row";
-        tr.appendChild(th);
-        tr.appendChild(createEl("td", undefined, String(item.n)));
-        tr.appendChild(createEl("td", undefined, fmtOpt(item.r, 3)));
-        tr.appendChild(
-          createEl("td", undefined, item.pValue !== null ? item.pValue.toExponential(2) : "N/A"),
+        tr.append(
+          th,
+          createEl("td", undefined, nStr),
+          createEl("td", undefined, est),
+          createEl("td", undefined, det),
         );
         tbody.appendChild(tr);
       }
-    };
-    appendRows("True", a.byBiomarkerStatus.trueBasis);
-    appendRows("Measured", a.byBiomarkerStatus.measuredBasis);
+    } else {
+      const rows = [
+        [
+          "Treated (Observed)",
+          String(iv.treatedCount),
+          `${fmtOpt(iv.meanTreatedObservedSlope, 4)}/y`,
+          `True ${fmtOpt(iv.meanTreatedTrueSlope, 4)}/y`,
+        ],
+        [
+          "Control (Observed)",
+          String(iv.controlCount),
+          `${fmtOpt(iv.meanControlObservedSlope, 4)}/y`,
+          `True ${fmtOpt(iv.meanControlTrueSlope, 4)}/y`,
+        ],
+        [
+          "Welch t-test (Observed)",
+          String(iv.treatedCount + iv.controlCount),
+          `t=${fmtOpt(iv.welchTStat, 2)} (d=${fmtOpt(iv.cohensD, 3)})`,
+          `p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A"}`,
+        ],
+        [
+          "Welch t-test (True)",
+          String(iv.treatedCount + iv.controlCount),
+          `t=${fmtOpt(iv.trueWelchTStat, 2)}`,
+          `p=${iv.trueWelchPValue !== null ? iv.trueWelchPValue.toExponential(2) : "N/A"}`,
+        ],
+        [
+          "Counterfactual (Treated)",
+          String(iv.treatedCount),
+          `Δtrue=${fmtOpt(iv.counterfactualMeanDiffTrue, 4)}/y`,
+          `p=${iv.counterfactualTruePValue !== null ? iv.counterfactualTruePValue.toExponential(2) : "N/A"}`,
+        ],
+      ] as const;
+      for (const [label, nStr, est, det] of rows) {
+        const tr = createEl("tr");
+        const th = createEl("th", undefined, label);
+        th.scope = "row";
+        tr.append(
+          th,
+          createEl("td", undefined, nStr),
+          createEl("td", undefined, est),
+          createEl("td", undefined, det),
+        );
+        tbody.appendChild(tr);
+      }
+    }
   }
 
   private renderCsvDownloads(payload: ExportCsvPayload): void {
@@ -1093,7 +2629,11 @@ class BcasWebApp {
       const blob = new Blob([file.content], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       this.csvObjectUrls.push(url);
-      const link = createEl("a", "btn btn-secondary", `Download ${file.name} (${file.rows} rows)`);
+      const link = createEl(
+        "a",
+        "btn btn-secondary btn-compact",
+        `Download ${file.name} (${file.rows} rows)`,
+      );
       link.href = url;
       link.download = file.name;
       bar.appendChild(link);
@@ -1103,6 +2643,7 @@ class BcasWebApp {
   private renderEquations(summary: WorldEquationsSummary): void {
     const root = byId<HTMLElement>("equations-root");
     clearElement(root);
+    const filterText = byId<HTMLInputElement>("eq-filter").value.trim().toLowerCase();
 
     const makeCard = (
       title: string,
@@ -1110,6 +2651,11 @@ class BcasWebApp {
       badgeText?: string,
       badgeActive?: boolean,
     ): void => {
+      const visibleLines = filterText
+        ? lines.filter((l) => `${title} ${l}`.toLowerCase().includes(filterText))
+        : lines;
+      if (visibleLines.length === 0) return;
+
       const card = createEl("article", "eq-card");
       const h = createEl("h3", undefined, title);
       if (badgeText !== undefined) {
@@ -1119,7 +2665,7 @@ class BcasWebApp {
       }
       card.appendChild(h);
       const ul = createEl("ul", "eq-list");
-      for (const line of lines) {
+      for (const line of visibleLines) {
         ul.appendChild(createEl("li", undefined, line));
       }
       card.appendChild(ul);

@@ -89,11 +89,53 @@ export interface EvaluateLifePayload {
   readonly points: readonly LifePoint[];
 }
 
+export interface WorldAgeBinSummary {
+  readonly ageMin: number;
+  readonly ageMax: number;
+  readonly ageMid: number;
+  readonly nLiving: number;
+  readonly cuPct: number;
+  readonly mciPct: number;
+  readonly demPct: number;
+  readonly amyPosPct: number;
+  readonly tauPosPct: number;
+}
+
+export interface PhenotypeAgeBinStats {
+  readonly ageMid: number;
+  readonly n: number;
+  readonly mean: number;
+  readonly sd: number;
+  readonly p10: number;
+  readonly p50: number;
+  readonly p90: number;
+  readonly meanFemale: number;
+  readonly meanMale: number;
+  readonly meanE4Pos: number;
+  readonly meanE4Neg: number;
+  readonly meanNonDem: number;
+  readonly meanDem: number;
+}
+
+export interface SurvivalAgePoint {
+  readonly age: number;
+  readonly allPct: number;
+  readonly femalePct: number;
+  readonly malePct: number;
+}
+
+export interface WorldPopulationCurves {
+  readonly bins: readonly WorldAgeBinSummary[];
+  readonly byPhenotype: Readonly<Record<PhenotypeId, readonly PhenotypeAgeBinStats[]>>;
+  readonly survival: readonly SurvivalAgePoint[];
+}
+
 export interface RunWorldPayload {
   readonly overview: WorldOverviewSummary;
   readonly scorecard: RealityCheckScorecard;
   readonly equations: WorldEquationsSummary;
   readonly defaultLife: EvaluateLifePayload;
+  readonly populationCurves: WorldPopulationCurves;
 }
 
 export interface AnalysisSubgroupSummary {
@@ -101,6 +143,16 @@ export interface AnalysisSubgroupSummary {
   readonly n: number;
   readonly r: number | null;
   readonly pValue: number | null;
+}
+
+export interface AnalysisScatterPoint {
+  readonly xTrue: number;
+  readonly yTrue: number;
+  readonly xMeas: number;
+  readonly yMeas: number;
+  readonly age: number;
+  readonly stage: "CU" | "MCI" | "Dementia";
+  readonly bioGroup: "A-T-" | "A+T-" | "A-T+" | "A+T+";
 }
 
 export interface RunPipelinePayload {
@@ -116,10 +168,18 @@ export interface RunPipelinePayload {
     readonly strategy: string;
     readonly criterionBasis: "true" | "measured";
     readonly targetN: number;
+    readonly targetWomenPct: number;
     readonly eligibleCount: number;
     readonly selectedCount: number;
     readonly ageMin: number;
     readonly ageMax: number;
+    readonly selectedWomenPct: number;
+    readonly selectedMeanAge: number;
+    readonly selectedCuPct: number;
+    readonly selectedMciPct: number;
+    readonly selectedDemPct: number;
+    readonly selectedAmyPosPct: number;
+    readonly selectedTauPosPct: number;
   };
   readonly measurement: {
     readonly count: number;
@@ -144,10 +204,18 @@ export interface RunPipelinePayload {
     readonly selectionBiasR: number | null;
     readonly measurementAttenuationR: number | null;
     readonly totalBiasR: number | null;
+    readonly attenuationRatio: number | null;
+    readonly selectionMeanDeltaY: number;
+    readonly measurementMeanDeltaY: number;
+    readonly byAgeBand: {
+      readonly trueSample: readonly AnalysisSubgroupSummary[];
+      readonly measuredSample: readonly AnalysisSubgroupSummary[];
+    };
     readonly byBiomarkerStatus: {
       readonly trueBasis: readonly AnalysisSubgroupSummary[];
       readonly measuredBasis: readonly AnalysisSubgroupSummary[];
     };
+    readonly scatterPoints: readonly AnalysisScatterPoint[];
   };
   readonly followup: {
     readonly outcome: LongitudinalVarId;
@@ -156,13 +224,23 @@ export interface RunPipelinePayload {
     readonly visitsPerParticipant: number;
     readonly nWithSlope: number;
     readonly meanMeasuredSlope: number;
+    readonly measuredSlopeSd: number;
     readonly meanTrueAttendedSlope: number;
+    readonly trueAttendedSlopeSd: number;
     readonly meanTrueAllAliveSlope: number;
+    readonly trueAllAliveSlopeSd: number;
     readonly practiceAndErrorBias: number;
     readonly attritionBias: number;
     readonly totalSlopeBias: number;
     readonly attendanceRatePct: number;
     readonly dropoutParticipantPct: number;
+    readonly attendance: {
+      readonly attendedVisits: number;
+      readonly missedVisits: number;
+      readonly droppedVisits: number;
+      readonly deadVisits: number;
+      readonly insufficientVisitsCount: number;
+    };
     readonly meanByVisit: readonly FollowupVisitMeanPoint[];
   };
   readonly intervention: {
@@ -182,10 +260,14 @@ export interface RunPipelinePayload {
     readonly welchTStat: number | null;
     readonly welchDf: number | null;
     readonly welchPValue: number | null;
+    readonly trueWelchTStat: number | null;
+    readonly trueWelchPValue: number | null;
     readonly cohensD: number | null;
     readonly pctSlowingVsControl: number | null;
     readonly counterfactualMeanDiffTrue: number;
     readonly counterfactualMeanDiffObserved: number;
+    readonly counterfactualObservedPValue: number | null;
+    readonly counterfactualTruePValue: number | null;
     readonly meanByVisit: readonly InterventionVisitMeanPoint[];
   };
 }

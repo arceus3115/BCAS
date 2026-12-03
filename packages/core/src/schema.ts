@@ -3598,24 +3598,35 @@ export const DEFAULT_INTERVENTION_CONFIG: InterventionConfig = {
   cf: true,
 };
 
-interface SelectionControlSpec {
+export interface SelectionControlSpec {
   readonly k?: string;
   readonly k2?: string;
   readonly type: string;
+  readonly label?: string;
+  readonly label2?: string;
+  readonly unit?: string;
   readonly min?: number;
   readonly max?: number;
+  readonly step?: number;
+  readonly description?: string;
   readonly options?: readonly (string | number)[];
+  readonly optionLabels?: Readonly<Record<string, string>>;
 }
 
-interface SelectionStrategySchema {
+export interface SelectionStrategySchema {
   readonly id: SelectionStrategyId;
+  readonly label: string;
+  readonly description: string;
   readonly defaults: Record<string, SelectionCriteriaValue>;
   readonly controls: readonly SelectionControlSpec[];
 }
 
-const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
+export const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
   {
     id: "random",
+    label: "Random sample",
+    description:
+      "Unbiased random sample from the enrolled pool with optional age and % women quotas.",
     defaults: {
       lo: null,
       hi: null,
@@ -3626,6 +3637,9 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
   },
   {
     id: "nondem",
+    label: "Non-demented (Cognitively unimpaired / MCI)",
+    description:
+      "Excludes dementia via MMSE cutoff, CDR-SB cutoff, or clinical stage, with optional biomarker-negative filter.",
     defaults: {
       lo: 18,
       hi: 100,
@@ -3643,45 +3657,72 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "by",
         type: "select",
+        label: "Exclusion rule",
         options: ["mmse", "cdr", "stage"],
+        optionLabels: {
+          mmse: "MMSE >= cutoff",
+          cdr: "CDR-SB <= cutoff",
+          stage: "Clinical stage",
+        },
       },
       {
         k: "mmse",
         type: "number",
+        label: "Minimum MMSE",
         min: 0,
         max: 30,
+        step: 1,
+        unit: "pts",
       },
       {
         k: "cdr",
         type: "number",
+        label: "Maximum CDR-SB",
         min: 0,
         max: 18,
+        step: 0.5,
+        unit: "pts",
       },
       {
         k: "stg",
         type: "select",
+        label: "Allowed stage",
         options: ["cumci", "cu"],
+        optionLabels: {
+          cumci: "CU + MCI (non-demented)",
+          cu: "Cognitively unimpaired only",
+        },
       },
       {
         k: "bneg",
         type: "check",
+        label: "Require biomarker negative (A- T-)",
       },
       {
         k: "bAmy",
         type: "number",
+        label: "Max Amyloid PET",
         min: 5,
         max: 60,
+        step: 1,
+        unit: "CL",
       },
       {
         k: "bTau",
         type: "number",
+        label: "Max Tau PET",
         min: 1.1,
         max: 2.5,
+        step: 0.05,
+        unit: "SUVR",
       },
     ],
   },
   {
     id: "peers",
+    label: "Top peers (Upper cognitive percentile)",
+    description:
+      "Selects non-demented individuals scoring in the top percentile of memory among age peers.",
     defaults: {
       lo: 65,
       hi: 100,
@@ -3693,13 +3734,19 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "top",
         type: "number",
+        label: "Top percentile",
         min: 1,
         max: 50,
+        step: 1,
+        unit: "%",
       },
     ],
   },
   {
     id: "super",
+    label: "SuperAgers (Northwestern rule)",
+    description:
+      "Adults 80+ without dementia whose episodic memory meets or exceeds younger adults (56–66y).",
     defaults: {
       lo: 80,
       hi: 100,
@@ -3711,13 +3758,19 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "thr",
         type: "number",
+        label: "Memory threshold vs. 56–66y",
         min: -1,
         max: 2,
+        step: 0.1,
+        unit: "SD",
       },
     ],
   },
   {
     id: "maint",
+    label: "Maintainers (Josefsson rule)",
+    description:
+      "Adults preserving memory across repeated longitudinal testing relative to cohort expectations.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3729,13 +3782,18 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "sd",
         type: "number",
+        label: "Maintainer threshold",
         min: 0,
         max: 3,
+        step: 0.1,
+        unit: "SD",
       },
     ],
   },
   {
     id: "resil",
+    label: "Resilient (High pathology, intact cognition)",
+    description: "Non-demented adults maintaining cognition despite elevated amyloid pathology.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3748,17 +3806,23 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "cut",
         type: "number",
+        label: "Cognitive threshold",
         min: 0,
         max: 3,
+        step: 0.1,
+        unit: "SD",
       },
       {
         k: "apos",
         type: "check",
+        label: "Require amyloid positive (A+)",
       },
     ],
   },
   {
     id: "resist",
+    label: "Resistant (Low pathology in old age)",
+    description: "Older adults remaining below amyloid (and optionally tau) positivity thresholds.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3771,17 +3835,23 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "amy",
         type: "number",
+        label: "Max Amyloid PET",
         min: 5,
         max: 60,
+        step: 1,
+        unit: "CL",
       },
       {
         k: "tauneg",
         type: "check",
+        label: "Require tau negative (T-)",
       },
     ],
   },
   {
     id: "escape",
+    label: "APOE ε4 Escapers",
+    description: "Non-demented APOE ε4 carriers surviving into older age without dementia.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3793,12 +3863,20 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "geno",
         type: "select",
+        label: "APOE genotype",
         options: ["e4e4", "e4"],
+        optionLabels: {
+          e4e4: "ε4/ε4 homozygotes",
+          e4: "Any ε4 carrier",
+        },
       },
     ],
   },
   {
     id: "a4",
+    label: "A4-like Preclinical AD Trial",
+    description:
+      "Cognitively unimpaired (CDR=0) amyloid-positive older adults modeled on the A4 Study.",
     defaults: {
       lo: 65,
       hi: 85,
@@ -3812,24 +3890,39 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "amy",
         type: "number",
+        label: "Min Amyloid PET",
         min: 5,
         max: 100,
+        step: 1,
+        unit: "CL",
       },
       {
         k: "cdr",
         type: "number",
+        label: "Max CDR-SB",
         min: 0,
         max: 18,
+        step: 0.5,
+        unit: "pts",
       },
       {
         k: "e4",
         type: "select",
+        label: "APOE ε4 status",
         options: ["any", "yes", "no"],
+        optionLabels: {
+          any: "Any genotype",
+          yes: "ε4 carriers only",
+          no: "Non-carriers only",
+        },
       },
     ],
   },
   {
     id: "taupos",
+    label: "Tau-Positive Preclinical Cohort",
+    description:
+      "Cognitively unimpaired or early individuals exceeding a temporal tau PET SUVR threshold.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3843,24 +3936,39 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "tau",
         type: "number",
+        label: "Min Tau PET",
         min: 1,
         max: 2.5,
+        step: 0.05,
+        unit: "SUVR",
       },
       {
         k: "cdr",
         type: "number",
+        label: "Max CDR-SB",
         min: 0,
         max: 18,
+        step: 0.5,
+        unit: "pts",
       },
       {
         k: "e4",
         type: "select",
+        label: "APOE ε4 status",
         options: ["any", "yes", "no"],
+        optionLabels: {
+          any: "Any genotype",
+          yes: "ε4 carriers only",
+          no: "Non-carriers only",
+        },
       },
     ],
   },
   {
     id: "mci",
+    label: "MCI Cohort",
+    description:
+      "Mild cognitive impairment defined by CDR-SB/MMSE bands or clinical stage, with optional A+ filter.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3879,41 +3987,67 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "def",
         type: "select",
+        label: "MCI definition",
         options: ["bands", "stage"],
+        optionLabels: {
+          bands: "CDR-SB & MMSE bands",
+          stage: "Clinical MCI stage",
+        },
       },
       {
         k: "cdrLo",
         k2: "cdrHi",
         type: "range",
+        label: "CDR-SB min",
+        label2: "CDR-SB max",
         min: 0,
         max: 18,
+        step: 0.5,
+        unit: "pts",
       },
       {
         k: "mmLo",
         k2: "mmHi",
         type: "range",
+        label: "MMSE min",
+        label2: "MMSE max",
         min: 0,
         max: 30,
+        step: 1,
+        unit: "pts",
       },
       {
         k: "bpos",
         type: "check",
+        label: "Require amyloid positive (A+)",
       },
       {
         k: "bAmy",
         type: "number",
+        label: "Min Amyloid PET",
         min: 5,
         max: 100,
+        step: 1,
+        unit: "CL",
       },
       {
         k: "e4",
         type: "select",
+        label: "APOE ε4 status",
         options: ["any", "yes", "no"],
+        optionLabels: {
+          any: "Any genotype",
+          yes: "ε4 carriers only",
+          no: "Non-carriers only",
+        },
       },
     ],
   },
   {
     id: "dementia",
+    label: "Dementia Cohort",
+    description:
+      "Individuals meeting dementia criteria, optionally filtered by CDR Global severity.",
     defaults: {
       lo: 75,
       hi: 100,
@@ -3925,7 +4059,17 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
       {
         k: "cdrg",
         type: "select",
+        label: "CDR Global severity",
         options: ["any", "0.5", "1", "2", "3", "0.5-1", "2-3"],
+        optionLabels: {
+          any: "Any CDR Global",
+          "0.5": "CDR 0.5",
+          "1": "CDR 1 (Mild)",
+          "2": "CDR 2 (Moderate)",
+          "3": "CDR 3 (Severe)",
+          "0.5-1": "CDR 0.5–1",
+          "2-3": "CDR 2–3",
+        },
       },
     ],
   },
@@ -3933,7 +4077,7 @@ const SELECTION_STRATEGY_SCHEMAS: readonly SelectionStrategySchema[] = [
 
 const RECRUITMENT_SETTINGS: readonly RecruitmentSetting[] = ["pop", "clinic", "vol"];
 const ENROLLMENT_GROUP_KEYS = ["dem", "q", "ses", "vasc", "old", "men"] as const;
-const SELECTION_Y_OPTIONS: readonly LongitudinalVarId[] = [
+export const SELECTION_Y_OPTIONS: readonly LongitudinalVarId[] = [
   "mem",
   "sem",
   "spd",
@@ -3947,14 +4091,14 @@ const SELECTION_Y_OPTIONS: readonly LongitudinalVarId[] = [
   "wba",
   "wmh",
 ];
-const FOLLOWUP_YEARS = [1, 2, 4, 6, 8, 10, 15, 20] as const;
-const FOLLOWUP_STEPS = [1, 6, 12, 24] as const;
+export const FOLLOWUP_YEARS = [1, 2, 4, 6, 8, 10, 15, 20] as const;
+export const FOLLOWUP_STEPS = [1, 6, 12, 24] as const;
 const ANALYSIS_COLORS = ["none", "sex", "e4", "bio", "dem", "age", "ses", "mem"] as const;
 const ANALYSIS_MODES = ["age", "split", "xy"] as const;
 const ANALYSIS_VIEWS = ["traj", "chg"] as const;
 const ANALYSIS_TIMES = ["age", "years"] as const;
-const INTERVENTION_SHARES = [33, 50, 67] as const;
-const INTERVENTION_RANGES: Record<
+export const INTERVENTION_SHARES = [33, 50, 67] as const;
+export const INTERVENTION_RANGES: Record<
   InterventionConfig["kind"],
   { readonly d: number; readonly max: number }
 > = {

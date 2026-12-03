@@ -324,7 +324,7 @@ function applyWorldPatchToSettings(
 
 function computeMedian(values: readonly number[]): number | null {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
+  const sorted = values.toSorted((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   const hi = sorted[mid];
   if (hi === undefined) return null;
