@@ -155,8 +155,17 @@ export interface AnalysisScatterPoint {
   readonly bioGroup: "A-T-" | "A+T-" | "A-T+" | "A+T+";
 }
 
+export type PipelineCachedStageName =
+  | "enrollment"
+  | "selection"
+  | "measurement"
+  | "analysis"
+  | "followup"
+  | "intervention";
+
 export interface RunPipelinePayload {
   readonly elapsedMs: number;
+  readonly recomputedStages: readonly PipelineCachedStageName[];
   readonly enrollment: {
     readonly rec: string;
     readonly livingCount: number;
@@ -301,6 +310,7 @@ export type WorkerRequest =
       readonly type: "runPipeline";
       readonly settings: SettingsDocument;
       readonly selectionPreset?: SelectionPresetId;
+      readonly fromStage?: PipelineCachedStageName;
     }
   | {
       readonly id: number;

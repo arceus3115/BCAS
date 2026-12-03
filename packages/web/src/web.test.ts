@@ -27,12 +27,14 @@ import {
   handleWorkerRequest,
   loadSettingsFromJsonText,
   normalizeInsightsDocument,
+  PIPELINE_STAGES,
   type RunPipelinePayload,
   type RunWorldPayload,
   renderAnalysisScatterSvg,
   renderCohortCurveSvg,
   renderCompactRealityChecksStripSvg,
   renderLifeTrajectorySvg,
+  renderPipelineStageIconSvg,
   renderPipelineSummarySvg,
   renderRealityChecksChartSvg,
   renderWorldPhenotypeByAgeSvg,
@@ -198,10 +200,39 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       assert.fail("Expected runPipeline result");
     }
     const pipeData: RunPipelinePayload = pipeRes.data;
+    assert.deepEqual(pipeData.recomputedStages, [
+      "enrollment",
+      "selection",
+      "measurement",
+      "analysis",
+      "followup",
+      "intervention",
+    ]);
     assert.ok(pipeData.enrollment.enrolledCount > 0);
     assert.ok(pipeData.selection.selectedCount > 0);
     assert.ok(pipeData.followup.meanByVisit.length >= 2);
     assert.ok(pipeData.intervention.meanByVisit.length >= 2);
+
+    // 5b. Incremental stage cache: editing intervention recomputes only intervention
+    settings.interv.x = 35;
+    const pipeCachedRes = handleWorkerRequest(
+      { id: 601, type: "runPipeline", settings, selectionPreset: "random" },
+      state,
+    );
+    assert.equal(pipeCachedRes.type, "result");
+    if (pipeCachedRes.type !== "result" || pipeCachedRes.action !== "runPipeline") {
+      assert.fail("Expected cached runPipeline result");
+    }
+    assert.deepEqual(pipeCachedRes.data.recomputedStages, ["intervention"]);
+    assert.equal(pipeCachedRes.data.selection.selectedCount, pipeData.selection.selectedCount);
+
+    // 5c. Top visual pipeline rail icons
+    assert.equal(PIPELINE_STAGES.length, 7);
+    for (const st of PIPELINE_STAGES) {
+      const iconSvg = renderPipelineStageIconSvg(st.id);
+      assert.ok(iconSvg.startsWith("<svg "));
+      assert.ok(iconSvg.endsWith("</svg>"));
+    }
 
     // 6. exportCsv
     const csvRes = handleWorkerRequest(

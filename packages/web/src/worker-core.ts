@@ -44,6 +44,7 @@ import type {
   LifePoint,
   PersonQuickInfo,
   PhenotypeAgeBinStats,
+  PipelineCachedStageName,
   RunPipelinePayload,
   RunWorldPayload,
   SurvivalAgePoint,
@@ -56,11 +57,17 @@ import type {
 
 const APOE_LABELS = ["e2/e2", "e2/e3", "e2/e4", "e3/e3", "e3/e4", "e4/e4"] as const;
 
+interface CachedStageEntry {
+  readonly key: string;
+  readonly output: unknown;
+}
+
 export interface WorkerSessionState {
   worldConfigKey: string | null;
   world: WorldState | null;
   scorecard: RealityCheckScorecard | null;
   equations: WorldEquationsSummary | null;
+  cachedStages: Partial<Record<PipelineCachedStageName, CachedStageEntry>>;
 }
 
 /** Create an empty mutable session state for the Web Worker or Node handler tests. */
@@ -70,6 +77,7 @@ export function createWorkerSessionState(): WorkerSessionState {
     world: null,
     scorecard: null,
     equations: null,
+    cachedStages: {},
   };
 }
 
@@ -356,6 +364,7 @@ function ensureCachedWorld(
   state.world = world;
   state.scorecard = scorecard;
   state.equations = equations;
+  state.cachedStages = {};
 
   return {
     world,
@@ -723,6 +732,7 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
   state.world = world;
   state.scorecard = scorecard;
   state.equations = equations;
+  state.cachedStages = {};
 
   const samplePersons = selectSamplePersons(world);
   const overview = summarizeWorldOverview(world, worldMs, scorecard.elapsedMs, samplePersons);
@@ -738,15 +748,82 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
   };
 }
 
+const CACHED_STAGE_ORDER: readonly PipelineCachedStageName[] = [
+  "enrollment",
+  "selection",
+  "measurement",
+  "analysis",
+  "followup",
+  "intervention",
+];
+
+function wrapCachedStagePlugin<TConfig, TOutput>(
+  base: StagePlugin<TConfig, TOutput>,
+  cachedOutput: TOutput,
+): StagePlugin<TConfig, TOutput> {
+  return {
+    id: base.id,
+    label: base.label,
+    dependsOn: base.dependsOn,
+    defaultConfig: base.defaultConfig,
+    paramsSchema: base.paramsSchema,
+    validateConfig: (cfg) => base.validateConfig(cfg),
+    execute: () => cachedOutput,
+  };
+}
+
 function executeRunPipeline(
   settings: SettingsDocument,
   selectionPreset: SelectionPresetId | undefined,
+  fromStage: PipelineCachedStageName | undefined,
   state: WorkerSessionState,
 ): RunPipelinePayload {
   validateMeasurementPrecheck(settings);
   const ensured = ensureCachedWorld(settings.world, state);
   const registry = createStageRegistryWithWorld(settings.world, state);
   const stageConfigs = buildStageConfigs(settings, selectionPreset);
+
+  const worldKey = state.worldConfigKey ?? JSON.stringify(settings.world);
+  const enrollKey = JSON.stringify([worldKey, stageConfigs.enrollment]);
+  const selectKey = JSON.stringify([enrollKey, stageConfigs.selection]);
+  const measureKey = JSON.stringify([worldKey, selectKey, stageConfigs.measurement]);
+  const analysisKey = JSON.stringify([
+    worldKey,
+    enrollKey,
+    selectKey,
+    measureKey,
+    stageConfigs.analysis,
+  ]);
+  const followupKey = JSON.stringify([worldKey, selectKey, measureKey, stageConfigs.analysis]);
+  const intervKey = JSON.stringify([worldKey, selectKey, measureKey, stageConfigs.intervention]);
+
+  const stageKeys: Readonly<Record<PipelineCachedStageName, string>> = {
+    enrollment: enrollKey,
+    selection: selectKey,
+    measurement: measureKey,
+    analysis: analysisKey,
+    followup: followupKey,
+    intervention: intervKey,
+  };
+
+  const forceFromIdx = fromStage !== undefined ? CACHED_STAGE_ORDER.indexOf(fromStage) : -1;
+  const recomputedStages: PipelineCachedStageName[] = [];
+
+  for (let i = 0; i < CACHED_STAGE_ORDER.length; i++) {
+    const stageId = CACHED_STAGE_ORDER[i];
+    if (!stageId) continue;
+    const expectedKey = stageKeys[stageId];
+    const cached = state.cachedStages[stageId];
+    const allowCache = forceFromIdx < 0 || i < forceFromIdx;
+    if (allowCache && cached && cached.key === expectedKey) {
+      const basePlugin = registry.get(stageId);
+      if (basePlugin) {
+        registry.register(wrapCachedStagePlugin(basePlugin, cached.output), { replace: true });
+      }
+    } else {
+      recomputedStages.push(stageId);
+    }
+  }
 
   const result = runPipeline(registry, stageConfigs, [
     "world",
@@ -764,6 +841,15 @@ function executeRunPipeline(
   const analysis = result.getData<AnalysisStageOutput>("analysis");
   const followup = result.getData<FollowupStageOutput>("followup");
   const interv = result.getData<InterventionStageOutput>("intervention");
+
+  state.cachedStages = {
+    enrollment: { key: enrollKey, output: enroll },
+    selection: { key: selectKey, output: select },
+    measurement: { key: measureKey, output: measure },
+    analysis: { key: analysisKey, output: analysis },
+    followup: { key: followupKey, output: followup },
+    intervention: { key: intervKey, output: interv },
+  };
 
   let probSum = 0;
   for (let i = 0; i < enroll.probabilities.length; i++) {
@@ -837,6 +923,7 @@ function executeRunPipeline(
 
   return {
     elapsedMs: result.elapsedMs + ensured.worldMs,
+    recomputedStages,
     enrollment: {
       rec: enroll.config.rec,
       livingCount: enroll.livingCount,
@@ -1021,7 +1108,7 @@ export function handleWorkerRequest(req: WorkerRequest, state: WorkerSessionStat
       }
 
       case "runPipeline": {
-        const data = executeRunPipeline(req.settings, req.selectionPreset, state);
+        const data = executeRunPipeline(req.settings, req.selectionPreset, req.fromStage, state);
         return { id: req.id, type: "result", action: "runPipeline", data };
       }
 
