@@ -912,24 +912,67 @@
               <fieldset class="scope-switch">
                 <legend class="visually-hidden">Model notes view</legend>
                 <button type="button" id="notes-mode-eq" class="scope-btn" aria-pressed="true">Live Equations</button>
-                <button type="button" id="notes-mode-insights" class="scope-btn" aria-pressed="false">Insights &amp; Puzzles</button>
+                <button type="button" id="notes-mode-insights" class="scope-btn" aria-pressed="false">Patch Notes &amp; Puzzles</button>
               </fieldset>
             </div>
 
             <div id="equations-view">
-              <div class="toolbar-row compact-toolbar">
+              <div class="toolbar-row compact-toolbar eq-toolbar">
                 <div class="field-inline">
-                  <label for="eq-filter">Filter equations</label>
-                  <input type="search" id="eq-filter" placeholder="Search chain or formula...">
+                  <label for="eq-filter">Search equations</label>
+                  <input type="search" id="eq-filter" placeholder="Filter chain, formula, or parameter key...">
                 </div>
+                <fieldset id="eq-category-bar" class="chip-bar" aria-label="Filter equation sections">
+                  <legend class="visually-hidden">Filter equation sections</legend>
+                  <button type="button" class="chip-btn" data-eq-cat="all" aria-pressed="true">All</button>
+                  <button type="button" class="chip-btn" data-eq-cat="active" aria-pressed="false">Active Only</button>
+                  <button type="button" class="chip-btn" data-eq-cat="baseline" aria-pressed="false">Baseline</button>
+                  <button type="button" class="chip-btn" data-eq-cat="chains" aria-pressed="false">Causal Chains</button>
+                  <button type="button" class="chip-btn" data-eq-cat="clinical" aria-pressed="false">Clinical</button>
+                  <button type="button" class="chip-btn" data-eq-cat="mortality" aria-pressed="false">Mortality</button>
+                </fieldset>
+                <span class="copy eq-copy-all-wrap">
+                  <button type="button" id="btn-copy-all-eq" class="btn btn-compact copy-button" command="--copy" commandfor="equations-copy-source">
+                    Copy all
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
               </div>
+              <pre id="equations-copy-source" class="visually-hidden"></pre>
               <div id="equations-root" class="equations-root"></div>
             </div>
 
             <div id="insights-view" hidden>
-              <p class="panel-lead" id="insights-description">
-                Dated modeling observations, calibration trade-offs, and empirical tensions preserved from Buckner Lab v104.
-              </p>
+              <div id="insights-release-banner" class="changelog-release-banner">
+                <div class="changelog-release-meta">
+                  <span id="insights-build-pill" class="badge badge-pass">Build v104</span>
+                  <span id="insights-release-date" class="changelog-release-date"></span>
+                </div>
+                <p class="panel-lead" id="insights-description">
+                  Dated modeling observations, calibration trade-offs, and empirical tensions preserved from Buckner Lab v104.
+                </p>
+                <div id="insights-summary-counts" class="changelog-counts"></div>
+              </div>
+              <div class="toolbar-row compact-toolbar">
+                <div class="field-inline">
+                  <label for="insights-filter">Search patch notes</label>
+                  <input type="search" id="insights-filter" placeholder="Search topic, version (e.g. v88), or study...">
+                </div>
+                <fieldset id="insights-category-bar" class="chip-bar" aria-label="Filter changelog categories">
+                  <legend class="visually-hidden">Filter changelog categories</legend>
+                  <button type="button" class="chip-btn" data-ins-cat="all" aria-pressed="true">All</button>
+                  <button type="button" class="chip-btn" data-ins-cat="puzzle" aria-pressed="false">Open Puzzles</button>
+                  <button type="button" class="chip-btn" data-ins-cat="calibration" aria-pressed="false">Calibration</button>
+                  <button type="button" class="chip-btn" data-ins-cat="mechanic" aria-pressed="false">Mechanics</button>
+                </fieldset>
+                <div class="field-inline field-narrow">
+                  <label for="insights-sort">Order</label>
+                  <select id="insights-sort">
+                    <option value="latest" selected>Latest updates first</option>
+                    <option value="chronological">Chronological</option>
+                  </select>
+                </div>
+              </div>
               <div id="insights-root" class="insights-root"></div>
             </div>
           </div>
