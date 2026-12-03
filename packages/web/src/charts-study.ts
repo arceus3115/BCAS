@@ -62,7 +62,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
   const ph = height - m.t - m.b;
 
   if (pts.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Selection scatter plot"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No enrolled seekers fall inside ages ${sel.ageMin}–${sel.ageMax}.</text></svg>`;
+    return `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Selection scatter plot"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No enrolled seekers fall inside ages ${sel.ageMin}–${sel.ageMax}.</text></svg>`;
   }
 
   let xMin = isResilTau ? 0.9 : sel.ageMin - 0.8;
@@ -107,9 +107,12 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     m.l + ((Math.max(xMin, Math.min(xMax, xv)) - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
   const toY = (yv: number): number =>
     m.t + (1 - (Math.max(yMin, Math.min(yMax, yv)) - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+  const toYUnclamped = (yv: number): number =>
+    m.t + (1 - (yv - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escXml(`${meta.label} across ${pts.length} seekers and ${sel.selectedCount} selected participants`)}">`,
+    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label} across ${pts.length} seekers and ${sel.selectedCount} selected participants`)}">`,
+    `<defs><clipPath id="sel-plot-clip"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" /></clipPath></defs>`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${m.l}" y="22" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label}${meta.unit ? ` (${meta.unit})` : ""} — ${sel.preset} (${sel.criterionBasis})`)}</text>`,
   ];
@@ -136,14 +139,16 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     `<text x="${fmtC(m.l + pw / 2)}" y="${height - 8}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${isResilTau ? "Tau PET (SUVR)" : "Age in study year (years)"}</text>`,
   );
 
-  // Threshold or Resilience expected/cut lines
+  // Threshold or Resilience expected/cut lines (clipped cleanly to plot box so slopes never distort)
   if (isResilTau && sel.resilienceFit) {
     const fit = sel.resilienceFit;
     const exp = (t: number) => fit.intercept + fit.slope * t;
     const cutY = (t: number) => exp(t) + fit.cutSd * fit.residSd;
     parts.push(
-      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toY(exp(xMin)))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toY(exp(xMax)))}" stroke="var(--svg-text, #0f172a)" stroke-width="1.6" />`,
-      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toY(cutY(xMin)))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toY(cutY(xMax)))}" stroke="var(--accent, #1d4ed8)" stroke-width="1.6" stroke-dasharray="5,4" />`,
+      `<g clip-path="url(#sel-plot-clip)">`,
+      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toYUnclamped(exp(xMin)))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toYUnclamped(exp(xMax)))}" stroke="var(--svg-text, #0f172a)" stroke-width="1.6" />`,
+      `<line x1="${fmtC(toX(xMin))}" y1="${fmtC(toYUnclamped(cutY(xMin)))}" x2="${fmtC(toX(xMax))}" y2="${fmtC(toYUnclamped(cutY(xMax)))}" stroke="var(--accent, #1d4ed8)" stroke-width="1.6" stroke-dasharray="5,4" />`,
+      `</g>`,
     );
   } else {
     for (const thr of sel.thresholds) {
@@ -168,7 +173,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
   for (const p of pts) {
     if (p.measEligible || (isMeasured && p.trueEligible) || p.selected) continue;
     parts.push(
-      `<circle cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2" fill="var(--svg-muted, #94a3b8)" opacity="0.32" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Seeker" />`,
+      `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2" fill="var(--svg-muted, #94a3b8)" opacity="0.32" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Seeker" />`,
     );
   }
 
@@ -177,7 +182,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     for (const p of pts) {
       if (!p.trueEligible || p.measEligible) continue;
       parts.push(
-        `<circle cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.6" fill="#10b981" opacity="0.72" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Missed (FN)" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.8" fill="#10b981" opacity="0.78" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Missed (FN)" />`,
       );
     }
   }
@@ -186,7 +191,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
   for (const p of pts) {
     if (!p.measEligible || p.selected) continue;
     parts.push(
-      `<circle cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.4" fill="var(--accent, #2563eb)" opacity="0.32" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Eligible" />`,
+      `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="2.4" fill="var(--accent, #2563eb)" opacity="0.34" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="Eligible" />`,
     );
   }
 
@@ -197,11 +202,11 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     const tag = isFp ? "Selected (FP)" : "Selected";
     if (isFp) {
       parts.push(
-        `<circle cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="4.2" fill="var(--svg-surface, #ffffff)" stroke="#dc2626" stroke-width="1.8" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="4.3" fill="var(--svg-surface, #ffffff)" stroke="#dc2626" stroke-width="1.8" data-person-id="${p.personId}" data-age="${p.age}" data-val="${p.yMeas.toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
       );
     } else {
       parts.push(
-        `<circle cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="3.8" fill="var(--accent, #1d4ed8)" stroke="var(--svg-surface, #ffffff)" stroke-width="0.9" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
+        `<circle class="study-dot" cx="${fmtC(getX(p))}" cy="${fmtC(getY(p))}" r="3.8" fill="var(--accent, #1d4ed8)" stroke="var(--svg-surface, #ffffff)" stroke-width="0.9" data-person-id="${p.personId}" data-age="${p.age}" data-val="${(isMeasured ? p.yMeas : p.yTrue).toFixed(meta.digits)}" data-true="${p.yTrue.toFixed(meta.digits)}" data-tag="${tag}" />`,
       );
     }
   }
