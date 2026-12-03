@@ -1269,6 +1269,156 @@ details:not([open])::details-content {
   block-size: auto;
 }
 
+/* Synchronized 6-panel World Canvas Spaghetti Grid */
+.spag-host {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.spag-pin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+}
+
+.spag-pin-text {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.spag-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+@media (width < 1260px) {
+  .spag-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width < 700px) {
+  .spag-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.spag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.55rem 0.45rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.48rem;
+  background: var(--surface);
+}
+
+.spag-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.spag-pheno-sel {
+  min-block-size: 28px;
+  padding: 0.15rem 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  max-inline-size: 70%;
+}
+
+.spag-unit {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.spag-canvas-wrap {
+  position: relative;
+  inline-size: 100%;
+  block-size: 205px;
+}
+
+.spag-canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: crosshair;
+}
+
+.spag-tip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  font-size: 0.74rem;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.spag-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-start: 0.55rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.spag-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.spag-swatch {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 4px;
+  border-radius: 2px;
+}
+
+.spag-swatch-mean {
+  background: var(--text);
+}
+
+.spag-swatch-band {
+  block-size: 10px;
+  background: var(--accent-soft);
+}
+
+.spag-swatch-sy {
+  block-size: 10px;
+  background: var(--band-light);
+  border: 1px solid var(--border);
+}
+
+.spag-swatch-ctx {
+  background: var(--muted);
+}
+
+.spag-swatch-dem {
+  background: var(--danger-text);
+}
+
+.spag-swatch-hl {
+  background: var(--accent);
+}
+
 .placeholder-note {
   margin: 0.6rem 0;
   color: var(--muted);

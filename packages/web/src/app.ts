@@ -18,6 +18,11 @@ import {
   type WorldParams,
 } from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
+import {
+  SPAGHETTI_HIGHLIGHT_OPTIONS,
+  type SpaghettiHighlightId,
+  WorldSpaghettiGridController,
+} from "./charts-canvas.ts";
 import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
   EvaluateLifePayload,
@@ -71,7 +76,15 @@ import {
 } from "./svg.ts";
 
 type RequestWithoutId =
-  | { readonly type: "runWorld"; readonly settings: SettingsDocument }
+  | {
+      readonly type: "runWorld";
+      readonly settings: SettingsDocument;
+      readonly spaghettiSampleSize?: number;
+    }
+  | {
+      readonly type: "getWorldSpaghetti";
+      readonly sampleSize: number;
+    }
   | {
       readonly type: "evaluateLife";
       readonly personId: number;
@@ -198,6 +211,8 @@ class BcasWebApp {
   private worldChartMode: "phenotype" | "prevalence" | "survival" = "phenotype";
   private worldChartPheno: PhenotypeId = "mem";
   private worldChartStratify: "percentiles" | "sex" | "apoe" | "stage" = "percentiles";
+  private spaghettiSampleSize = 500;
+  private spaghettiGrid: WorldSpaghettiGridController | null = null;
   private checksStatusFilter: "all" | "pass" | "warn" | "fail" = "all";
   private readonly activeLifeTracks = new Set<LifeTrackKey>([
     "globalCog",
@@ -614,6 +629,44 @@ class BcasWebApp {
   }
 
   private bindViewportControls(): void {
+    // 6-panel synchronized Canvas spaghetti grid & controls
+    const hlSelect = byId<HTMLSelectElement>("world-spag-highlight");
+    clearElement(hlSelect);
+    for (const optDef of SPAGHETTI_HIGHLIGHT_OPTIONS) {
+      const opt = createEl("option", undefined, optDef.label);
+      opt.value = optDef.id;
+      hlSelect.appendChild(opt);
+    }
+    this.spaghettiGrid = new WorldSpaghettiGridController(byId("world-spag-host"), {
+      onOpenLifeInDetail: (personId) => {
+        this.selectTabById("tab-life");
+        byId<HTMLInputElement>("life-person-id").value = String(personId);
+        void this.evaluateLifeAction(personId, 40, 110);
+      },
+    });
+    byId<HTMLSelectElement>("world-spag-age-range").addEventListener("change", (ev) => {
+      const val = (ev.currentTarget as HTMLSelectElement).value;
+      const parts = val.split("-").map(Number);
+      const lo = parts[0] ?? 40;
+      const hi = parts[1] ?? 100;
+      this.spaghettiGrid?.setAgeRange(lo, hi);
+    });
+    hlSelect.addEventListener("change", () => {
+      this.spaghettiGrid?.setHighlight(hlSelect.value as SpaghettiHighlightId);
+    });
+    byId<HTMLSelectElement>("world-spag-sample").addEventListener("change", (ev) => {
+      const nextN = Number((ev.currentTarget as HTMLSelectElement).value);
+      if (Number.isFinite(nextN) && nextN > 0) {
+        this.spaghettiSampleSize = nextN;
+        if (this.latestWorld) {
+          void this.refreshWorldSpaghetti(nextN);
+        }
+      }
+    });
+    byId<HTMLInputElement>("world-spag-dots").addEventListener("change", (ev) => {
+      this.spaghettiGrid?.setShowStudyDots((ev.currentTarget as HTMLInputElement).checked);
+    });
+
     // World population chart controls
     const worldPhenoSelect = byId<HTMLSelectElement>("world-chart-pheno");
     clearElement(worldPhenoSelect);
@@ -2041,6 +2094,7 @@ class BcasWebApp {
       const res = await this.callWorker({
         type: "runWorld",
         settings: this.settings,
+        spaghettiSampleSize: this.spaghettiSampleSize,
       });
       this.latestWorld = res.data;
       this.latestEquations = res.data.equations;
@@ -2065,6 +2119,20 @@ class BcasWebApp {
       const msg = err instanceof Error ? err.message : String(err);
       this.setError(msg);
       this.setStatus("World simulation failed.");
+    }
+  }
+
+  private async refreshWorldSpaghetti(sampleSize: number): Promise<void> {
+    try {
+      this.setError(null);
+      const res = await this.callWorker({
+        type: "getWorldSpaghetti",
+        sampleSize,
+      });
+      this.spaghettiGrid?.setData(res.data);
+      this.setStatus(`Updated trajectory overlay to ${res.data.sampleCount} sampled lives.`, true);
+    } catch (err: unknown) {
+      this.setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -2212,6 +2280,7 @@ class BcasWebApp {
     ]);
 
     mountSvg(byId("world-checks-hud-host"), renderCompactRealityChecksStripSvg(payload.scorecard));
+    this.spaghettiGrid?.setData(payload.spaghetti);
     const nCompact = ov.count >= 1000 ? `${Math.round(ov.count / 1000)}k` : String(ov.count);
     byId<HTMLElement>("rail-badge-world").textContent =
       `${nCompact} lives • ${payload.scorecard.passCount}/${payload.scorecard.totalCount} checks`;

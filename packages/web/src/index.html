@@ -194,32 +194,47 @@
 
             <div id="world-kpi-grid" class="kpi-grid"></div>
 
-            <section class="card chart-card" aria-label="Population trajectory explorer">
-              <div class="toolbar-row compact-toolbar">
-                <div class="field-inline">
-                  <label for="world-chart-mode">Plot type</label>
-                  <select id="world-chart-mode">
-                    <option value="phenotype">Phenotype by Age</option>
-                    <option value="prevalence">Clinical &amp; Pathology Prevalence</option>
-                    <option value="survival">Cohort Survival Curve</option>
-                  </select>
-                </div>
-                <div class="field-inline" id="world-chart-pheno-wrap">
-                  <label for="world-chart-pheno">Phenotype</label>
-                  <select id="world-chart-pheno"></select>
-                </div>
-                <div class="field-inline" id="world-chart-stratify-wrap">
-                  <label for="world-chart-stratify">Stratify</label>
-                  <select id="world-chart-stratify">
-                    <option value="percentiles">Median + 10th–90th Band</option>
-                    <option value="sex">By Sex (Women vs. Men)</option>
-                    <option value="apoe">By APOE &epsilon;4 Status</option>
-                    <option value="stage">By Dementia Status</option>
-                  </select>
-                </div>
+            <section class="card chart-card" aria-label="6-panel synchronized population trajectories">
+              <div class="hud-strip-header">
+                <h3>Population Trajectories (Synchronized 6-Panel Spaghetti &amp; 10th–90th Band)</h3>
+                <span class="control-hint">Hover any trace to inspect across all 6 plots &bull; Click to pin</span>
               </div>
-              <div id="world-chart-svg-host" class="svg-host">
-                <p class="placeholder-note">Run World to generate population distribution charts.</p>
+              <div class="toolbar-row compact-toolbar">
+                <div class="field-inline field-narrow">
+                  <label for="world-spag-age-range">Age window</label>
+                  <select id="world-spag-age-range">
+                    <option value="40-100" selected>40–100 yrs</option>
+                    <option value="18-100">18–100 yrs</option>
+                    <option value="60-100">60–100 yrs</option>
+                  </select>
+                </div>
+                <div class="field-inline">
+                  <label for="world-spag-highlight">Highlight cohort</label>
+                  <select id="world-spag-highlight"></select>
+                </div>
+                <div class="field-inline field-narrow">
+                  <label for="world-spag-sample">Sample traces</label>
+                  <select id="world-spag-sample">
+                    <option value="200">200 lives</option>
+                    <option value="500" selected>500 lives</option>
+                    <option value="1200">1,200 lives</option>
+                  </select>
+                </div>
+                <label class="edited-toggle">
+                  <input type="checkbox" id="world-spag-dots" checked>
+                  <span>Study-year dots</span>
+                </label>
+              </div>
+              <div id="world-spag-host" class="spag-host">
+                <p class="placeholder-note">Run World to render synchronized population trajectories.</p>
+              </div>
+              <div class="spag-legend">
+                <span><i class="spag-swatch spag-swatch-mean"></i>Population mean</span>
+                <span><i class="spag-swatch spag-swatch-band"></i>10th–90th percentile</span>
+                <span><i class="spag-swatch spag-swatch-sy"></i>Age 80–89 study band</span>
+                <span><i class="spag-swatch spag-swatch-ctx"></i>Pre-dementia</span>
+                <span><i class="spag-swatch spag-swatch-dem"></i>Post-dementia</span>
+                <span><i class="spag-swatch spag-swatch-hl"></i>Highlighted cohort</span>
               </div>
             </section>
 
@@ -234,6 +249,41 @@
                 <p class="placeholder-note">Run World to evaluate all 12 Reality Checks.</p>
               </div>
             </section>
+
+            <details id="world-distributions-details" class="card group-details">
+              <summary>
+                <span>Population Distributions, Prevalence &amp; Survival Curves</span>
+                <span class="summary-meta">2-year stratified view</span>
+              </summary>
+              <div class="group-body">
+                <div class="toolbar-row compact-toolbar">
+                  <div class="field-inline">
+                    <label for="world-chart-mode">Plot type</label>
+                    <select id="world-chart-mode">
+                      <option value="phenotype">Phenotype by Age</option>
+                      <option value="prevalence">Clinical &amp; Pathology Prevalence</option>
+                      <option value="survival">Cohort Survival Curve</option>
+                    </select>
+                  </div>
+                  <div class="field-inline" id="world-chart-pheno-wrap">
+                    <label for="world-chart-pheno">Phenotype</label>
+                    <select id="world-chart-pheno"></select>
+                  </div>
+                  <div class="field-inline" id="world-chart-stratify-wrap">
+                    <label for="world-chart-stratify">Stratify</label>
+                    <select id="world-chart-stratify">
+                      <option value="percentiles">Median + 10th–90th Band</option>
+                      <option value="sex">By Sex (Women vs. Men)</option>
+                      <option value="apoe">By APOE &epsilon;4 Status</option>
+                      <option value="stage">By Dementia Status</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="world-chart-svg-host" class="svg-host">
+                  <p class="placeholder-note">Run World to generate population distribution charts.</p>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 

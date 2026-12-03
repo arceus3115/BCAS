@@ -173,6 +173,28 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.equal(worldData.overview.count, 2000);
     assert.equal(worldData.scorecard.totalCount, 12);
     assert.ok(worldData.defaultLife.points.length > 0);
+    assert.equal(worldData.spaghetti.nAges, 87);
+    assert.ok(worldData.spaghetti.sampleCount > 0);
+    assert.equal(worldData.spaghetti.quantiles.mem.mean.length, 87);
+    assert.equal(
+      worldData.spaghetti.values.length,
+      worldData.spaghetti.sampleCount * worldData.spaghetti.phenotypes.length * 87,
+    );
+    assert.ok(worldData.sdAt85.mem > 0 && Number.isFinite(worldData.sdAt85.mem));
+    const ai70 = 70 - worldData.spaghetti.ageMin;
+    const q10 = worldData.spaghetti.quantiles.mem.q10[ai70] ?? Number.NaN;
+    const q50 = worldData.spaghetti.quantiles.mem.q50[ai70] ?? Number.NaN;
+    const q90 = worldData.spaghetti.quantiles.mem.q90[ai70] ?? Number.NaN;
+    assert.ok(q10 <= q50 && q50 <= q90);
+
+    const spagRes = handleWorkerRequest(
+      { id: 301, type: "getWorldSpaghetti", sampleSize: 120 },
+      state,
+    );
+    assert.equal(spagRes.type, "result");
+    if (spagRes.type === "result" && spagRes.action === "getWorldSpaghetti") {
+      assert.equal(spagRes.data.sampleCount, 120);
+    }
 
     // 4. evaluateLife on specific person & out-of-bounds error
     const lifeRes = handleWorkerRequest(

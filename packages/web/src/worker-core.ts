@@ -3,14 +3,17 @@ import {
   AGE_MAX,
   AGE_MIN,
   ClinicalStageCode,
+  classifySuperAgersNwRule,
   describeWorldEquations,
   evaluateLife,
   evaluateRealityChecks,
   PHENOTYPE_IDS,
   type PhenotypeId,
   type RealityCheckScorecard,
+  replayCohortSlots,
   runWorld,
   type SettingsDocument,
+  type SimulatedLifeSlots,
   T_POS_SUVR,
   validateMeasurementConfig,
   validateWorldConfig,
@@ -36,23 +39,26 @@ import {
   settingsToStageConfigs,
   type WorldStageOutput,
 } from "@bcas/stages";
-import type {
-  AnalysisScatterPoint,
-  EvaluateLifePayload,
-  ExportCsvPayload,
-  LifeEventMarker,
-  LifePoint,
-  PersonQuickInfo,
-  PhenotypeAgeBinStats,
-  PipelineCachedStageName,
-  RunPipelinePayload,
-  RunWorldPayload,
-  SurvivalAgePoint,
-  WorkerRequest,
-  WorkerResponse,
-  WorldAgeBinSummary,
-  WorldOverviewSummary,
-  WorldPopulationCurves,
+import {
+  type AnalysisScatterPoint,
+  type EvaluateLifePayload,
+  type ExportCsvPayload,
+  type LifeEventMarker,
+  type LifePoint,
+  type PersonQuickInfo,
+  type PhenotypeAgeBinStats,
+  type PipelineCachedStageName,
+  type RunPipelinePayload,
+  type RunWorldPayload,
+  SPAGHETTI_FLAG_BITS,
+  type SurvivalAgePoint,
+  type WorkerRequest,
+  type WorkerResponse,
+  type WorldAgeBinSummary,
+  type WorldOverviewSummary,
+  type WorldPopulationCurves,
+  type WorldSpaghettiData,
+  type WorldSpaghettiQuantiles,
 } from "./protocol.ts";
 
 const APOE_LABELS = ["e2/e2", "e2/e3", "e2/e4", "e3/e3", "e3/e4", "e4/e4"] as const;
@@ -67,6 +73,7 @@ export interface WorkerSessionState {
   world: WorldState | null;
   scorecard: RealityCheckScorecard | null;
   equations: WorldEquationsSummary | null;
+  sdAt85: Readonly<Record<PhenotypeId, number>> | null;
   cachedStages: Partial<Record<PipelineCachedStageName, CachedStageEntry>>;
 }
 
@@ -77,6 +84,7 @@ export function createWorkerSessionState(): WorkerSessionState {
     world: null,
     scorecard: null,
     equations: null,
+    sdAt85: null,
     cachedStages: {},
   };
 }
@@ -364,6 +372,7 @@ function ensureCachedWorld(
   state.world = world;
   state.scorecard = scorecard;
   state.equations = equations;
+  state.sdAt85 = null;
   state.cachedStages = {};
 
   return {
@@ -711,7 +720,333 @@ function computeWorldPopulationCurves(world: WorldState): WorldPopulationCurves 
   };
 }
 
-function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState): RunWorldPayload {
+const SPAG_AGE_MIN = 18;
+const SPAG_AGE_MAX = 104;
+const SPAG_N_AGES = SPAG_AGE_MAX - SPAG_AGE_MIN + 1;
+
+function readSlotPhenotype(
+  slots: SimulatedLifeSlots,
+  tivMl: number,
+  pheno: PhenotypeId,
+  slotIdx: number,
+): number {
+  switch (pheno) {
+    case "mem":
+      return slots.episodicOut[slotIdx] ?? Number.NaN;
+    case "sem":
+      return slots.semanticOut[slotIdx] ?? Number.NaN;
+    case "spd":
+      return slots.speedOut[slotIdx] ?? Number.NaN;
+    case "exe":
+      return slots.executiveOut[slotIdx] ?? Number.NaN;
+    case "mot":
+      return slots.motivationOut[slotIdx] ?? Number.NaN;
+    case "mmse":
+      return slots.mmse[slotIdx] ?? Number.NaN;
+    case "cdr":
+      return slots.cdrSb[slotIdx] ?? Number.NaN;
+    case "wba":
+      return slots.wholeBrainMl[slotIdx] ?? Number.NaN;
+    case "tiv":
+      return tivMl;
+    case "hip":
+      return slots.hippocampusMl[slotIdx] ?? Number.NaN;
+    case "ctx":
+      return slots.cortexMm[slotIdx] ?? Number.NaN;
+    case "wmh":
+      return slots.wmhMl[slotIdx] ?? Number.NaN;
+    case "amy":
+      return slots.amyloidCl[slotIdx] ?? Number.NaN;
+    case "ptau":
+      return slots.ptau217[slotIdx] ?? Number.NaN;
+    case "tau":
+      return slots.tauSuvr[slotIdx] ?? Number.NaN;
+  }
+}
+
+function computeWorldSpaghettiAndSd85(
+  world: WorldState,
+  requestedSampleSize = 500,
+): {
+  readonly spaghetti: WorldSpaghettiData;
+  readonly sdAt85: Readonly<Record<PhenotypeId, number>>;
+} {
+  const pop = world.population;
+  const snap = world.snapshot;
+  const nPhenos = PHENOTYPE_IDS.length;
+  const clampedSampleReq = Math.max(50, Math.min(2000, Math.round(requestedSampleSize)));
+
+  // Collect strided non-childhood-death adult IDs for fast 1-year quantiles & spaghetti lines
+  const adultIds: number[] = [];
+  for (let i = 0; i < world.count; i++) {
+    if (pop.diedInChildhood[i] !== 1) {
+      adultIds.push(i);
+    }
+  }
+  const poolTarget = Math.min(adultIds.length, Math.max(2000, clampedSampleReq));
+  const poolIds = new Int32Array(poolTarget);
+  const poolStride = poolTarget > 0 ? adultIds.length / poolTarget : 1;
+  for (let k = 0; k < poolTarget; k++) {
+    poolIds[k] = adultIds[Math.min(adultIds.length - 1, Math.floor(k * poolStride))] ?? 0;
+  }
+
+  const sampleCount = Math.min(clampedSampleReq, poolTarget);
+  const sampleIndicesByPid = new Map<number, number>();
+  const sampleStride = sampleCount > 0 ? poolTarget / sampleCount : 1;
+  const samplePersonIds = new Int32Array(sampleCount);
+  const sampleDeathAge = new Float32Array(sampleCount);
+  const sampleDementiaAge = new Float32Array(sampleCount);
+  const sampleStudyAge = new Int16Array(sampleCount);
+  const sampleFlags = new Uint16Array(sampleCount);
+  const sampleFinalScores = new Float64Array(sampleCount);
+  sampleFinalScores.fill(Number.NaN);
+  const values = new Float32Array(sampleCount * nPhenos * SPAG_N_AGES);
+  values.fill(Number.NaN);
+
+  for (let s = 0; s < sampleCount; s++) {
+    const poolPos = Math.min(poolTarget - 1, Math.floor(s * sampleStride));
+    const pid = poolIds[poolPos] ?? 0;
+    samplePersonIds[s] = pid;
+    sampleIndicesByPid.set(pid, s);
+  }
+
+  const superResult = classifySuperAgersNwRule(
+    {
+      count: world.count,
+      alive: snap.aliveAtStudyYear,
+      age: snap.ageAtStudyYear,
+      dementia: snap.dementiaFlag,
+      mem: snap.episodic,
+      exe: snap.executive,
+      sem: snap.semantic,
+    },
+    world.config.p.saThr,
+  );
+
+  const cells = SPAG_N_AGES * nPhenos;
+  const aliveCount = new Uint32Array(SPAG_N_AGES);
+  const countCell = new Uint32Array(cells);
+  const sumCell = new Float64Array(cells);
+  const sumSqCell = new Float64Array(cells);
+  const sumLogCell = new Float64Array(nPhenos);
+  const sumSqLogCell = new Float64Array(nPhenos);
+  const countLogCell = new Uint32Array(nPhenos);
+  const hist = new Uint32Array(cells * HIST_BINS);
+  const phenoSpecs = PHENOTYPE_IDS.map((k) => PHENO_HIST_SPECS[k]);
+  const maintScoresForCohort: number[] = [];
+
+  replayCohortSlots(
+    world,
+    poolIds,
+    (pid) => Math.min(SPAG_AGE_MAX, Math.ceil(pop.deathAge[pid] ?? SPAG_AGE_MAX)),
+    (slots) => {
+      const pid = slots.personId;
+      const tiv = pop.tivMl[pid] ?? 1450;
+      const deathAge = Number.isFinite(slots.deathAge) ? slots.deathAge : SPAG_AGE_MAX + 1;
+      const demAge = Number.isFinite(slots.dementiaOnsetAge)
+        ? slots.dementiaOnsetAge
+        : Number.POSITIVE_INFINITY;
+      const sIdx = sampleIndicesByPid.get(pid);
+
+      if (sIdx !== undefined) {
+        sampleDeathAge[sIdx] = Number.isFinite(slots.deathAge) ? slots.deathAge : 999;
+        sampleDementiaAge[sIdx] = Number.isFinite(slots.dementiaOnsetAge)
+          ? slots.dementiaOnsetAge
+          : 999;
+        sampleStudyAge[sIdx] =
+          snap.aliveAtStudyYear[pid] === 1 ? (snap.ageAtStudyYear[pid] ?? -1) : -1;
+
+        let flags = 0;
+        const isSuper = superResult.isSuperAger[pid] === 1;
+        if (isSuper) flags |= SPAGHETTI_FLAG_BITS.SUPER_AGER;
+        if (
+          isSuper &&
+          (snap.amyloidCl[pid] ?? Number.POSITIVE_INFINITY) < A_POS_CL &&
+          (snap.tauSuvr[pid] ?? 0) < T_POS_SUVR
+        ) {
+          flags |= SPAGHETTI_FLAG_BITS.SUPER_NO_AD;
+        }
+        if ((pop.apoeE4[pid] ?? 0) > 0) flags |= SPAGHETTI_FLAG_BITS.APOE_E4;
+        if ((pop.amyloidOnsetAge[pid] ?? Number.POSITIVE_INFINITY) < 75) {
+          flags |= SPAGHETTI_FLAG_BITS.AMY_EARLY_75;
+        }
+        if (demAge <= 80) flags |= SPAGHETTI_FLAG_BITS.DEM_BY_80;
+        const cvOn = pop.cvRiskOnsetAge[pid] ?? Number.POSITIVE_INFINITY;
+        if (cvOn <= 60 && cvOn < deathAge) flags |= SPAGHETTI_FLAG_BITS.VASC_BY_60;
+        sampleFlags[sIdx] = flags;
+      }
+
+      // Check Josefsson 70..85 Maintainer qualification cleanly on simulated slots
+      const s70 = 70 - AGE_MIN;
+      const s75 = 75 - AGE_MIN;
+      const s80 = 80 - AGE_MIN;
+      const s85 = 85 - AGE_MIN;
+      if (slots.slotValid[s85] === 1 && 85 <= deathAge && demAge > 85) {
+        const m70 = slots.episodicOut[s70] ?? Number.NaN;
+        const m75 = slots.episodicOut[s75] ?? Number.NaN;
+        const m80 = slots.episodicOut[s80] ?? Number.NaN;
+        const m85 = slots.episodicOut[s85] ?? Number.NaN;
+        if (
+          Number.isFinite(m70) &&
+          Number.isFinite(m75) &&
+          Number.isFinite(m80) &&
+          Number.isFinite(m85)
+        ) {
+          const slope = (-7.5 * m70 - 2.5 * m75 + 2.5 * m80 + 7.5 * m85) / 125;
+          const fs = m70 + 15 * slope;
+          maintScoresForCohort.push(fs);
+          if (sIdx !== undefined) {
+            sampleFinalScores[sIdx] = fs;
+          }
+        }
+      }
+
+      for (let ai = 0; ai < SPAG_N_AGES; ai++) {
+        const age = SPAG_AGE_MIN + ai;
+        const slot = age - AGE_MIN;
+        if (slots.slotValid[slot] !== 1 || age > deathAge) break;
+
+        aliveCount[ai] = (aliveCount[ai] ?? 0) + 1;
+        for (let pIdx = 0; pIdx < nPhenos; pIdx++) {
+          const pheno = PHENOTYPE_IDS[pIdx];
+          const spec = phenoSpecs[pIdx];
+          if (!pheno || !spec) continue;
+          const val = readSlotPhenotype(slots, tiv, pheno, slot);
+          if (!Number.isFinite(val)) continue;
+
+          if (sIdx !== undefined) {
+            values[sIdx * (nPhenos * SPAG_N_AGES) + pIdx * SPAG_N_AGES + ai] = val;
+          }
+
+          const cell = ai * nPhenos + pIdx;
+          countCell[cell] = (countCell[cell] ?? 0) + 1;
+          sumCell[cell] = (sumCell[cell] ?? 0) + val;
+          sumSqCell[cell] = (sumSqCell[cell] ?? 0) + val * val;
+
+          if (spec.log && age >= 83 && age <= 87) {
+            const lv = Math.log(Math.max(1e-6, val));
+            sumLogCell[pIdx] = (sumLogCell[pIdx] ?? 0) + lv;
+            sumSqLogCell[pIdx] = (sumSqLogCell[pIdx] ?? 0) + lv * lv;
+            countLogCell[pIdx] = (countLogCell[pIdx] ?? 0) + 1;
+          }
+
+          const mapped = spec.log ? Math.log(Math.max(1e-6, val)) : val;
+          const frac = (mapped - spec.lo) / (spec.hi - spec.lo);
+          const hIdx = Math.max(0, Math.min(HIST_BINS - 1, Math.floor(frac * HIST_BINS)));
+          const hSlot = cell * HIST_BINS + hIdx;
+          hist[hSlot] = (hist[hSlot] ?? 0) + 1;
+        }
+      }
+    },
+  );
+
+  // Set Josefsson Maintainer & SuperAger+Maintainer bits on sampled lives
+  if (maintScoresForCohort.length >= 2) {
+    let mSum = 0;
+    for (const v of maintScoresForCohort) mSum += v;
+    const mMean = mSum / maintScoresForCohort.length;
+    let mSs = 0;
+    for (const v of maintScoresForCohort) mSs += (v - mMean) * (v - mMean);
+    const mSd = Math.sqrt(mSs / (maintScoresForCohort.length - 1));
+    const cut = mMean + world.config.p.mtSD * mSd;
+    for (let s = 0; s < sampleCount; s++) {
+      const fs = sampleFinalScores[s] ?? Number.NaN;
+      if (Number.isFinite(fs) && fs >= cut) {
+        const cur = sampleFlags[s] ?? 0;
+        let next = cur | SPAGHETTI_FLAG_BITS.MAINTAINER;
+        if ((cur & SPAGHETTI_FLAG_BITS.SUPER_AGER) !== 0) {
+          next |= SPAGHETTI_FLAG_BITS.SUPER_MAINT;
+        }
+        sampleFlags[s] = next;
+      }
+    }
+  }
+
+  const quantilesObj: Record<string, WorldSpaghettiQuantiles> = {};
+  const sdAt85Obj: Record<string, number> = {};
+  const target85Ai = 85 - SPAG_AGE_MIN;
+
+  for (let pIdx = 0; pIdx < nPhenos; pIdx++) {
+    const pheno = PHENOTYPE_IDS[pIdx];
+    const spec = phenoSpecs[pIdx];
+    if (!pheno || !spec) continue;
+
+    const q02: number[] = [];
+    const q10: number[] = [];
+    const q50: number[] = [];
+    const q90: number[] = [];
+    const q98: number[] = [];
+    const meanArr: number[] = [];
+
+    for (let ai = 0; ai < SPAG_N_AGES; ai++) {
+      const cell = ai * nPhenos + pIdx;
+      const n = countCell[cell] ?? 0;
+      const sum = sumCell[cell] ?? 0;
+      meanArr.push(n > 0 ? sum / n : Number.NaN);
+      q02.push(histQuantile(hist, cell * HIST_BINS, n, 0.02, spec));
+      q10.push(histQuantile(hist, cell * HIST_BINS, n, 0.1, spec));
+      q50.push(histQuantile(hist, cell * HIST_BINS, n, 0.5, spec));
+      q90.push(histQuantile(hist, cell * HIST_BINS, n, 0.9, spec));
+      q98.push(histQuantile(hist, cell * HIST_BINS, n, 0.98, spec));
+    }
+
+    quantilesObj[pheno] = { q02, q10, q50, q90, q98, mean: meanArr };
+
+    if (spec.log) {
+      const nLog = countLogCell[pIdx] ?? 0;
+      const sLog = sumLogCell[pIdx] ?? 0;
+      const ssLog = sumSqLogCell[pIdx] ?? 0;
+      const vLog = nLog >= 2 ? Math.max(1e-6, (ssLog - (sLog * sLog) / nLog) / (nLog - 1)) : 0.25;
+      sdAt85Obj[pheno] = Math.sqrt(vLog);
+    } else {
+      let nAcc = 0;
+      let sAcc = 0;
+      let ssAcc = 0;
+      const exactCell = target85Ai * nPhenos + pIdx;
+      const n85 = countCell[exactCell] ?? 0;
+      if (n85 >= 20) {
+        nAcc = n85;
+        sAcc = sumCell[exactCell] ?? 0;
+        ssAcc = sumSqCell[exactCell] ?? 0;
+      } else {
+        for (let da = -2; da <= 2; da++) {
+          const c = (target85Ai + da) * nPhenos + pIdx;
+          nAcc += countCell[c] ?? 0;
+          sAcc += sumCell[c] ?? 0;
+          ssAcc += sumSqCell[c] ?? 0;
+        }
+      }
+      const v = nAcc >= 2 ? Math.max(1e-6, (ssAcc - (sAcc * sAcc) / nAcc) / (nAcc - 1)) : 1;
+      sdAt85Obj[pheno] = Math.sqrt(v);
+    }
+  }
+
+  return {
+    spaghetti: {
+      ageMin: SPAG_AGE_MIN,
+      ageMax: SPAG_AGE_MAX,
+      nAges: SPAG_N_AGES,
+      phenotypes: PHENOTYPE_IDS,
+      aliveCount: Array.from(aliveCount),
+      quantiles: quantilesObj as unknown as Readonly<Record<PhenotypeId, WorldSpaghettiQuantiles>>,
+      sampleCount,
+      requestedSampleSize: clampedSampleReq,
+      samplePersonIds,
+      sampleDeathAge,
+      sampleDementiaAge,
+      sampleStudyAge,
+      sampleFlags,
+      values,
+    },
+    sdAt85: sdAt85Obj as unknown as Readonly<Record<PhenotypeId, number>>,
+  };
+}
+
+function executeRunWorld(
+  settings: SettingsDocument,
+  spaghettiSampleSize: number | undefined,
+  state: WorkerSessionState,
+): RunWorldPayload {
   // Always run fresh when explicitly requested by user, updating cache cleanly
   const validation = validateWorldConfig(settings.world);
   if (!validation.valid) {
@@ -727,11 +1062,13 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
   const scorecard = evaluateRealityChecks(world);
   const equations = describeWorldEquations(settings.world);
   const populationCurves = computeWorldPopulationCurves(world);
+  const { spaghetti, sdAt85 } = computeWorldSpaghettiAndSd85(world, spaghettiSampleSize);
 
   state.worldConfigKey = JSON.stringify(settings.world);
   state.world = world;
   state.scorecard = scorecard;
   state.equations = equations;
+  state.sdAt85 = sdAt85;
   state.cachedStages = {};
 
   const samplePersons = selectSamplePersons(world);
@@ -745,6 +1082,8 @@ function executeRunWorld(settings: SettingsDocument, state: WorkerSessionState):
     equations,
     defaultLife,
     populationCurves,
+    spaghetti,
+    sdAt85,
   };
 }
 
@@ -1095,8 +1434,16 @@ export function handleWorkerRequest(req: WorkerRequest, state: WorkerSessionStat
   try {
     switch (req.type) {
       case "runWorld": {
-        const data = executeRunWorld(req.settings, state);
+        const data = executeRunWorld(req.settings, req.spaghettiSampleSize, state);
         return { id: req.id, type: "result", action: "runWorld", data };
+      }
+
+      case "getWorldSpaghetti": {
+        if (!state.world) {
+          throw new Error("World simulation has not run yet. Run World first.");
+        }
+        const { spaghetti } = computeWorldSpaghettiAndSd85(state.world, req.sampleSize);
+        return { id: req.id, type: "result", action: "getWorldSpaghetti", data: spaghetti };
       }
 
       case "evaluateLife": {
