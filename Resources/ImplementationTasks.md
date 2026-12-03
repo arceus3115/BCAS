@@ -57,7 +57,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - Full `N = 120,000` v104 baseline simulation completes in `< 10s` (target `< 5s`).
     - **11/12 Reality Checks pass** within published Table 1 target ranges (Check #3 early dementia 65–69 matches v104 behavior ~0.6% and is documented in `configs/insights.json`); `npm run check` passes.
 
-- [ ] **Task 5 (`feat/t5-stage-plugin-pipeline`) — Declarative 8-Stage Plugin Pipeline (`@bcas/stages`)**
+- [x] **Task 5 (`feat/t5-stage-plugin-pipeline`) — Declarative 8-Stage Plugin Pipeline (`@bcas/stages`)**
   - **Deliverables**:
     - `packages/stages/` workspace package (`@bcas/stages`, zero external deps, depends only on `@bcas/core`).
     - `StagePlugin` interface & `StageRegistry` with topological ordering and config validation.
