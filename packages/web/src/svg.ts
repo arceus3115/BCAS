@@ -1,4 +1,5 @@
 import {
+  applyBehavioralFloor,
   COHORT_CURVE_MAP,
   COHORT_YEARS,
   type CohortCurveKey,
@@ -9,6 +10,9 @@ import {
   type RealityCheckScorecard,
 } from "@bcas/core";
 import type {
+  AggregateCausalPayload,
+  AggregateChainId,
+  AggregatePhenoKey,
   AnalysisColorMode,
   AnalysisScatterPoint,
   EvaluateLifePayload,
@@ -2042,5 +2046,250 @@ export function renderLifeDetailV104Svg(
     "</svg>",
   );
 
+  return parts.join("\n");
+}
+
+export const AGGREGATE_CHAIN_META: readonly {
+  readonly id: AggregateChainId;
+  readonly label: string;
+}[] = [
+  { id: "aging", label: "Aging" },
+  { id: "mets", label: "Vascular / WMH" },
+  { id: "ad", label: "AD cascade (basic)" },
+  { id: "adx", label: "AD cascade (expanded)" },
+  { id: "late", label: "LATE" },
+  { id: "part", label: "PART" },
+  { id: "sleep", label: "Sleep" },
+  { id: "engage", label: "Engagement" },
+];
+
+export const AGGREGATE_PHENO_KEYS: readonly AggregatePhenoKey[] = [
+  "amy",
+  "tau",
+  "ptau",
+  "hip",
+  "wba",
+  "ctx",
+  "wmh",
+  "mem",
+  "sem",
+  "spd",
+  "exe",
+  "mot",
+  "mmse",
+  "cdr",
+];
+
+const AGG_FLOOR_KEYS = new Set<AggregatePhenoKey>(["mem", "sem", "spd", "exe", "mot"]);
+const AGG_BOUNDS: Readonly<Partial<Record<AggregatePhenoKey, readonly [number, number]>>> = {
+  mmse: [0, 30],
+  cdr: [0, 18],
+  hip: [0.05, Number.POSITIVE_INFINITY],
+  wba: [1, Number.POSITIVE_INFINITY],
+  ctx: [0.05, Number.POSITIVE_INFINITY],
+};
+
+export interface AggregateCurveSeries {
+  readonly key: AggregatePhenoKey;
+  readonly label: string;
+  readonly unit: string;
+  readonly digits: number;
+  readonly color: string;
+  readonly dash: string;
+  readonly natAt: (ageIdx: number, g: number) => number;
+  readonly ySeriesAt: (g: number) => number[];
+  readonly y0: number[];
+}
+
+export interface AggregateChartGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly pad: { readonly l: number; readonly r: number; readonly t: number; readonly b: number };
+  readonly lo: number;
+  readonly hi: number;
+  readonly xMin: number;
+  readonly xMax: number;
+  readonly series: readonly AggregateCurveSeries[];
+  readonly xMap: (age: number) => number;
+  readonly yMap: (y: number) => number;
+  readonly buildPathD: (ys: readonly number[]) => string;
+}
+
+export function computeAggregateGeometry(
+  data: AggregateCausalPayload,
+  activePhenos: readonly AggregatePhenoKey[],
+  width = 860,
+  height = 310,
+): AggregateChartGeometry {
+  const trackMap = new Map(LIFE_DETAIL_TRACKS.map((t) => [t.key, t]));
+  const ages = data.ages;
+  const na = ages.length;
+  const series: AggregateCurveSeries[] = [];
+
+  for (const key of activePhenos) {
+    const tr = trackMap.get(key);
+    const aArr = data.withChains[key];
+    const bArr = data.withoutChains[key];
+    if (!tr || !aArr || !bArr || aArr.length !== na || bArr.length !== na) continue;
+
+    const lg = tr.log;
+    const up = tr.up;
+    const lim = AGG_BOUNDS[key] ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+    const sd = Math.max(1e-6, data.sdAt85[key] ?? 1);
+    const tA = aArr.map((v) => (lg ? Math.log(Math.max(v, 1e-6)) : v));
+    const tB = bArr.map((v) => (lg ? Math.log(Math.max(v, 1e-6)) : v));
+    const useFloor = AGG_FLOOR_KEYS.has(key);
+
+    const natAt = (idx: number, g: number): number => {
+      const a = tA[idx] ?? 0;
+      const b = tB[idx] ?? 0;
+      const t = b + g * (a - b);
+      if (lg) return Math.exp(t);
+      const bounded = Math.max(lim[0], Math.min(lim[1], t));
+      return useFloor ? applyBehavioralFloor(0, bounded, data.cogFloor) : bounded;
+    };
+    const trScale = (v: number): number => (lg ? Math.log(Math.max(v, 1e-6)) : v);
+    const ySeriesAt = (g: number): number[] => {
+      const t0 = trScale(natAt(0, g));
+      const out = new Array<number>(na);
+      for (let i = 0; i < na; i++) {
+        out[i] = (up * (trScale(natAt(i, g)) - t0)) / sd;
+      }
+      return out;
+    };
+
+    series.push({
+      key,
+      label: tr.label,
+      unit: tr.unit,
+      digits: tr.digits,
+      color: tr.color,
+      dash: tr.dash,
+      natAt,
+      ySeriesAt,
+      y0: ySeriesAt(0),
+    });
+  }
+
+  let lo = -0.25;
+  let hi = 1.0;
+  for (const s of series) {
+    for (const g of [0, 0.5, 1, 1.5, 2]) {
+      for (const v of s.ySeriesAt(g)) {
+        if (Number.isFinite(v)) {
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+    }
+  }
+  const span = Math.max(0.5, hi - lo);
+  lo -= span * 0.06;
+  hi += span * 0.08;
+
+  const pad = { l: 52, r: 18, t: 30, b: 36 };
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+  const xMin = ages[0] ?? 40;
+  const xMax = ages[na - 1] ?? 100;
+  const xMap = (age: number): number => pad.l + ((age - xMin) / Math.max(1, xMax - xMin)) * pw;
+  const yMap = (y: number): number => pad.t + (1 - (y - lo) / Math.max(1e-6, hi - lo)) * ph;
+  const buildPathD = (ys: readonly number[]): string => {
+    const segs: string[] = [];
+    for (let i = 0; i < ys.length; i++) {
+      const yv = ys[i];
+      const ag = ages[i];
+      if (yv === undefined || ag === undefined || !Number.isFinite(yv)) continue;
+      segs.push(`${segs.length === 0 ? "M" : "L"}${fmtCoord(xMap(ag))} ${fmtCoord(yMap(yv))}`);
+    }
+    return segs.join(" ");
+  };
+
+  return { width, height, pad, lo, hi, xMin, xMax, series, xMap, yMap, buildPathD };
+}
+
+/**
+ * Pure ES2024 SVG: Aggregate Causal Chain Effects Dial Plot (ages 40–100, fixed axis across 0%–200%).
+ */
+export function renderAggregateCausalSvg(
+  data: AggregateCausalPayload,
+  options?: {
+    readonly activePhenos?: readonly AggregatePhenoKey[];
+    readonly dialPct?: number;
+    readonly width?: number;
+    readonly height?: number;
+  },
+): string {
+  const activePhenos = options?.activePhenos ?? ["amy", "tau", "hip", "mem"];
+  const g = Math.max(0, Math.min(2, (options?.dialPct ?? 100) / 100));
+  const geo = computeAggregateGeometry(
+    data,
+    activePhenos,
+    options?.width ?? 860,
+    options?.height ?? 310,
+  );
+  const { width, height, pad, lo, hi, xMin, xMax, series, xMap, yMap, buildPathD } = geo;
+  const pw = width - pad.l - pad.r;
+  const ph = height - pad.t - pad.b;
+  const hasSelected = data.selectedChains.length > 0;
+
+  const parts: string[] = [
+    `<svg class="study-svg agg-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Aggregate causal chain effects from age 40 to 100">`,
+    `<rect width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
+    `<text x="${pad.l}" y="19" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="var(--svg-muted, #475569)">SD change from age 40 (age-85 SD units) &middot; worse &uarr;</text>`,
+  ];
+
+  // Y gridlines
+  const step = hi - lo > 8 ? 2 : hi - lo > 3.5 ? 1 : 0.5;
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-6; v += step) {
+    const val = Math.abs(v) < 1e-6 ? 0 : v;
+    const py = yMap(val);
+    const isZero = val === 0;
+    parts.push(
+      `<line x1="${pad.l}" y1="${fmtCoord(py)}" x2="${pad.l + pw}" y2="${fmtCoord(py)}" stroke="${isZero ? "var(--svg-text, #334155)" : "var(--svg-border, #cbd5e1)"}" stroke-width="${isZero ? "1.1" : "0.65"}" ${isZero ? 'stroke-dasharray="3,3"' : 'opacity="0.55"'} />`,
+      `<text x="${pad.l - 7}" y="${fmtCoord(py + 3.5)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${val.toFixed(step < 1 ? 1 : 0)}</text>`,
+    );
+  }
+  for (let a = xMin; a <= xMax; a += 10) {
+    const px = xMap(a);
+    parts.push(
+      `<line x1="${fmtCoord(px)}" y1="${pad.t}" x2="${fmtCoord(px)}" y2="${pad.t + ph}" stroke="var(--svg-border, #cbd5e1)" stroke-width="0.5" opacity="0.4" />`,
+      `<text x="${fmtCoord(px)}" y="${pad.t + ph + 16}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="var(--svg-muted, #475569)">${a}</text>`,
+    );
+  }
+  parts.push(
+    `<text x="${fmtCoord(pad.l + pw / 2)}" y="${height - 4}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10.5" fill="var(--svg-muted, #475569)">Age (years)</text>`,
+    `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--svg-border, #94a3b8)" stroke-width="1.1" />`,
+  );
+
+  // Faint 0% baseline paths (when at least one chain is selected)
+  if (hasSelected) {
+    for (const s of series) {
+      const dashAttr = s.dash ? ` stroke-dasharray="${s.dash}"` : "";
+      parts.push(
+        `<path class="agg-base" data-agg-base="${s.key}" fill="none" stroke="${s.color}" stroke-width="1.5" opacity="0.28"${dashAttr} d="${buildPathD(s.y0)}" />`,
+      );
+    }
+  }
+
+  // Active morphed curves
+  for (const s of series) {
+    const dashAttr = s.dash ? ` stroke-dasharray="${s.dash}"` : "";
+    parts.push(
+      `<path class="agg-ln" data-agg-pheno="${s.key}" fill="none" stroke="${s.color}" stroke-width="2.4" stroke-linecap="round"${dashAttr} d="${buildPathD(s.ySeriesAt(g))}" />`,
+    );
+  }
+
+  if (series.length === 0) {
+    parts.push(
+      `<text x="${fmtCoord(pad.l + pw / 2)}" y="${fmtCoord(pad.t + ph / 2)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Select one or more phenotypes above to plot them.</text>`,
+    );
+  }
+
+  parts.push(
+    `<line class="agg-cur" x1="-99" y1="${pad.t}" x2="-99" y2="${pad.t + ph}" stroke="var(--accent, #1d4ed8)" stroke-width="1.4" stroke-dasharray="3,2" visibility="hidden" />`,
+    `<rect class="agg-hit" x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="transparent" />`,
+    "</svg>",
+  );
   return parts.join("\n");
 }

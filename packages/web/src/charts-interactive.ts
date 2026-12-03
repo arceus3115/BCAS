@@ -1,11 +1,20 @@
-import type { EvaluateLifePayload } from "./protocol.ts";
+import type {
+  AggregateCausalPayload,
+  AggregateChainId,
+  AggregatePhenoKey,
+  EvaluateLifePayload,
+} from "./protocol.ts";
 import {
+  AGGREGATE_CHAIN_META,
+  AGGREGATE_PHENO_KEYS,
+  computeAggregateGeometry,
   computeLifeDetailDepartures,
   LIFE_DETAIL_TRACKS,
   type LifeDetailContext,
   type LifeDetailTrackMeta,
   type LifeTrackKey,
   readLifePointValue,
+  renderAggregateCausalSvg,
   renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
 } from "./svg.ts";
@@ -304,4 +313,231 @@ export function mountLifeDetailInteractive(
   });
 
   renderChart();
+}
+
+export interface MountAggregateDialOptions {
+  readonly activePhenos: readonly AggregatePhenoKey[];
+  readonly dialPct: number;
+  readonly onToggleChain: (chainId: AggregateChainId) => void;
+  readonly onTogglePheno: (pheno: AggregatePhenoKey) => void;
+  readonly onDialChange: (pct: number) => void;
+}
+
+/**
+ * Mounts v104's interactive Aggregate Causal Chain Effects Dial (0%–200%) with synchronous
+ * 60fps SVG path morphing on a fixed Y-axis and native-unit hover cursor comparison.
+ */
+export function mountAggregateCausalDial(
+  host: HTMLElement,
+  data: AggregateCausalPayload,
+  options: MountAggregateDialOptions,
+): void {
+  host.replaceChildren();
+
+  const liveSet = new Set(data.worldActiveChains);
+  const selSet = new Set(data.selectedChains);
+  const phenoSet = new Set(options.activePhenos);
+  const trackMap = new Map(LIFE_DETAIL_TRACKS.map((t) => [t.key, t]));
+
+  const onsets: string[] = [];
+  if (liveSet.has("mets")) onsets.push("vascular risk at 55");
+  if (liveSet.has("ad") || liveSet.has("adx")) onsets.push("amyloid at 65");
+  if (liveSet.has("late")) onsets.push("LATE at 80");
+  const onsetStr =
+    onsets.length > 2
+      ? `${onsets.slice(0, -1).join(", ")} and ${onsets[onsets.length - 1]}`
+      : onsets.join(" and ");
+
+  const cap = document.createElement("p");
+  cap.className = "panel-lead agg-cap";
+  cap.textContent = `Reference woman at mean baseline (APOE ε3/ε3)${onsetStr ? ` developing ${onsetStr}` : ""}, ages 40–100 without mortality. Faint tracks show 0% (selected chains removed); drag the dial from 0% to 200% to morph their combined effect.`;
+  host.appendChild(cap);
+
+  // Chain toggle chips
+  const chainFs = document.createElement("fieldset");
+  chainFs.className = "chip-bar agg-chip-bar";
+  const chainLeg = document.createElement("legend");
+  chainLeg.className = "visually-hidden";
+  chainLeg.textContent = "Select causal chains to scale with the dial";
+  chainFs.appendChild(chainLeg);
+  const chainLabel = document.createElement("span");
+  chainLabel.className = "agg-bar-label";
+  chainLabel.textContent = "Chains:";
+  chainFs.appendChild(chainLabel);
+
+  for (const ch of AGGREGATE_CHAIN_META) {
+    if (ch.id === "adx" && liveSet.has("ad")) continue;
+    if (ch.id === "ad" && liveSet.has("adx")) continue;
+    const isLive = liveSet.has(ch.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-btn";
+    btn.textContent = ch.label;
+    btn.setAttribute("aria-pressed", String(isLive && selSet.has(ch.id)));
+    if (!isLive) {
+      btn.disabled = true;
+      btn.title = "Switched off in this World";
+    } else {
+      btn.addEventListener("click", () => options.onToggleChain(ch.id));
+    }
+    chainFs.appendChild(btn);
+  }
+  host.appendChild(chainFs);
+
+  // Phenotype toggle chips
+  const phFs = document.createElement("fieldset");
+  phFs.className = "chip-bar agg-chip-bar";
+  const phLeg = document.createElement("legend");
+  phLeg.className = "visually-hidden";
+  phLeg.textContent = "Select phenotypes to display";
+  phFs.appendChild(phLeg);
+  const phLabel = document.createElement("span");
+  phLabel.className = "agg-bar-label";
+  phLabel.textContent = "Phenotypes:";
+  phFs.appendChild(phLabel);
+
+  for (const pk of AGGREGATE_PHENO_KEYS) {
+    const tr = trackMap.get(pk);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-btn";
+    btn.setAttribute("aria-pressed", String(phenoSet.has(pk)));
+    const sw = document.createElement("span");
+    sw.className = "agg-chip-swatch";
+    sw.style.borderTopColor = tr?.color ?? "#2563eb";
+    if (tr?.dash) sw.style.borderTopStyle = "dashed";
+    btn.append(sw, document.createTextNode(tr?.label ?? pk));
+    btn.addEventListener("click", () => options.onTogglePheno(pk));
+    phFs.appendChild(btn);
+  }
+  host.appendChild(phFs);
+
+  // Dial slider bar
+  let currentPct = Math.max(0, Math.min(200, Math.round(options.dialPct)));
+  const hasSelected = data.selectedChains.length > 0;
+  const dialBar = document.createElement("div");
+  dialBar.className = "agg-dial-bar";
+
+  const dialLbl = document.createElement("label");
+  dialLbl.className = "agg-dial-label";
+  dialLbl.textContent = "Combined chain magnitude:";
+  const dialInput = document.createElement("input");
+  dialInput.type = "range";
+  dialInput.className = "agg-dial-slider";
+  dialInput.min = "0";
+  dialInput.max = "200";
+  dialInput.step = "5";
+  dialInput.value = String(currentPct);
+  dialInput.disabled = !hasSelected;
+  dialInput.title = "Double-click to reset to 100%";
+
+  const dialOut = document.createElement("output");
+  dialOut.className = "agg-dial-output";
+  const formatDialOut = (pct: number): string =>
+    !hasSelected
+      ? "Select a chain"
+      : pct === 100
+        ? "100% (this world)"
+        : pct === 0
+          ? "0% (removed)"
+          : `${pct}%`;
+  dialOut.textContent = formatDialOut(currentPct);
+
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "btn btn-compact";
+  resetBtn.textContent = "100%";
+  resetBtn.disabled = !hasSelected;
+
+  dialBar.append(dialLbl, dialInput, dialOut, resetBtn);
+  host.appendChild(dialBar);
+
+  // Chart + hover tooltip container
+  const plotWrap = document.createElement("div");
+  plotWrap.className = "interactive-chart-card agg-plot-wrap";
+  const geo = computeAggregateGeometry(data, options.activePhenos, 860, 310);
+  const svgNode = parseSvgFragment(
+    renderAggregateCausalSvg(data, { activePhenos: options.activePhenos, dialPct: currentPct }),
+  );
+  if (!svgNode) return;
+  plotWrap.appendChild(svgNode);
+
+  const tip = document.createElement("div");
+  tip.className = "spag-tip";
+  tip.hidden = true;
+  plotWrap.appendChild(tip);
+  host.appendChild(plotWrap);
+
+  const pathByPheno = new Map<AggregatePhenoKey, SVGPathElement>();
+  for (const el of Array.from(svgNode.querySelectorAll<SVGPathElement>("path[data-agg-pheno]"))) {
+    const k = el.dataset.aggPheno as AggregatePhenoKey | undefined;
+    if (k) pathByPheno.set(k, el);
+  }
+  const curLine = svgNode.querySelector<SVGLineElement>(".agg-cur");
+  const hitRect = svgNode.querySelector<SVGRectElement>(".agg-hit");
+
+  const applyDial = (pct: number): void => {
+    currentPct = Math.max(0, Math.min(200, Math.round(pct / 5) * 5));
+    dialInput.value = String(currentPct);
+    dialOut.textContent = formatDialOut(currentPct);
+    const g = currentPct / 100;
+    for (const s of geo.series) {
+      const pathEl = pathByPheno.get(s.key);
+      if (pathEl) {
+        pathEl.setAttribute("d", geo.buildPathD(s.ySeriesAt(g)));
+      }
+    }
+    options.onDialChange(currentPct);
+  };
+
+  dialInput.addEventListener("input", () => applyDial(Number(dialInput.value)));
+  dialInput.addEventListener("dblclick", () => applyDial(100));
+  resetBtn.addEventListener("click", () => applyDial(100));
+
+  if (hitRect && curLine) {
+    const pw = geo.width - geo.pad.l - geo.pad.r;
+    hitRect.addEventListener("pointermove", (ev) => {
+      if (geo.series.length === 0) return;
+      const rect = svgNode.getBoundingClientRect();
+      const px = ((ev.clientX - rect.left) * geo.width) / Math.max(1, rect.width);
+      const age = Math.max(
+        geo.xMin,
+        Math.min(
+          geo.xMax,
+          Math.round(geo.xMin + ((px - geo.pad.l) / Math.max(1, pw)) * (geo.xMax - geo.xMin)),
+        ),
+      );
+      const idx = age - geo.xMin;
+      const gx = geo.xMap(age);
+      curLine.setAttribute("x1", gx.toFixed(1));
+      curLine.setAttribute("x2", gx.toFixed(1));
+      curLine.setAttribute("visibility", "visible");
+
+      const g = currentPct / 100;
+      tip.replaceChildren();
+      const hdr = document.createElement("strong");
+      hdr.textContent = hasSelected ? `Age ${age} · ${currentPct}%` : `Age ${age}`;
+      tip.appendChild(hdr);
+      for (const s of geo.series) {
+        const row = document.createElement("div");
+        const val = s.natAt(idx, g);
+        const val0 = s.natAt(idx, 0);
+        const unit = s.unit ? ` ${s.unit}` : "";
+        row.textContent = hasSelected
+          ? `${s.label}: ${val.toFixed(s.digits)}${unit} (0%: ${val0.toFixed(s.digits)})`
+          : `${s.label}: ${val.toFixed(s.digits)}${unit}`;
+        tip.appendChild(row);
+      }
+      tip.hidden = false;
+      const boxRect = plotWrap.getBoundingClientRect();
+      const lx = ev.clientX - boxRect.left;
+      const ly = ev.clientY - boxRect.top;
+      tip.style.left = `${Math.max(8, Math.min(boxRect.width - 235, lx + 14))}px`;
+      tip.style.top = `${Math.max(8, ly - 24)}px`;
+    });
+    hitRect.addEventListener("pointerleave", () => {
+      curLine.setAttribute("visibility", "hidden");
+      tip.hidden = true;
+    });
+  }
 }

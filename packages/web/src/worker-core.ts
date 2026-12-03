@@ -8,6 +8,9 @@ import {
   classifySuperAgersNwRule,
   computePracticeExposure,
   computePracticeGain,
+  createPopulationStore,
+  createStudyYearSnapshot,
+  DEFAULT_MORTALITY_TABLE,
   describeWorldEquations,
   evaluateLife,
   evaluateRealityChecks,
@@ -15,6 +18,7 @@ import {
   measureSnapshot,
   PHENOTYPE_IDS,
   type PhenotypeId,
+  prepareWorldDerivatives,
   RARE_VARIANT_GENES,
   type RealityCheckScorecard,
   replayCohortSlots,
@@ -54,6 +58,9 @@ import {
   type WorldStageOutput,
 } from "@bcas/stages";
 import {
+  type AggregateCausalPayload,
+  type AggregateChainId,
+  type AggregatePhenoKey,
   type AnalysisColorMode,
   type AnalysisLinearFit,
   type AnalysisPopulationTrendPoint,
@@ -112,6 +119,7 @@ export interface WorkerSessionState {
   equations: WorldEquationsSummary | null;
   sdAt85: Readonly<Record<PhenotypeId, number>> | null;
   cachedStages: Partial<Record<PipelineCachedStageName, CachedStageEntry>>;
+  aggCache: Map<string, AggregateCausalPayload>;
 }
 
 /** Create an empty mutable session state for the Web Worker or Node handler tests. */
@@ -123,6 +131,7 @@ export function createWorkerSessionState(): WorkerSessionState {
     equations: null,
     sdAt85: null,
     cachedStages: {},
+    aggCache: new Map(),
   };
 }
 
@@ -537,6 +546,7 @@ function ensureCachedWorld(
   state.equations = equations;
   state.sdAt85 = null;
   state.cachedStages = {};
+  state.aggCache.clear();
 
   return {
     world,
@@ -1233,6 +1243,7 @@ function executeRunWorld(
   state.equations = equations;
   state.sdAt85 = sdAt85;
   state.cachedStages = {};
+  state.aggCache.clear();
 
   const samplePersons = selectSamplePersons(world);
   const overview = summarizeWorldOverview(world, worldMs, scorecard.elapsedMs, samplePersons);
@@ -3349,6 +3360,218 @@ function executeExportCsv(
   };
 }
 
+const AGG_PHENO_KEYS: readonly AggregatePhenoKey[] = [
+  "mem",
+  "sem",
+  "spd",
+  "exe",
+  "mot",
+  "mmse",
+  "cdr",
+  "hip",
+  "wba",
+  "ctx",
+  "wmh",
+  "amy",
+  "tau",
+  "ptau",
+];
+
+const AGG_CHAIN_ORDER: readonly AggregateChainId[] = [
+  "aging",
+  "mets",
+  "ad",
+  "adx",
+  "late",
+  "part",
+  "sleep",
+  "engage",
+];
+
+function evaluateReferenceWomanCurves(
+  world: WorldState,
+  disabledChains: ReadonlySet<AggregateChainId>,
+  ages: readonly number[],
+): Readonly<Record<AggregatePhenoKey, readonly number[]>> {
+  const baseP = world.config.p;
+  const p = {
+    ...baseP,
+    cogFloor: 0,
+    term: false,
+    memDrift: 0,
+    spdDrift: 0,
+    exeDrift: 0,
+    semDrift: 0,
+    gDrift: 0,
+    nLagSD: 0,
+    cLagSD: 0,
+    aging: disabledChains.has("aging") ? false : baseP.aging,
+    mets: disabledChains.has("mets") ? false : baseP.mets,
+    ad: disabledChains.has("ad") ? false : baseP.ad,
+    adx: disabledChains.has("adx") ? false : baseP.adx,
+    late: disabledChains.has("late") ? false : baseP.late,
+    partRate: disabledChains.has("part") ? 0 : baseP.partRate,
+    sleep: disabledChains.has("sleep") ? false : baseP.sleep,
+    engage: disabledChains.has("engage") ? false : baseP.engage,
+  };
+
+  const synthConfig: WorldConfig = { ...world.config, p };
+  const k = prepareWorldDerivatives(
+    p,
+    synthConfig.cohort,
+    synthConfig.mortality ?? DEFAULT_MORTALITY_TABLE,
+  );
+  const store = createPopulationStore(1);
+  const snap = createStudyYearSnapshot(1);
+
+  const etiv = p.etivF;
+  const hs = etiv / 1409;
+  const hipRate = k.agingOn * p.hipLoss;
+  const hipRef40 = Math.max(0.5, k.hip20 * Math.exp((-20 * hipRate) / 100));
+  const wbSlope = Math.max(0, k.agingOn * (p.wbAge * p.sexAging));
+  const bpf0 = Math.max(0.4, Math.min(0.95, p.bpf20 * (1 - (20 * wbSlope) / 100)));
+
+  store.birthYear[0] = 1955;
+  store.dayOfYear[0] = 180;
+  store.sex[0] = 1;
+  store.apoeGenotype[0] = 3;
+  store.apoeE4[0] = 0;
+  store.apoeE2[0] = 0;
+  store.prs[0] = 0;
+  store.rareVariant[0] = 0;
+  store.rareVariantOnsetAge[0] = Number.NaN;
+  store.tivMl[0] = etiv;
+  store.familySes[0] = 0;
+  store.childhoodAbility[0] = 0;
+  store.educationLevel[0] = 2;
+  store.educationYears[0] = 14;
+  store.educationPropensity[0] = 0;
+  store.resistance[0] = 0;
+  store.resilience[0] = 0;
+  store.maintenance[0] = 0;
+  store.reserveZ[0] = 0;
+  store.sleepTrait[0] = 0;
+  store.engagementTrait[0] = 0;
+  store.diedInChildhood[0] = 0;
+
+  store.maintenanceFactor[0] = 1;
+  store.resilienceBrainFactor[0] = 1;
+  store.resilienceCogFactor[0] = 1;
+  store.mortalityFixHr[0] = 0;
+  store.wmhGrowthRate[0] = p.wmhGrow / 100;
+  store.wmhTopMl[0] = Math.max(2 * p.wmhSeed, p.wmhCap);
+  store.terminalPace[0] = 0;
+
+  store.hipp20Ml[0] = k.hip20 * hs;
+  store.hipp40Ml[0] = hipRef40 * hs;
+  store.hippRef40Ml[0] = hipRef40;
+  store.hippLossRatePct[0] = hipRate;
+  store.hippKneeAge[0] = p.hipKnee;
+  store.wb20Ml[0] = p.bpf20 * etiv;
+  store.wb40Fraction[0] = bpf0;
+  store.wb40Ml[0] = bpf0 * etiv;
+  store.wbLossRatePct[0] = wbSlope;
+  store.cortex40Mm[0] = p.ctxMean;
+  store.wmh50Ml[0] = p.wmh50;
+  store.amyloidBaseCl[0] = p.amyBase;
+  store.amyloidMaxCl[0] = p.amyMax;
+  store.tauBaseSuvr[0] = p.tauBase;
+  store.partRateSuvr[0] = p.partRate;
+  store.ptauBasePgMl[0] = p.ptauBase;
+  store.episodic40[0] = 0;
+  store.semantic40[0] = 0;
+  store.speed40[0] = 0;
+  store.executive40[0] = 0;
+  store.motivation40[0] = 0;
+  store.globalCog40[0] = 0;
+
+  store.cvRiskOnsetAge[0] = p.mets ? 55 : Number.NaN;
+  store.wmhOnsetAge[0] = p.mets ? 55 : Number.NaN;
+  store.lateOnsetAge[0] = p.late ? 80 : Number.NaN;
+
+  if (p.ad || p.adx) {
+    const aOn = 65;
+    const f0 = Math.max(0.02, Math.min(0.9, (A_POS_CL - p.amyBase) / p.amyMax));
+    const aMid = aOn + Math.log((f0 ** -k.aNu - 1) / k.aNuE) / p.amyK;
+    const dA = Math.max(-30, Math.min(40, aOn - 70));
+    const tOn = aOn + p.lag * Math.exp(-(p.lagAge / 100) * dA);
+    const kT = p.tauK * p.tauFem;
+    const tmax = p.tauMax;
+    const tMid = tOn + Math.log(Math.max(1.0001, tmax / k.tLag) - 1) / kT;
+    store.amyloidOnsetAge[0] = aOn;
+    store.amyloidMidAge[0] = aMid;
+    store.tauCurveOnsetAge[0] = tOn;
+    store.tauRate[0] = kT;
+    store.tauMaxDeltaSuvr[0] = tmax;
+    store.tauMidAge[0] = tMid;
+  }
+
+  const synthWorld: WorldState = {
+    ...world,
+    config: synthConfig,
+    count: 1,
+    population: store,
+    snapshot: snap,
+  };
+  const traj = evaluateLife(synthWorld, 0, ages, { precomputed: k });
+  const out = {} as Record<AggregatePhenoKey, readonly number[]>;
+  for (const key of AGG_PHENO_KEYS) {
+    out[key] = Array.from(traj.byPhenotype[key]);
+  }
+  return out;
+}
+
+function executeEvaluateAggregateChains(
+  world: WorldState,
+  requestedChains: readonly AggregateChainId[],
+  sdAt85Override?: Readonly<Record<PhenotypeId, number>>,
+): AggregateCausalPayload {
+  const p = world.config.p;
+  const worldActiveChains = AGG_CHAIN_ORDER.filter((id) => {
+    switch (id) {
+      case "aging":
+        return p.aging;
+      case "mets":
+        return p.mets;
+      case "ad":
+        return p.ad;
+      case "adx":
+        return p.adx && !p.ad;
+      case "late":
+        return p.late;
+      case "part":
+        return p.partRate > 0;
+      case "sleep":
+        return p.sleep;
+      case "engage":
+        return p.engage;
+      default:
+        return false;
+    }
+  });
+  const activeSet = new Set(worldActiveChains);
+  const selectedChains = requestedChains.filter((id) => activeSet.has(id));
+  const ages: number[] = [];
+  for (let a = 40; a <= 100; a++) ages.push(a);
+
+  const withChains = evaluateReferenceWomanCurves(world, new Set(), ages);
+  const withoutChains =
+    selectedChains.length > 0
+      ? evaluateReferenceWomanCurves(world, new Set(selectedChains), ages)
+      : withChains;
+
+  const sdAt85 = sdAt85Override ?? computeWorldSpaghettiAndSd85(world, 200).sdAt85;
+  return {
+    ages,
+    selectedChains,
+    worldActiveChains,
+    cogFloor: p.cogFloor,
+    sdAt85,
+    withChains,
+    withoutChains,
+  };
+}
+
 /**
  * Pure, deterministic Web Worker message dispatcher tested directly in Node.js
  * and invoked inside the browser Web Worker (`worker.ts`).
@@ -3403,6 +3626,36 @@ export function handleWorkerRequest(req: WorkerRequest, state: WorkerSessionStat
         }
         const data = describeWorldEquations(req.world);
         return { id: req.id, type: "result", action: "getEquations", data };
+      }
+
+      case "evaluateAggregateChains": {
+        if (!state.world) {
+          throw new Error("World simulation has not run yet. Run World first.");
+        }
+        const worldKey = state.worldConfigKey ?? "";
+        const sortedChains = [...new Set(req.chains)].toSorted();
+        const cacheKey = `${worldKey}::${sortedChains.join(",")}`;
+        const cached = state.aggCache.get(cacheKey);
+        if (cached) {
+          return {
+            id: req.id,
+            type: "result",
+            action: "evaluateAggregateChains",
+            data: cached,
+          };
+        }
+        const data = executeEvaluateAggregateChains(
+          state.world,
+          sortedChains,
+          state.sdAt85 ?? undefined,
+        );
+        state.aggCache.set(cacheKey, data);
+        return {
+          id: req.id,
+          type: "result",
+          action: "evaluateAggregateChains",
+          data,
+        };
       }
     }
   } catch (err: unknown) {
