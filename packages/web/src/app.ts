@@ -45,7 +45,6 @@ import {
   renderPracticeCurvesSvg,
   renderSelectionScatterSvg,
 } from "./charts-study.ts";
-import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
   AggregateCausalPayload,
   AggregateChainId,
@@ -280,7 +279,7 @@ class BcasWebApp {
 
   constructor() {
     this.tabButtons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[role="tablist"] > [role="tab"]'),
+      document.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]'),
     );
     this.tabPanels = Array.from(
       document.querySelectorAll<HTMLElement>('.panels-stack > [role="tabpanel"]'),
@@ -290,7 +289,6 @@ class BcasWebApp {
     this.workerReadyPromise = promise;
     this.resolveWorkerReady = resolve;
 
-    this.mountRailIcons();
     this.bindTabs();
     this.bindTopActions();
     this.bindInspectorToolbar();
@@ -298,12 +296,6 @@ class BcasWebApp {
     this.renderLifeTrackChips();
     this.renderAllControls();
     this.syncHudBadges();
-  }
-
-  private mountRailIcons(): void {
-    for (const stage of PIPELINE_STAGES) {
-      mountSvg(byId(`rail-icon-${stage.id}`), renderPipelineStageIconSvg(stage.id));
-    }
   }
 
   async init(): Promise<void> {
@@ -434,6 +426,30 @@ class BcasWebApp {
         const tab = this.tabButtons.find((btn) => btn.id === tabId);
         if (tab) this.selectTab(tab, false);
       });
+    }
+
+    // Scroll-edge fade fallback when scroll-driven animations are unsupported (tabs guide)
+    if (
+      typeof IntersectionObserver === "function" &&
+      (typeof CSS === "undefined" || !CSS.supports("animation-timeline", "scroll()"))
+    ) {
+      const firstTab = this.tabButtons[0];
+      const lastTab = this.tabButtons[this.tabButtons.length - 1];
+      if (firstTab && lastTab) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const { target, intersectionRatio } of entries) {
+              tablist.classList.toggle(
+                target === firstTab ? "more-start" : "more-end",
+                intersectionRatio < 1,
+              );
+            }
+          },
+          { root: tablist, threshold: 1, rootMargin: "1px" },
+        );
+        observer.observe(firstTab);
+        observer.observe(lastTab);
+      }
     }
   }
 

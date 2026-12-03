@@ -35,82 +35,66 @@
       </div>
     </div>
 
-    <!-- Top Horizontal Visual Clinical-Trial Study-Flow Pipeline Rail -->
+    <!-- Top Horizontal Study-Flow Pipeline Rail -->
     <nav class="pipeline-rail-nav" aria-label="Study pipeline navigation">
       <div id="pipeline-rail-tablist" class="pipeline-rail" role="tablist" aria-label="Simulator pipeline stages and diagnostics">
-        <button type="button" role="tab" id="tab-world" class="rail-stage" aria-selected="true" tabindex="0" data-stage="world">
-          <span id="rail-icon-world" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+        <div class="rail-group rail-group-stages" role="presentation">
+          <button type="button" role="tab" id="tab-world" class="rail-stage" aria-selected="true" tabindex="0" data-stage="world">
             <span class="rail-title">World</span>
             <span id="rail-badge-world" class="rail-badge">120k lives &bull; &mdash;</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-enroll" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="enroll">
-          <span id="rail-icon-enroll" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-enroll" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="enroll">
             <span class="rail-title">Enrollment</span>
             <span id="rail-badge-enroll" class="rail-badge">Volunteer funnel</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-select" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="select">
-          <span id="rail-icon-select" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-select" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="select">
             <span class="rail-title">Selection</span>
             <span id="rail-badge-select" class="rail-badge">Cohort criteria</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-measure" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="measure">
-          <span id="rail-icon-measure" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-measure" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="measure">
             <span class="rail-title">Measurement</span>
             <span id="rail-badge-measure" class="rail-badge">Error &amp; practice</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-analysis" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="analysis">
-          <span id="rail-icon-analysis" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-analysis" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="analysis">
             <span class="rail-title">Analysis</span>
             <span id="rail-badge-analysis" class="rail-badge">Cross-sectional</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-follow" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="follow">
-          <span id="rail-icon-follow" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-follow" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="follow">
             <span class="rail-title">Follow-up</span>
             <span id="rail-badge-follow" class="rail-badge">Longitudinal</span>
-          </span>
-        </button>
-        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
 
-        <button type="button" role="tab" id="tab-interv" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="interv">
-          <span id="rail-icon-interv" class="rail-icon-wrap" aria-hidden="true"></span>
-          <span class="rail-meta">
+          <button type="button" role="tab" id="tab-interv" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="interv">
             <span class="rail-title">Intervention</span>
             <span id="rail-badge-interv" class="rail-badge">Clinical trial</span>
-          </span>
-        </button>
+          </button>
+        </div>
 
         <span class="rail-divider" aria-hidden="true"></span>
 
-        <button type="button" role="tab" id="tab-checks" class="rail-util" aria-selected="false" tabindex="-1">
-          Reality Checks
-        </button>
-        <button type="button" role="tab" id="tab-life" class="rail-util" aria-selected="false" tabindex="-1">
-          Life in Detail
-        </button>
-        <button type="button" role="tab" id="tab-equations" class="rail-util" aria-selected="false" tabindex="-1">
-          Model &amp; Notes
-        </button>
+        <div class="rail-group rail-group-tools" role="presentation">
+          <span class="rail-group-label" aria-hidden="true">Diagnostics</span>
+          <button type="button" role="tab" id="tab-checks" class="rail-util" aria-selected="false" tabindex="-1">
+            Reality Checks
+          </button>
+          <button type="button" role="tab" id="tab-life" class="rail-util" aria-selected="false" tabindex="-1">
+            Life in Detail
+          </button>
+          <button type="button" role="tab" id="tab-equations" class="rail-util" aria-selected="false" tabindex="-1">
+            Model &amp; Notes
+          </button>
+        </div>
       </div>
     </nav>
 

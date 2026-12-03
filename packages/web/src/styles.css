@@ -465,40 +465,131 @@ select {
   position: relative;
 }
 
-/* Top Horizontal Visual Study-Flow Pipeline Rail */
+/* Top Horizontal Study-Flow Pipeline Rail */
 .pipeline-rail-nav {
   max-inline-size: 1680px;
   margin: 0.45rem auto 0;
 }
 
 .pipeline-rail {
+  --fade-size: 2.25rem;
+  --fade-dir: right;
+  --fade-start-pos: 0;
+  --fade-end-pos: 100%;
   display: flex;
   flex-wrap: nowrap;
-  align-items: stretch;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.35rem;
   overflow-x: auto;
   padding-block: 0.15rem 0.2rem;
   scroll-snap-type: inline proximity;
-  scrollbar-width: thin;
+  scroll-padding-inline: var(--fade-size);
+  scrollbar-width: none;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 /
+    var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end)
+    100% no-repeat no-clip;
+}
+
+.pipeline-rail::-webkit-scrollbar {
+  display: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  .pipeline-rail {
+    animation:
+      rail-reveal-fade-start linear both,
+      rail-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--fade-size),
+      calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .pipeline-rail {
+    transition:
+      --fade-start 0.2s,
+      --fade-end 0.2s;
+  }
+
+  .pipeline-rail.more-start {
+    --fade-start: var(--fade-size);
+  }
+
+  .pipeline-rail.more-end {
+    --fade-end: var(--fade-size);
+  }
+}
+
+@keyframes rail-reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes rail-hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
+.rail-group {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.rail-group-stages {
+  padding: 0.2rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-alt);
+}
+
+.rail-group-tools {
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.35rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--util-border);
+  background: var(--util-surface);
+}
+
+.rail-group-label {
+  flex: none;
+  padding-inline: 0.25rem 0.15rem;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--util-accent);
+  user-select: none;
+  white-space: nowrap;
 }
 
 .rail-stage {
-  flex: 1 0 132px;
-  min-inline-size: 132px;
-  max-inline-size: 210px;
+  flex: none;
   scroll-snap-align: start;
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.5rem;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.08rem;
+  padding: 0.34rem 0.65rem 0.4rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--surface-alt);
+  border-radius: 0.45rem;
+  background: var(--surface);
   color: var(--text);
   font: inherit;
   text-align: start;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .rail-stage:hover {
@@ -508,100 +599,35 @@ select {
 
 .rail-stage[aria-selected="true"] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
-  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in oklab, var(--accent-soft) 55%, var(--surface));
+  color: var(--accent);
 }
 
-.rail-icon-wrap {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 54px;
-  block-size: 32px;
-  border-radius: 0.32rem;
-  background: var(--surface);
-  border: 1px solid var(--border-soft);
-  padding: 2px;
-}
-
-.rail-icon {
-  inline-size: 100%;
-  block-size: 100%;
-  display: block;
-}
-
-.rail-icon .ic-ctx {
-  stroke: color-mix(in srgb, var(--muted) 55%, transparent);
-}
-
-.rail-icon .ic-acc {
-  stroke: var(--accent);
-}
-
-.rail-icon .ic-accf {
-  fill: var(--accent);
-}
-
-.rail-icon .ic-funnel {
-  fill: color-mix(in srgb, var(--border) 25%, transparent);
-  stroke: var(--muted);
-}
-
-.rail-icon .ic-grayf {
-  fill: color-mix(in srgb, var(--muted) 65%, transparent);
-}
-
-.rail-icon .ic-darkf {
-  fill: var(--text);
-}
-
-.rail-icon .ic-tail {
-  fill: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-
-.rail-icon .ic-dark {
-  stroke: var(--text);
-}
-
-.rail-icon .ic-base {
-  stroke: var(--border);
-}
-
-.rail-icon .ic-ink {
-  stroke: var(--accent);
-}
-
-.rail-icon .ic-blue {
-  fill: var(--accent);
-}
-
-.rail-icon .ic-ring {
-  fill: var(--surface);
-  stroke: var(--danger-text);
-}
-
-.rail-meta {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  gap: 0.08rem;
+.rail-stage[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.4rem 0;
+  border-block-end: 3px solid var(--accent);
+  border-radius: 2px;
 }
 
 .rail-title {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
 .rail-badge {
-  font-size: 0.67rem;
+  font-size: 0.68rem;
+  line-height: 1.2;
   color: var(--muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+
+.rail-stage[aria-selected="true"] .rail-badge {
+  color: var(--text);
 }
 
 .rail-arrow {
@@ -611,45 +637,58 @@ select {
   justify-content: center;
   color: var(--muted);
   font-weight: 700;
-  font-size: 0.85rem;
-  padding-inline: 0.05rem;
+  font-size: 0.82rem;
+  padding-inline: 0.02rem;
   user-select: none;
 }
 
 .rail-divider {
   flex: none;
-  inline-size: 1px;
-  margin: 0.25rem 0.25rem;
-  background: var(--border);
+  align-self: stretch;
+  inline-size: 2px;
+  min-block-size: 2rem;
+  margin-inline: 0.25rem;
+  border-radius: 2px;
+  background: var(--util-border);
 }
 
 .rail-util {
   flex: none;
   scroll-snap-align: start;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--border);
+  min-block-size: 36px;
+  padding: 0.35rem 0.72rem 0.4rem;
+  border: 1px solid var(--util-border);
   border-radius: 0.45rem;
-  background: var(--surface-alt);
-  color: var(--muted);
+  background: var(--surface);
+  color: var(--util-accent);
   font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: 0.79rem;
+  font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .rail-util:hover {
-  border-color: var(--accent);
-  color: var(--text);
+  border-color: var(--util-accent);
+  background: color-mix(in oklab, var(--util-soft) 55%, var(--surface));
 }
 
 .rail-util[aria-selected="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-color: var(--util-accent);
+  background: var(--util-soft);
+  color: var(--util-accent);
+}
+
+.rail-util[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.4rem 0;
+  border-block-end: 3px solid var(--util-accent);
+  border-radius: 2px;
 }
 
 /* Popover config panel (viewport-aware anchor positioning with @supports gate) */
@@ -730,8 +769,8 @@ select {
 /* Left Settings Inspector */
 .inspector-pane {
   position: sticky;
-  inset-block-start: 8.2rem;
-  max-block-size: calc(100dvh - 8.9rem);
+  inset-block-start: 7.5rem;
+  max-block-size: calc(100dvh - 8.2rem);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -761,15 +800,17 @@ select {
 
 .scope-btn {
   min-block-size: 32px;
-  padding: 0.25rem 0.5rem;
+  min-inline-size: 0;
+  padding: 0.25rem 0.45rem;
   border: 0;
   border-radius: 0.35rem;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.79rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .scope-btn[aria-pressed="true"] {
@@ -1007,11 +1048,14 @@ details:not([open])::details-content {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.4rem;
+  min-inline-size: 0;
 }
 
 .control-head label {
   font-size: 0.8rem;
   font-weight: 600;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
 }
 
 .control-item-toggle {
@@ -1170,12 +1214,13 @@ details:not([open])::details-content {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 0.55rem;
   margin-block-end: 0.85rem;
 }
 
 .kpi-card {
+  min-inline-size: 0;
   padding: 0.55rem 0.75rem;
   border: 1px solid var(--border-soft);
   border-radius: 0.45rem;
@@ -1188,13 +1233,17 @@ details:not([open])::details-content {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
 .kpi-value {
-  margin-block-start: 0.15rem;
-  font-size: 1.02rem;
+  margin-block-start: 0.18rem;
+  font-size: 0.98rem;
   font-weight: 700;
+  line-height: 1.28;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
 }
 
 .toolbar-row {
@@ -1213,17 +1262,21 @@ details:not([open])::details-content {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  min-inline-size: 170px;
+  min-inline-size: 155px;
+  max-inline-size: 100%;
+}
+
+.field-inline select,
+.field-inline input {
+  max-inline-size: 100%;
 }
 
 .field-narrow {
-  min-inline-size: 110px;
-  max-inline-size: 130px;
+  min-inline-size: 124px;
 }
 
 .field-xs {
-  min-inline-size: 80px;
-  max-inline-size: 95px;
+  min-inline-size: 94px;
 }
 
 .field-inline label {
@@ -1405,17 +1458,20 @@ details:not([open])::details-content {
 
 .spag-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
+  gap: 0.25rem 0.45rem;
 }
 
 .spag-pheno-sel {
+  flex: 1 1 145px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: 28px;
   padding: 0.15rem 0.4rem;
   font-size: 0.8rem;
   font-weight: 700;
-  max-inline-size: 70%;
 }
 
 .spag-unit {
@@ -1504,7 +1560,7 @@ details:not([open])::details-content {
 /* Interactive v104 Life in Detail Scrubber & Side Readout */
 .ld-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 250px;
+  grid-template-columns: minmax(0, 1fr) 276px;
   gap: 0.75rem;
   align-items: start;
 }
@@ -1609,11 +1665,10 @@ details:not([open])::details-content {
 }
 
 .ld-lg-name {
-  font-size: 0.73rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
 .ld-lg-val {
@@ -1815,6 +1870,7 @@ details:not([open])::details-content {
 }
 
 .summary-kv-row {
+  min-inline-size: 0;
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--border-soft);
   border-radius: 0.45rem;
@@ -1829,12 +1885,15 @@ details:not([open])::details-content {
   font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
+  overflow-wrap: break-word;
 }
 
 .summary-kv-val {
   font-size: 0.94rem;
   font-weight: 700;
+  line-height: 1.28;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
 }
 
 /* Responsive table with sticky headers & container-query stacked layout */
