@@ -4,6 +4,7 @@
  * and headless SVG diagnostic visualization CLI (`aging-check`).
  */
 
+export * from "./agent-cycle.ts";
 export * from "./check.ts";
 export { type CliIo, runCli, runCliAsync } from "./cli.ts";
 export * from "./commands.ts";
@@ -12,5 +13,6 @@ export * from "./inspect.ts";
 export * from "./ledger.ts";
 export * from "./mockup.ts";
 export * from "./scaffold.ts";
+export * from "./skill-gen.ts";
 export * from "./svg.ts";
 export * from "./workspace.ts";

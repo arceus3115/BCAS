@@ -8,6 +8,7 @@ import { createMcpServer, type JsonRpcResponse, type McpServer } from "./jsonrpc
 import { BCAS_MCP_TOOLS, type BcasMcpOptions, createBcasMcpTools } from "./tools.ts";
 
 export * from "./jsonrpc.ts";
+export { startMcpStdioServer, startMcpStdioServerAsync } from "./server.ts";
 export * from "./tools.ts";
 
 /** Create an `McpServer` registered with all 6 canonical BCAS research tools. */

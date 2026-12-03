@@ -205,10 +205,29 @@ export function applySettingsPatch(
   return next;
 }
 
+/** Return a clean process env for invoking `git` against an explicit `cwd` (safe inside git hooks). */
+export function cleanGitEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...baseEnv };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+  ]) {
+    delete next[key];
+  }
+  return next;
+}
+
 /** Capture Git commit SHA and working tree dirtiness gracefully (null outside git repos). */
 export function getGitProvenance(cwd: string = process.cwd()): GitProvenance {
+  const env = cleanGitEnv();
   const shaRes = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
     cwd,
+    env,
     encoding: "utf8",
     timeout: 3_000,
   });
@@ -217,6 +236,7 @@ export function getGitProvenance(cwd: string = process.cwd()): GitProvenance {
   if (gitSha !== null) {
     const stRes = spawnSync("git", ["status", "--porcelain"], {
       cwd,
+      env,
       encoding: "utf8",
       timeout: 3_000,
     });

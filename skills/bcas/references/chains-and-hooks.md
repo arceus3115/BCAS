@@ -1,0 +1,22 @@
+# Causal Chains & Runtime Hook Contract
+
+Registered built-in chains (9, topological order):
+- `aging` (Aging & personal cognitive drift) — dependsOn: [none], params: 34
+- `falling_resilience` (Resistance, resilience & falling resilience) — dependsOn: [none], params: 6
+- `ad_cascade_basic` (AD cascade (basic)) — dependsOn: [aging, falling_resilience], params: 47
+- `ad_cascade_expanded` (AD cascade (expanded)) — dependsOn: [aging, falling_resilience], params: 51
+- `late` (LATE (TDP-43)) — dependsOn: [falling_resilience], params: 10
+- `cardiovascular` (Cardiovascular & WMH) — dependsOn: [aging, falling_resilience], params: 20
+- `sleep` (Sleep disruption) — dependsOn: [aging, cardiovascular], params: 10
+- `engagement` (Cognitive & social engagement) — dependsOn: [aging, cardiovascular], params: 12
+- `terminal_decline` (Terminal decline) — dependsOn: [cardiovascular], params: 5
+
+## Authoring a Custom Chain (`chains/<id>.ts`)
+Use `defineCausalChain` from `@bcas/core`:
+- `paramsSchema`: array of `ParamDef` with mandatory `basis` (`"empirical" | "assumption" | "exploratory"`) and `citation` (when `empirical`).
+- `extraChannels`: optional `ExtraChannelSpec[]` (`tier: "baseline" | "annual"`, `unit`, `basis`).
+- `hooks.initPerson(ctx)`: runs once per life `0..N-1`. Write baseline channels to `ctx.store.extraChannels[id][ctx.personId]`. Use `ctx.streamId("var")` for PRNG draws.
+- `hooks.stepYear(state, delta)`: runs at adult ages `40..maxAge` inside BOTH `runWorld()` and `evaluateLife()`/`replayCohortSlots()`. Add to `delta.dMem`, `delta.dSpd`, `delta.dExe`, `delta.dMot`, `delta.dSem`, `delta.dHippPct`, `delta.dCtxPct`, `delta.dWbPct`, `delta.dWmhMl`, `delta.dAmyloidCl`, `delta.dTauSuvr`, `delta.mortalityHrMult`, or call `delta.setExtraChannel(id, val)`.
+
+## Snapshot-Replay Parity Invariant
+Never hold hidden mutable closures between years inside `stepYear` unless strictly derived from `state` and `extraChannels`—`bcas check` enforces bit-identical `runWorld()` snapshot vs. `evaluateLife()` replay.

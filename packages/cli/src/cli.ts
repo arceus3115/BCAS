@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type AnalysisVarId, describeWorldEquations, type PhenotypeId } from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
+import { runExecuteSpecCommand, runSpecCommand } from "./agent-cycle.ts";
 import { runCheckCommand } from "./check.ts";
 import {
   type CommandOutcome,
@@ -22,6 +23,7 @@ import { runInspect } from "./inspect.ts";
 import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
 import { runMockupCommand } from "./mockup.ts";
 import { formatScaffoldText, runScaffold } from "./scaffold.ts";
+import { runGenerateSkillDocsCommand, runInitAgentCommand } from "./skill-gen.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
 
 export interface CliIo {
@@ -604,6 +606,110 @@ export async function runCliAsync(
           runRef,
           outDir: parsed.values.out,
           workspace: ws,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "spec": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            type: { type: "string", short: "t" },
+            hypothesis: { type: "string" },
+            citation: { type: "string" },
+            target: { type: "string" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const slug = parsed.positionals[0];
+        if (!slug || !parsed.values.type || !parsed.values.hypothesis) {
+          throw new CliConfigError(
+            'Usage: bcas spec <slug> --type <chain|stage|check> --hypothesis "..." [--citation "..."] [--target <id>]',
+            2,
+          );
+        }
+        const out = await runSpecCommand({
+          slug,
+          type: parsed.values.type,
+          hypothesis: parsed.values.hypothesis,
+          citation: parsed.values.citation,
+          target: parsed.values.target,
+          workspaceDir: parsed.values.workspace,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "run-spec": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            worktree: { type: "boolean" },
+            harness: { type: "string" },
+            "harness-cmd": { type: "string" },
+            "dry-run": { type: "boolean" },
+            draft: { type: "boolean" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const specPath = parsed.positionals[0];
+        if (!specPath) {
+          throw new CliConfigError(
+            "Usage: bcas run-spec <specPath> [--worktree] [--harness <name>] [--harness-cmd <cmd>] [--dry-run] [--draft]",
+            2,
+          );
+        }
+        const out = await runExecuteSpecCommand({
+          specPath,
+          worktree: parsed.values.worktree,
+          harness: parsed.values.harness,
+          harnessCmd: parsed.values["harness-cmd"],
+          dryRun: parsed.values["dry-run"],
+          draft: parsed.values.draft,
+          workspaceDir: parsed.values.workspace,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "generate-skill-docs": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: false,
+          strict: true,
+          options: {
+            out: { type: "string", short: "o" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const out = runGenerateSkillDocsCommand(parsed.values.out);
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "init-agent": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: false,
+          strict: true,
+          options: {
+            target: { type: "string", short: "t" },
+            dir: { type: "string", short: "d" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        const out = runInitAgentCommand({
+          target: parsed.values.target,
+          dir: parsed.values.dir,
+          workspaceDir: parsed.values.workspace,
         });
         return emitOutcome(out, Boolean(parsed.values.json), io);
       }
