@@ -23,14 +23,6 @@
         </button>
       </div>
 
-      <div class="hud-tablist" role="tablist" aria-label="Simulator views">
-        <button type="button" role="tab" id="tab-world" aria-selected="true" tabindex="0">World</button>
-        <button type="button" role="tab" id="tab-checks" aria-selected="false" tabindex="-1">Reality Checks</button>
-        <button type="button" role="tab" id="tab-life" aria-selected="false" tabindex="-1">Life in Detail</button>
-        <button type="button" role="tab" id="tab-pipeline" aria-selected="false" tabindex="-1">Study Lab</button>
-        <button type="button" role="tab" id="tab-equations" aria-selected="false" tabindex="-1">Model &amp; Notes</button>
-      </div>
-
       <div class="hud-actions">
         <button type="button" id="btn-toggle-inspector" class="btn btn-compact mobile-only" aria-expanded="true" aria-controls="inspector-pane">
           Settings
@@ -42,6 +34,92 @@
         </button>
       </div>
     </div>
+
+    <!-- Top Horizontal Visual Clinical-Trial Study-Flow Pipeline Rail -->
+    <nav class="pipeline-rail-nav" aria-label="Study pipeline navigation">
+      <div id="pipeline-rail-tablist" class="pipeline-rail" role="tablist" aria-label="Simulator pipeline stages and diagnostics">
+        <button type="button" role="tab" id="tab-world" class="rail-stage" aria-selected="true" tabindex="0" data-stage="world">
+          <span class="rail-step-num">1</span>
+          <span id="rail-icon-world" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">World</span>
+            <span id="rail-badge-world" class="rail-badge">120k lives &bull; &mdash;</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-enroll" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="enroll">
+          <span class="rail-step-num">2</span>
+          <span id="rail-icon-enroll" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Enrollment</span>
+            <span id="rail-badge-enroll" class="rail-badge">Volunteer funnel</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-select" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="select">
+          <span class="rail-step-num">3</span>
+          <span id="rail-icon-select" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Selection</span>
+            <span id="rail-badge-select" class="rail-badge">Cohort criteria</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-measure" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="measure">
+          <span class="rail-step-num">4</span>
+          <span id="rail-icon-measure" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Measurement</span>
+            <span id="rail-badge-measure" class="rail-badge">Error &amp; practice</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-analysis" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="analysis">
+          <span class="rail-step-num">5</span>
+          <span id="rail-icon-analysis" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Analysis</span>
+            <span id="rail-badge-analysis" class="rail-badge">Cross-sectional</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-follow" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="follow">
+          <span class="rail-step-num">6</span>
+          <span id="rail-icon-follow" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Follow-up</span>
+            <span id="rail-badge-follow" class="rail-badge">Longitudinal</span>
+          </span>
+        </button>
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <button type="button" role="tab" id="tab-interv" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="interv">
+          <span class="rail-step-num">7</span>
+          <span id="rail-icon-interv" class="rail-icon-wrap" aria-hidden="true"></span>
+          <span class="rail-meta">
+            <span class="rail-title">Intervention</span>
+            <span id="rail-badge-interv" class="rail-badge">Clinical trial</span>
+          </span>
+        </button>
+
+        <span class="rail-divider" aria-hidden="true"></span>
+
+        <button type="button" role="tab" id="tab-checks" class="rail-util" aria-selected="false" tabindex="-1">
+          Reality Checks
+        </button>
+        <button type="button" role="tab" id="tab-life" class="rail-util" aria-selected="false" tabindex="-1">
+          Life in Detail
+        </button>
+        <button type="button" role="tab" id="tab-equations" class="rail-util" aria-selected="false" tabindex="-1">
+          Model &amp; Notes
+        </button>
+      </div>
+    </nav>
 
     <div id="config-popover" popover="auto" class="config-popover">
       <button type="button" id="btn-open-diff" class="btn btn-compact">Review Modified (0)</button>
@@ -56,6 +134,7 @@
       <div class="status-meta">
         <progress id="worker-progress" hidden aria-label="Simulation in progress"></progress>
         <span id="worker-status-text" class="status-text">Initializing Web Worker&hellip;</span>
+        <div id="csv-downloads-bar" class="csv-downloads-inline" hidden></div>
       </div>
       <div id="status-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
       <div id="error-live" class="error-banner" role="alert" aria-atomic="true" hidden></div>
@@ -63,7 +142,7 @@
   </header>
 
   <main class="cockpit-shell">
-    <!-- Left Settings Inspector (Game-style top-down parameter cockpit) -->
+    <!-- Left Settings Inspector (Game-style stage-scoped parameter cockpit) -->
     <aside id="inspector-pane" class="inspector-pane" aria-label="Simulator settings inspector">
       <div class="inspector-header">
         <fieldset class="scope-switch">
@@ -98,17 +177,17 @@
       </div>
     </aside>
 
-    <!-- Right Live Viewport -->
+    <!-- Right Primary Data Viewport -->
     <section class="viewport-pane" aria-label="Simulation outputs and diagnostics">
       <div class="panels-stack">
-        <!-- Tab 1: World -->
+        <!-- Stage 1: World -->
         <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
           <div class="panel-inner">
             <div class="panel-header-row">
               <div>
-                <h2>World Overview &amp; Population Curves</h2>
+                <h2>Stage 1 &mdash; World Overview &amp; Ground Truth</h2>
                 <p class="panel-lead">
-                  Latent ground-truth trajectories (<code>true</code>) across <code>N</code> simulated lives. Modify any World Rule on the left and press <strong>Run World</strong>.
+                  Latent ground-truth trajectories (<code>true</code>) across <code>N</code> simulated lives. Modify World Rules on the left and press <strong>Run World</strong>.
                 </p>
               </div>
             </div>
@@ -158,7 +237,188 @@
           </div>
         </div>
 
-        <!-- Tab 2: Reality Checks -->
+        <!-- Stage 2: Enrollment -->
+        <div role="tabpanel" id="panel-enroll" aria-labelledby="tab-enroll" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 2 &mdash; Enrollment &amp; Volunteerism Funnel</h2>
+                <p class="panel-lead">
+                  How living adults in the study year seek to enroll under population-based, memory-clinic, or volunteer registry recruitment.
+                </p>
+              </div>
+              <button type="button" id="btn-run-enroll" class="btn btn-primary btn-compact">Update Enrollment</button>
+            </div>
+            <div id="enroll-kpi-grid" class="kpi-grid"></div>
+            <section class="card" aria-label="Enrollment breakdown">
+              <div id="enroll-summary-host">
+                <p class="placeholder-note">Run Study to evaluate enrollment selection from the simulated population.</p>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Stage 3: Selection -->
+        <div role="tabpanel" id="panel-select" aria-labelledby="tab-select" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 3 &mdash; Cohort Selection &amp; Misclassification</h2>
+                <p class="panel-lead">
+                  Apply clinical, biomarker, SuperAger, Maintainer, or Resilience inclusion criteria on either <code>true</code> latent values or noisy <code>measured</code> values.
+                </p>
+              </div>
+              <button type="button" id="btn-run-select" class="btn btn-primary btn-compact">Update Selection</button>
+            </div>
+            <div id="select-kpi-grid" class="kpi-grid"></div>
+            <section class="card" aria-label="Selection breakdown">
+              <div id="select-summary-host">
+                <p class="placeholder-note">Run Study to evaluate selected study participants.</p>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Stage 4: Measurement -->
+        <div role="tabpanel" id="panel-measure" aria-labelledby="tab-measure" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 4 &mdash; Measurement Error, Practice &amp; Attrition</h2>
+                <p class="panel-lead">
+                  Construct validity <code>r</code>, age- and impairment-scaled occasion error <code>e70</code>, saturating practice gains, and selective visit dropout.
+                </p>
+              </div>
+              <button type="button" id="btn-run-measure" class="btn btn-primary btn-compact">Update Measurement</button>
+            </div>
+            <div id="measure-kpi-grid" class="kpi-grid"></div>
+            <section class="card" aria-label="Measurement diagnostics">
+              <div id="measure-summary-host">
+                <p class="placeholder-note">Run Study to inspect measurement noise and missingness.</p>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Stage 5: Analysis -->
+        <div role="tabpanel" id="panel-analysis" aria-labelledby="tab-analysis" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 5 &mdash; Cross-Sectional Analysis &amp; Attenuation</h2>
+                <p class="panel-lead">
+                  Compare true population relationships against selected and measured study estimates across age bands and biomarker subgroups.
+                </p>
+              </div>
+              <button type="button" id="btn-run-analysis" class="btn btn-primary btn-compact">Update Analysis</button>
+            </div>
+            <div id="analysis-kpi-grid" class="kpi-grid"></div>
+            <figure class="chart-figure">
+              <div id="analysis-svg-host" class="svg-host">
+                <p class="placeholder-note">Run Study to inspect cross-sectional bias and attenuation.</p>
+              </div>
+              <div id="analysis-scatter-host" class="svg-host scatter-host" hidden></div>
+              <figcaption>
+                Comparison of true population correlation against selected true and noisy measured cohort correlations.
+              </figcaption>
+            </figure>
+            <section aria-labelledby="analysis-table-caption" class="table-wrapper">
+              <table id="analysis-table">
+                <caption id="analysis-table-caption">Cross-Sectional Subgroup Correlations</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Subgroup</th>
+                    <th scope="col">N</th>
+                    <th scope="col">Pearson r</th>
+                    <th scope="col">p-value</th>
+                  </tr>
+                </thead>
+                <tbody id="analysis-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Stage 6: Follow-up -->
+        <div role="tabpanel" id="panel-follow" aria-labelledby="tab-follow" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 6 &mdash; Longitudinal Follow-up &amp; Practice Masking</h2>
+                <p class="panel-lead">
+                  Track repeated visits over follow-up to separate true biological change from practice gains and selective dropout.
+                </p>
+              </div>
+              <button type="button" id="btn-run-follow" class="btn btn-primary btn-compact">Update Follow-up</button>
+            </div>
+            <div id="follow-kpi-grid" class="kpi-grid"></div>
+            <figure class="chart-figure">
+              <div id="follow-svg-host" class="svg-host">
+                <p class="placeholder-note">Run Study to evaluate longitudinal trajectories and visit attendance.</p>
+              </div>
+              <figcaption>
+                Measured vs. true attended vs. true all-alive mean trajectories across scheduled follow-up visits.
+              </figcaption>
+            </figure>
+            <section aria-labelledby="follow-table-caption" class="table-wrapper">
+              <table id="follow-table">
+                <caption id="follow-table-caption">Follow-up Slopes &amp; Visit Attendance</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Metric</th>
+                    <th scope="col">Count</th>
+                    <th scope="col">Mean / Rate</th>
+                    <th scope="col">Detail</th>
+                  </tr>
+                </thead>
+                <tbody id="follow-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Stage 7: Intervention / Clinical Trial -->
+        <div role="tabpanel" id="panel-interv" aria-labelledby="tab-interv" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 7 &mdash; Clinical Trial (Intervention vs. Counterfactual)</h2>
+                <p class="panel-lead">
+                  Randomize selected participants at entry, follow treated and control arms, and compare Welch estimates against exact paired counterfactual truth.
+                </p>
+              </div>
+              <div class="btn-group">
+                <button type="button" id="btn-run-interv" class="btn btn-primary btn-compact">Run Trial</button>
+                <button type="button" id="btn-interv-export" class="btn btn-secondary btn-compact">Export CSVs</button>
+              </div>
+            </div>
+            <div id="interv-kpi-grid" class="kpi-grid"></div>
+            <figure class="chart-figure">
+              <div id="interv-svg-host" class="svg-host">
+                <p class="placeholder-note">Run Study to simulate the randomized clinical trial.</p>
+              </div>
+              <figcaption>
+                Observed and true arm courses compared against the counterfactual untreated trajectory of treated participants.
+              </figcaption>
+            </figure>
+            <section aria-labelledby="interv-table-caption" class="table-wrapper">
+              <table id="interv-table">
+                <caption id="interv-table-caption">Clinical Trial Results &amp; Counterfactual Truth</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Comparison / Arm</th>
+                    <th scope="col">N</th>
+                    <th scope="col">Estimate</th>
+                    <th scope="col">p-value / True</th>
+                  </tr>
+                </thead>
+                <tbody id="interv-table-body"></tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+
+        <!-- Utility View: Reality Checks -->
         <div role="tabpanel" id="panel-checks" aria-labelledby="tab-checks" hidden="until-found">
           <div class="panel-inner">
             <h2>Empirical Reality Checks (v104 Benchmarks)</h2>
@@ -203,7 +463,7 @@
           </div>
         </div>
 
-        <!-- Tab 3: Life in Detail -->
+        <!-- Utility View: Life in Detail -->
         <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden="until-found">
           <div class="panel-inner">
             <h2>Life in Detail &mdash; Deterministic Trajectory Replay</h2>
@@ -272,61 +532,7 @@
           </div>
         </div>
 
-        <!-- Tab 4: Study Lab -->
-        <div role="tabpanel" id="panel-pipeline" aria-labelledby="tab-pipeline" hidden="until-found">
-          <div class="panel-inner">
-            <h2>Downstream Study Lab</h2>
-            <p class="panel-lead">
-              Enrollment, Selection, Measurement, Cross-Sectional Analysis, Longitudinal Follow-up, and Intervention Trials strictly downstream of latent truth.
-            </p>
-
-            <fieldset id="pipeline-funnel-bar" class="funnel-bar" aria-label="Study pipeline stages"></fieldset>
-
-            <div class="toolbar-row compact-toolbar">
-              <button type="button" id="btn-pipeline-run-inline" class="btn btn-primary btn-compact">Run Study Pipeline</button>
-              <button type="button" id="btn-pipeline-export-inline" class="btn btn-secondary btn-compact">Generate &amp; Download CSVs</button>
-              <div class="field-inline">
-                <label for="pipeline-chart-view">Diagnostic view</label>
-                <select id="pipeline-chart-view">
-                  <option value="analysis">Cross-Sectional Attenuation &amp; Scatter</option>
-                  <option value="followup">Follow-up Practice &amp; Attrition</option>
-                  <option value="intervention">Intervention Trial &amp; Counterfactual</option>
-                </select>
-              </div>
-            </div>
-
-            <div id="pipeline-kpi-grid" class="kpi-grid"></div>
-
-            <figure class="chart-figure">
-              <div id="pipeline-svg-host" class="svg-host">
-                <p class="placeholder-note">Run Study Pipeline to view cross-sectional, follow-up, and intervention diagnostics.</p>
-              </div>
-              <div id="pipeline-scatter-host" class="svg-host scatter-host" hidden></div>
-              <figcaption>
-                Comparison of ground truth against selected/measured study cohorts, practice-masked longitudinal slopes, or randomized trial arms.
-              </figcaption>
-            </figure>
-
-            <div id="csv-downloads-bar" class="csv-downloads" hidden></div>
-
-            <section aria-labelledby="pipeline-table-caption" class="table-wrapper">
-              <table id="pipeline-table">
-                <caption id="pipeline-table-caption">Study Diagnostics Breakdown</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Group / Metric</th>
-                    <th scope="col">N / Count</th>
-                    <th scope="col">Estimate / r</th>
-                    <th scope="col">p-value / Detail</th>
-                  </tr>
-                </thead>
-                <tbody id="pipeline-table-body"></tbody>
-              </table>
-            </section>
-          </div>
-        </div>
-
-        <!-- Tab 5: Model & Notes -->
+        <!-- Utility View: Model & Notes -->
         <div role="tabpanel" id="panel-equations" aria-labelledby="tab-equations" hidden="until-found">
           <div class="panel-inner">
             <div class="hud-strip-header">

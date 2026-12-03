@@ -18,9 +18,11 @@ import {
   type WorldParams,
 } from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
+import { PIPELINE_STAGES, renderPipelineStageIconSvg } from "./pipeline-icons.ts";
 import type {
   EvaluateLifePayload,
   ExportCsvPayload,
+  PipelineCachedStageName,
   RunPipelinePayload,
   RunWorldPayload,
   WorkerRequest,
@@ -80,6 +82,7 @@ type RequestWithoutId =
       readonly type: "runPipeline";
       readonly settings: SettingsDocument;
       readonly selectionPreset?: SelectionPresetId;
+      readonly fromStage?: PipelineCachedStageName;
     }
   | {
       readonly type: "exportCsv";
@@ -171,12 +174,10 @@ class BcasWebApp {
   private settings: SettingsDocument = createDefaultSettings();
   private selectionPreset: SelectionPresetId = "random";
   private selectedMeasurePheno: PhenotypeId = "mem";
-  private pipelineChartView: "analysis" | "followup" | "intervention" = "analysis";
 
   private baselineScorecard: RealityCheckScorecard | null = null;
   private latestWorld: RunWorldPayload | null = null;
   private latestLife: EvaluateLifePayload | null = null;
-  private latestPipeline: RunPipelinePayload | null = null;
   private latestEquations: WorldEquationsSummary | null = null;
   private csvObjectUrls: string[] = [];
 
@@ -232,6 +233,7 @@ class BcasWebApp {
     this.workerReadyPromise = promise;
     this.resolveWorkerReady = resolve;
 
+    this.mountRailIcons();
     this.bindTabs();
     this.bindTopActions();
     this.bindInspectorToolbar();
@@ -239,6 +241,12 @@ class BcasWebApp {
     this.renderLifeTrackChips();
     this.renderAllControls();
     this.syncHudBadges();
+  }
+
+  private mountRailIcons(): void {
+    for (const stage of PIPELINE_STAGES) {
+      mountSvg(byId(`rail-icon-${stage.id}`), renderPipelineStageIconSvg(stage.id));
+    }
   }
 
   async init(): Promise<void> {
@@ -393,9 +401,28 @@ class BcasWebApp {
       }
     }
 
-    // Automatically align inspector scope when jumping into Study Lab
-    if (selected.id === "tab-pipeline" && this.inspectorScope !== "study") {
-      this.setInspectorScope("study");
+    // Automatically scope Left Settings Inspector to the active stage tab
+    const stageCategoryMap: Readonly<Record<string, StudyCategory>> = {
+      "tab-enroll": "enrollment",
+      "tab-select": "selection",
+      "tab-measure": "measurement",
+      "tab-analysis": "analysis",
+      "tab-follow": "followup",
+      "tab-interv": "intervention",
+    };
+    const nextStudyCat = stageCategoryMap[selected.id];
+    if (selected.id === "tab-world") {
+      if (this.inspectorScope !== "world") {
+        this.setInspectorScope("world");
+      }
+    } else if (nextStudyCat !== undefined) {
+      this.studyCategory = nextStudyCat;
+      if (this.inspectorScope !== "study") {
+        this.setInspectorScope("study");
+      } else {
+        this.renderCategoryPills();
+      }
+      this.renderInspectorByScope();
     }
 
     selected.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -411,13 +438,28 @@ class BcasWebApp {
     byId<HTMLButtonElement>("btn-run-pipeline").addEventListener("click", () => {
       void this.runPipelineAction();
     });
-    byId<HTMLButtonElement>("btn-pipeline-run-inline").addEventListener("click", () => {
-      void this.runPipelineAction();
+    byId<HTMLButtonElement>("btn-run-enroll").addEventListener("click", () => {
+      void this.runPipelineAction("enrollment");
+    });
+    byId<HTMLButtonElement>("btn-run-select").addEventListener("click", () => {
+      void this.runPipelineAction("selection");
+    });
+    byId<HTMLButtonElement>("btn-run-measure").addEventListener("click", () => {
+      void this.runPipelineAction("measurement");
+    });
+    byId<HTMLButtonElement>("btn-run-analysis").addEventListener("click", () => {
+      void this.runPipelineAction("analysis");
+    });
+    byId<HTMLButtonElement>("btn-run-follow").addEventListener("click", () => {
+      void this.runPipelineAction("followup");
+    });
+    byId<HTMLButtonElement>("btn-run-interv").addEventListener("click", () => {
+      void this.runPipelineAction("intervention");
     });
     byId<HTMLButtonElement>("btn-export-csv").addEventListener("click", () => {
       void this.exportCsvAction();
     });
-    byId<HTMLButtonElement>("btn-pipeline-export-inline").addEventListener("click", () => {
+    byId<HTMLButtonElement>("btn-interv-export").addEventListener("click", () => {
       void this.exportCsvAction();
     });
     byId<HTMLButtonElement>("btn-save-json").addEventListener("click", () => {
@@ -660,17 +702,6 @@ class BcasWebApp {
       if (Number.isInteger(idVal) && idVal >= 0) {
         byId<HTMLInputElement>("life-person-id").value = String(idVal);
         inspectWithBounds(idVal);
-      }
-    });
-
-    // Study Lab chart selector
-    byId<HTMLSelectElement>("pipeline-chart-view").addEventListener("change", (ev) => {
-      const val = (ev.currentTarget as HTMLSelectElement).value;
-      if (val === "analysis" || val === "followup" || val === "intervention") {
-        this.pipelineChartView = val;
-        if (this.latestPipeline) {
-          this.renderPipelineResults(this.latestPipeline);
-        }
       }
     });
 
@@ -2054,7 +2085,7 @@ class BcasWebApp {
     }
   }
 
-  private async runPipelineAction(): Promise<void> {
+  private async runPipelineAction(fromStage?: PipelineCachedStageName): Promise<void> {
     try {
       this.setError(null);
       this.setStatus(`Running Study Pipeline (${this.selectionPreset})…`);
@@ -2062,8 +2093,8 @@ class BcasWebApp {
         type: "runPipeline",
         settings: this.settings,
         selectionPreset: this.selectionPreset,
+        ...(fromStage !== undefined ? { fromStage } : {}),
       });
-      this.latestPipeline = res.data;
       this.lastRunPipelineJson = JSON.stringify({
         world: this.settings.world,
         enroll: this.settings.enroll,
@@ -2075,8 +2106,12 @@ class BcasWebApp {
       });
       this.renderPipelineResults(res.data);
       this.syncHudBadges();
+      const recomputedNote =
+        res.data.recomputedStages.length < 6
+          ? ` [cached: ${6 - res.data.recomputedStages.length}/6]`
+          : "";
       this.setStatus(
-        `Study pipeline complete (${res.data.elapsedMs.toFixed(1)} ms) • Selected ${res.data.selection.selectedCount}/${res.data.selection.eligibleCount}`,
+        `Study pipeline complete (${res.data.elapsedMs.toFixed(1)} ms${recomputedNote}) • Selected ${res.data.selection.selectedCount}/${res.data.selection.eligibleCount}`,
         true,
       );
     } catch (err: unknown) {
@@ -2094,7 +2129,6 @@ class BcasWebApp {
         selectionPreset: this.selectionPreset,
       });
       this.renderCsvDownloads(res.data);
-      this.selectTabById("tab-pipeline");
       this.setStatus(
         `CSV ready: studyyear (${res.data.rowCounts.studyyear} rows), visits (${res.data.rowCounts.visits} rows), dictionary (${res.data.rowCounts.dictionary} rows).`,
         true,
@@ -2178,6 +2212,9 @@ class BcasWebApp {
     ]);
 
     mountSvg(byId("world-checks-hud-host"), renderCompactRealityChecksStripSvg(payload.scorecard));
+    const nCompact = ov.count >= 1000 ? `${Math.round(ov.count / 1000)}k` : String(ov.count);
+    byId<HTMLElement>("rail-badge-world").textContent =
+      `${nCompact} lives • ${payload.scorecard.passCount}/${payload.scorecard.totalCount} checks`;
 
     const select = byId<HTMLSelectElement>("life-sample-select");
     clearElement(select);
@@ -2360,6 +2397,23 @@ class BcasWebApp {
     }
   }
 
+  private renderSummaryKvGrid(
+    host: HTMLElement,
+    rows: readonly { readonly label: string; readonly value: string }[],
+  ): void {
+    clearElement(host);
+    const grid = createEl("div", "summary-kv-table");
+    for (const r of rows) {
+      const card = createEl("div", "summary-kv-row");
+      card.append(
+        createEl("div", "summary-kv-label", r.label),
+        createEl("div", "summary-kv-val", r.value),
+      );
+      grid.appendChild(card);
+    }
+    host.appendChild(grid);
+  }
+
   private renderPipelineResults(pipeline: RunPipelinePayload): void {
     const e = pipeline.enrollment;
     const s = pipeline.selection;
@@ -2368,236 +2422,280 @@ class BcasWebApp {
     const f = pipeline.followup;
     const iv = pipeline.intervention;
 
-    // Interactive Top-Down Funnel Bar
-    const funnelBar = byId<HTMLElement>("pipeline-funnel-bar");
-    clearElement(funnelBar);
-    const steps: readonly {
-      readonly name: string;
-      readonly value: string;
-      readonly category: StudyCategory;
-      readonly view?: "analysis" | "followup" | "intervention";
-    }[] = [
-      {
-        name: "1. Enrollment",
-        value: `${e.enrolledCount.toLocaleString("en-US")} (${e.rec})`,
-        category: "enrollment",
-      },
-      {
-        name: "2. Selection",
-        value: `${s.selectedCount}/${s.eligibleCount} (${s.preset})`,
-        category: "selection",
-      },
-      {
-        name: "3. Measurement",
-        value: `${m.focusPhenotype} • miss ${m.missRatePct}%`,
-        category: "measurement",
-      },
-      {
-        name: "4. Analysis",
-        value: `r=${fmtOpt(a.measuredSampleR, 3)} (true ${fmtOpt(a.truePopulationR, 3)})`,
-        category: "analysis",
-        view: "analysis",
-      },
-      {
-        name: "5. Follow-up",
-        value: `slope ${fmtOpt(f.meanMeasuredSlope, 3)}/y`,
-        category: "followup",
-        view: "followup",
-      },
-      {
-        name: "6. Trial",
-        value: `${iv.kind} p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(1) : "N/A"}`,
-        category: "intervention",
-        view: "intervention",
-      },
-    ];
+    // 1. Update Top Horizontal Visual Pipeline Rail live telemetry badges
+    const enrollPct = e.livingCount > 0 ? (100 * e.enrolledCount) / e.livingCount : 0;
+    byId<HTMLElement>("rail-badge-enroll").textContent =
+      `${e.enrolledCount.toLocaleString("en-US")} (${enrollPct.toFixed(0)}%)`;
+    byId<HTMLElement>("rail-badge-select").textContent =
+      `${s.preset} • n=${s.selectedCount.toLocaleString("en-US")}`;
+    byId<HTMLElement>("rail-badge-measure").textContent =
+      `${m.focusPhenotype} • ${m.dropRatePct.toFixed(0)}% drop`;
+    byId<HTMLElement>("rail-badge-analysis").textContent =
+      `r=${fmtOpt(a.measuredSampleR, 2)} (true ${fmtOpt(a.truePopulationR, 2)})`;
+    byId<HTMLElement>("rail-badge-follow").textContent =
+      `${f.years}y • ${f.visitsPerParticipant}v • ${f.attendanceRatePct.toFixed(0)}%`;
+    byId<HTMLElement>("rail-badge-interv").textContent =
+      `${iv.kind} ${iv.efficacy}${iv.kind === "sleep" || iv.kind === "eng" ? "SD" : "%"} • Δ=${fmtOpt(iv.counterfactualMeanDiffTrue, 3)}`;
 
-    for (const st of steps) {
-      const btn = createEl("button", "funnel-step");
-      btn.type = "button";
-      const isPressed = st.view !== undefined && st.view === this.pipelineChartView;
-      btn.setAttribute("aria-pressed", isPressed ? "true" : "false");
-      btn.appendChild(createEl("span", "funnel-step-name", st.name));
-      btn.appendChild(createEl("span", "funnel-step-val", st.value));
-      btn.addEventListener("click", () => {
-        this.setInspectorScope("study");
-        this.studyCategory = st.category;
-        this.renderCategoryPills();
-        this.renderStageControls();
-        if (st.view) {
-          this.pipelineChartView = st.view;
-          byId<HTMLSelectElement>("pipeline-chart-view").value = st.view;
-          this.renderPipelineResults(pipeline);
-        }
-      });
-      funnelBar.appendChild(btn);
-    }
-
-    renderKpiCards(byId("pipeline-kpi-grid"), [
-      { label: "Enrolled Pool", value: e.enrolledCount.toLocaleString("en-US") },
+    // 2. Stage 2: Enrollment
+    renderKpiCards(byId("enroll-kpi-grid"), [
+      { label: "Recruitment Setting", value: e.rec },
+      { label: "Living in Study Year", value: e.livingCount.toLocaleString("en-US") },
+      { label: "Seek to Enroll", value: e.enrolledCount.toLocaleString("en-US") },
+      { label: "Mean Enroll Prob.", value: `${(e.meanProbability * 100).toFixed(1)}%` },
+    ]);
+    this.renderSummaryKvGrid(byId("enroll-summary-host"), [
       {
-        label: `Selected (${s.preset})`,
-        value: `${s.selectedCount} (${s.criterionBasis}, ${s.selectedWomenPct.toFixed(0)}% W)`,
+        label: "Pool Size",
+        value: `${e.enrolledCount.toLocaleString("en-US")} / ${e.livingCount.toLocaleString("en-US")}`,
       },
+      { label: "Enrollment Share", value: `${enrollPct.toFixed(1)}% of living adults` },
+      { label: "Recruitment Mode", value: e.rec.toUpperCase() },
       {
-        label: "Selected Mean Age / Aβ+",
-        value: `${s.selectedMeanAge.toFixed(1)}y / ${s.selectedAmyPosPct.toFixed(0)}%`,
-      },
-      { label: `True Pop r (${a.xVar}→${a.yVar})`, value: fmtOpt(a.truePopulationR, 3) },
-      {
-        label: "True vs Measured Sample r",
-        value: `${fmtOpt(a.trueSampleR, 3)} / ${fmtOpt(a.measuredSampleR, 3)}`,
-      },
-      {
-        label: `Follow-up Slope (${f.outcome})`,
-        value: `Meas ${fmtOpt(f.meanMeasuredSlope, 4)} / True ${fmtOpt(f.meanTrueAllAliveSlope, 4)}`,
-      },
-      {
-        label: `Trial (${iv.kind}) Welch p`,
-        value: iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A",
-      },
-      {
-        label: "Trial % Slowing / CF Δ",
-        value: `${fmtOpt(iv.pctSlowingVsControl, 1, "%")} / ${fmtOpt(iv.counterfactualMeanDiffTrue, 4)}`,
+        label: "Stage Note",
+        value: "Adjust subgroup weights & recruitment mode on the left inspector.",
       },
     ]);
 
-    mountSvg(byId("pipeline-svg-host"), renderPipelineSummarySvg(pipeline, this.pipelineChartView));
+    // 3. Stage 3: Selection
+    renderKpiCards(byId("select-kpi-grid"), [
+      { label: "Strategy / Basis", value: `${s.preset} (${s.criterionBasis})` },
+      { label: "Eligible Pool", value: s.eligibleCount.toLocaleString("en-US") },
+      { label: "Selected Cohort", value: `${s.selectedCount} / ${s.targetN}` },
+      {
+        label: "% Women / Mean Age",
+        value: `${s.selectedWomenPct.toFixed(1)}% / ${s.selectedMeanAge.toFixed(1)}y`,
+      },
+      {
+        label: "Aβ+ / Tau+ Selected",
+        value: `${s.selectedAmyPosPct.toFixed(1)}% / ${s.selectedTauPosPct.toFixed(1)}%`,
+      },
+    ]);
+    this.renderSummaryKvGrid(byId("select-summary-host"), [
+      { label: "Age Inclusion Window", value: `${s.ageMin}–${s.ageMax} yrs` },
+      { label: "Cognitively Unimpaired", value: `${s.selectedCuPct.toFixed(1)}%` },
+      { label: "MCI Selected", value: `${s.selectedMciPct.toFixed(1)}%` },
+      { label: "Dementia Selected", value: `${s.selectedDemPct.toFixed(1)}%` },
+    ]);
 
-    const scatterHost = byId<HTMLElement>("pipeline-scatter-host");
-    if (this.pipelineChartView === "analysis" && a.scatterPoints.length > 0) {
+    // 4. Stage 4: Measurement
+    renderKpiCards(byId("measure-kpi-grid"), [
+      { label: "Focus Phenotype", value: m.focusPhenotype },
+      {
+        label: "True Mean (SD)",
+        value: `${fmtOpt(m.trueMeanFocus, 2)} (${fmtOpt(m.trueSdFocus, 2)})`,
+      },
+      {
+        label: "Measured Mean (SD)",
+        value: `${fmtOpt(m.measuredMeanFocus, 2)} (${fmtOpt(m.measuredSdFocus, 2)})`,
+      },
+      {
+        label: "Base Miss / Dropout",
+        value: `${m.missRatePct.toFixed(1)}% / ${m.dropRatePct.toFixed(1)}%`,
+      },
+    ]);
+    this.renderSummaryKvGrid(byId("measure-summary-host"), [
+      { label: "Participants Measured", value: m.count.toLocaleString("en-US") },
+      { label: "Focus Phenotype", value: m.focusPhenotype.toUpperCase() },
+      {
+        label: "Mean Shift (Meas − True)",
+        value: fmtOpt(m.measuredMeanFocus - m.trueMeanFocus, 3),
+      },
+      {
+        label: "SD Ratio (Meas / True)",
+        value: m.trueSdFocus > 0 ? fmtOpt(m.measuredSdFocus / m.trueSdFocus, 3) : "N/A",
+      },
+    ]);
+
+    // 5. Stage 5: Analysis
+    renderKpiCards(byId("analysis-kpi-grid"), [
+      {
+        label: `Vars (${a.xVar} → ${a.yVar})`,
+        value: `${a.ageRangeMatched[0]}–${a.ageRangeMatched[1]}y`,
+      },
+      {
+        label: "True Population r",
+        value: `${fmtOpt(a.truePopulationR, 3)} (N=${a.truePopulationN.toLocaleString("en-US")})`,
+      },
+      { label: "True Sample r", value: `${fmtOpt(a.trueSampleR, 3)} (N=${a.trueSampleN})` },
+      {
+        label: "Measured Sample r",
+        value: `${fmtOpt(a.measuredSampleR, 3)} (N=${a.measuredSampleN})`,
+      },
+      { label: "Attenuation Ratio", value: fmtOpt(a.attenuationRatio, 3) },
+    ]);
+    mountSvg(byId("analysis-svg-host"), renderPipelineSummarySvg(pipeline, "analysis"));
+    const scatterHost = byId<HTMLElement>("analysis-scatter-host");
+    if (a.scatterPoints.length > 0) {
       scatterHost.hidden = false;
       mountSvg(scatterHost, renderAnalysisScatterSvg(pipeline));
     } else {
       scatterHost.hidden = true;
       clearElement(scatterHost);
     }
-
-    const table = byId<HTMLTableElement>("pipeline-table");
-    table.style.setProperty("--label-2", '"N"');
-    table.style.setProperty("--label-3", '"Estimate / r"');
-    table.style.setProperty("--label-4", '"p-value / Detail"');
-
-    const tbody = byId("pipeline-table-body");
-    clearElement(tbody);
-
-    if (this.pipelineChartView === "analysis") {
-      const appendRows = (
-        basisLabel: string,
-        list: readonly {
-          readonly label: string;
-          readonly n: number;
-          readonly r: number | null;
-          readonly pValue: number | null;
-        }[],
-      ): void => {
-        for (const item of list) {
-          const tr = createEl("tr");
-          const th = createEl("th", undefined, `${basisLabel}: ${item.label}`);
-          th.scope = "row";
-          tr.appendChild(th);
-          tr.appendChild(createEl("td", undefined, String(item.n)));
-          tr.appendChild(createEl("td", undefined, fmtOpt(item.r, 3)));
-          tr.appendChild(
-            createEl("td", undefined, item.pValue !== null ? item.pValue.toExponential(2) : "N/A"),
-          );
-          tbody.appendChild(tr);
-        }
-      };
-      appendRows("True", a.byBiomarkerStatus.trueBasis);
-      appendRows("Measured", a.byBiomarkerStatus.measuredBasis);
-      appendRows("Age Band (True)", a.byAgeBand.trueSample);
-      appendRows("Age Band (Measured)", a.byAgeBand.measuredSample);
-    } else if (this.pipelineChartView === "followup") {
-      const rows = [
-        [
-          "Measured OLS Slopes",
-          String(f.nWithSlope),
-          `${fmtOpt(f.meanMeasuredSlope, 4)}/y`,
-          `SD ${fmtOpt(f.measuredSlopeSd, 4)}`,
-        ],
-        [
-          "True Attended Slopes",
-          String(f.nWithSlope),
-          `${fmtOpt(f.meanTrueAttendedSlope, 4)}/y`,
-          `SD ${fmtOpt(f.trueAttendedSlopeSd, 4)}`,
-        ],
-        [
-          "True All Alive Slopes",
-          String(s.selectedCount),
-          `${fmtOpt(f.meanTrueAllAliveSlope, 4)}/y`,
-          `SD ${fmtOpt(f.trueAllAliveSlopeSd, 4)}`,
-        ],
-        [
-          "Practice & Error Bias",
-          String(f.nWithSlope),
-          `${fmtOpt(f.practiceAndErrorBias, 4)}/y`,
-          `Total bias ${fmtOpt(f.totalSlopeBias, 4)}/y`,
-        ],
-        [
-          "Attendance Breakdown",
-          String(f.attendance.attendedVisits),
-          `${f.attendanceRatePct.toFixed(1)}% attended`,
-          `Missed ${f.attendance.missedVisits}, Dropped ${f.attendance.droppedVisits}, Dead ${f.attendance.deadVisits}`,
-        ],
-      ] as const;
-      for (const [label, nStr, est, det] of rows) {
+    const analysisTable = byId<HTMLTableElement>("analysis-table");
+    analysisTable.style.setProperty("--label-2", '"N"');
+    analysisTable.style.setProperty("--label-3", '"Pearson r"');
+    analysisTable.style.setProperty("--label-4", '"p-value"');
+    const analysisTbody = byId("analysis-table-body");
+    clearElement(analysisTbody);
+    const appendAnalysisRows = (
+      basisLabel: string,
+      list: readonly {
+        readonly label: string;
+        readonly n: number;
+        readonly r: number | null;
+        readonly pValue: number | null;
+      }[],
+    ): void => {
+      for (const item of list) {
         const tr = createEl("tr");
-        const th = createEl("th", undefined, label);
+        const th = createEl("th", undefined, `${basisLabel}: ${item.label}`);
         th.scope = "row";
         tr.append(
           th,
-          createEl("td", undefined, nStr),
-          createEl("td", undefined, est),
-          createEl("td", undefined, det),
+          createEl("td", undefined, String(item.n)),
+          createEl("td", undefined, fmtOpt(item.r, 3)),
+          createEl("td", undefined, item.pValue !== null ? item.pValue.toExponential(2) : "N/A"),
         );
-        tbody.appendChild(tr);
+        analysisTbody.appendChild(tr);
       }
-    } else {
-      const rows = [
-        [
-          "Treated (Observed)",
-          String(iv.treatedCount),
-          `${fmtOpt(iv.meanTreatedObservedSlope, 4)}/y`,
-          `True ${fmtOpt(iv.meanTreatedTrueSlope, 4)}/y`,
-        ],
-        [
-          "Control (Observed)",
-          String(iv.controlCount),
-          `${fmtOpt(iv.meanControlObservedSlope, 4)}/y`,
-          `True ${fmtOpt(iv.meanControlTrueSlope, 4)}/y`,
-        ],
-        [
-          "Welch t-test (Observed)",
-          String(iv.treatedCount + iv.controlCount),
-          `t=${fmtOpt(iv.welchTStat, 2)} (d=${fmtOpt(iv.cohensD, 3)})`,
-          `p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A"}`,
-        ],
-        [
-          "Welch t-test (True)",
-          String(iv.treatedCount + iv.controlCount),
-          `t=${fmtOpt(iv.trueWelchTStat, 2)}`,
-          `p=${iv.trueWelchPValue !== null ? iv.trueWelchPValue.toExponential(2) : "N/A"}`,
-        ],
-        [
-          "Counterfactual (Treated)",
-          String(iv.treatedCount),
-          `Δtrue=${fmtOpt(iv.counterfactualMeanDiffTrue, 4)}/y`,
-          `p=${iv.counterfactualTruePValue !== null ? iv.counterfactualTruePValue.toExponential(2) : "N/A"}`,
-        ],
-      ] as const;
-      for (const [label, nStr, est, det] of rows) {
-        const tr = createEl("tr");
-        const th = createEl("th", undefined, label);
-        th.scope = "row";
-        tr.append(
-          th,
-          createEl("td", undefined, nStr),
-          createEl("td", undefined, est),
-          createEl("td", undefined, det),
-        );
-        tbody.appendChild(tr);
-      }
+    };
+    appendAnalysisRows("True", a.byBiomarkerStatus.trueBasis);
+    appendAnalysisRows("Measured", a.byBiomarkerStatus.measuredBasis);
+    appendAnalysisRows("Age Band (True)", a.byAgeBand.trueSample);
+    appendAnalysisRows("Age Band (Measured)", a.byAgeBand.measuredSample);
+
+    // 6. Stage 6: Follow-up
+    renderKpiCards(byId("follow-kpi-grid"), [
+      {
+        label: `Outcome (${f.outcome})`,
+        value: `${f.years}y / q${f.stepMonths}m (${f.visitsPerParticipant}v)`,
+      },
+      { label: "Measured Slope", value: `${fmtOpt(f.meanMeasuredSlope, 4)}/y` },
+      { label: "True Attended Slope", value: `${fmtOpt(f.meanTrueAttendedSlope, 4)}/y` },
+      { label: "True All-Alive Slope", value: `${fmtOpt(f.meanTrueAllAliveSlope, 4)}/y` },
+      {
+        label: "Practice Bias / Attn",
+        value: `${fmtOpt(f.practiceAndErrorBias, 4)}/y (${f.attendanceRatePct.toFixed(0)}%)`,
+      },
+    ]);
+    mountSvg(byId("follow-svg-host"), renderPipelineSummarySvg(pipeline, "followup"));
+    const followTable = byId<HTMLTableElement>("follow-table");
+    followTable.style.setProperty("--label-2", '"Count"');
+    followTable.style.setProperty("--label-3", '"Mean / Rate"');
+    followTable.style.setProperty("--label-4", '"Detail"');
+    const followTbody = byId("follow-table-body");
+    clearElement(followTbody);
+    const followRows = [
+      [
+        "Measured OLS Slopes",
+        String(f.nWithSlope),
+        `${fmtOpt(f.meanMeasuredSlope, 4)}/y`,
+        `SD ${fmtOpt(f.measuredSlopeSd, 4)}`,
+      ],
+      [
+        "True Attended Slopes",
+        String(f.nWithSlope),
+        `${fmtOpt(f.meanTrueAttendedSlope, 4)}/y`,
+        `SD ${fmtOpt(f.trueAttendedSlopeSd, 4)}`,
+      ],
+      [
+        "True All Alive Slopes",
+        String(s.selectedCount),
+        `${fmtOpt(f.meanTrueAllAliveSlope, 4)}/y`,
+        `SD ${fmtOpt(f.trueAllAliveSlopeSd, 4)}`,
+      ],
+      [
+        "Practice & Error Bias",
+        String(f.nWithSlope),
+        `${fmtOpt(f.practiceAndErrorBias, 4)}/y`,
+        `Total bias ${fmtOpt(f.totalSlopeBias, 4)}/y`,
+      ],
+      [
+        "Attendance Breakdown",
+        String(f.attendance.attendedVisits),
+        `${f.attendanceRatePct.toFixed(1)}% attended`,
+        `Missed ${f.attendance.missedVisits}, Dropped ${f.attendance.droppedVisits}, Dead ${f.attendance.deadVisits}`,
+      ],
+    ] as const;
+    for (const [label, nStr, est, det] of followRows) {
+      const tr = createEl("tr");
+      const th = createEl("th", undefined, label);
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, nStr),
+        createEl("td", undefined, est),
+        createEl("td", undefined, det),
+      );
+      followTbody.appendChild(tr);
+    }
+
+    // 7. Stage 7: Intervention
+    renderKpiCards(byId("interv-kpi-grid"), [
+      {
+        label: "Trial Intervention",
+        value: `${iv.kind} @ ${iv.efficacy}${iv.kind === "sleep" || iv.kind === "eng" ? " SD" : "%"}`,
+      },
+      { label: "Arms (Treated / Ctrl)", value: `${iv.treatedCount} / ${iv.controlCount}` },
+      {
+        label: "Welch Observed p",
+        value: iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A",
+      },
+      { label: "% Slowing vs Ctrl", value: fmtOpt(iv.pctSlowingVsControl, 1, "%") },
+      { label: "Counterfactual Δ True", value: fmtOpt(iv.counterfactualMeanDiffTrue, 4) },
+    ]);
+    mountSvg(byId("interv-svg-host"), renderPipelineSummarySvg(pipeline, "intervention"));
+    const intervTable = byId<HTMLTableElement>("interv-table");
+    intervTable.style.setProperty("--label-2", '"N"');
+    intervTable.style.setProperty("--label-3", '"Estimate"');
+    intervTable.style.setProperty("--label-4", '"p-value / True"');
+    const intervTbody = byId("interv-table-body");
+    clearElement(intervTbody);
+    const intervRows = [
+      [
+        "Treated (Observed)",
+        String(iv.treatedCount),
+        `${fmtOpt(iv.meanTreatedObservedSlope, 4)}/y`,
+        `True ${fmtOpt(iv.meanTreatedTrueSlope, 4)}/y`,
+      ],
+      [
+        "Control (Observed)",
+        String(iv.controlCount),
+        `${fmtOpt(iv.meanControlObservedSlope, 4)}/y`,
+        `True ${fmtOpt(iv.meanControlTrueSlope, 4)}/y`,
+      ],
+      [
+        "Welch t-test (Observed)",
+        String(iv.treatedCount + iv.controlCount),
+        `t=${fmtOpt(iv.welchTStat, 2)} (d=${fmtOpt(iv.cohensD, 3)})`,
+        `p=${iv.welchPValue !== null ? iv.welchPValue.toExponential(2) : "N/A"}`,
+      ],
+      [
+        "Welch t-test (True)",
+        String(iv.treatedCount + iv.controlCount),
+        `t=${fmtOpt(iv.trueWelchTStat, 2)}`,
+        `p=${iv.trueWelchPValue !== null ? iv.trueWelchPValue.toExponential(2) : "N/A"}`,
+      ],
+      [
+        "Counterfactual (Treated)",
+        String(iv.treatedCount),
+        `Δtrue=${fmtOpt(iv.counterfactualMeanDiffTrue, 4)}/y`,
+        `p=${iv.counterfactualTruePValue !== null ? iv.counterfactualTruePValue.toExponential(2) : "N/A"}`,
+      ],
+    ] as const;
+    for (const [label, nStr, est, det] of intervRows) {
+      const tr = createEl("tr");
+      const th = createEl("th", undefined, label);
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, nStr),
+        createEl("td", undefined, est),
+        createEl("td", undefined, det),
+      );
+      intervTbody.appendChild(tr);
     }
   }
 
