@@ -568,8 +568,25 @@ export const exportStage: StagePlugin<ExportStageConfig, ExportStageOutput> = {
 
     const truePhenoSpecs = buildPhenotypeColumnSpecs("true");
     const measPhenoSpecs = buildPhenotypeColumnSpecs("measured");
-    const studyyearSpecs = [...STUDYYEAR_BASE_SPECS, ...truePhenoSpecs, ...measPhenoSpecs];
-    const visitsSpecs = [...VISITS_BASE_SPECS, ...truePhenoSpecs, ...measPhenoSpecs];
+    const extraChannelIds = Object.keys(snap.extraChannels);
+    const extraSpecs: DictionaryColumnSpec[] = extraChannelIds.map((channelId) => {
+      const chMeta = world.extraChannelSpecs?.[channelId];
+      return {
+        column: `true_${channelId}`,
+        type: "number",
+        unit: chMeta?.unit ?? "",
+        scale: "linear",
+        truthBasis: "true",
+        description: chMeta?.description ?? `Custom biological channel "${channelId}".`,
+      };
+    });
+    const studyyearSpecs = [
+      ...STUDYYEAR_BASE_SPECS,
+      ...truePhenoSpecs,
+      ...measPhenoSpecs,
+      ...extraSpecs,
+    ];
+    const visitsSpecs = [...VISITS_BASE_SPECS, ...truePhenoSpecs, ...measPhenoSpecs, ...extraSpecs];
 
     // 1. studyyear.csv
     const studyLines: string[] = [studyyearSpecs.map((s) => escapeCsvCell(s.column)).join(",")];
@@ -642,6 +659,13 @@ export const exportStage: StagePlugin<ExportStageConfig, ExportStageOutput> = {
           ),
         );
       }
+      for (let cIdx = 0; cIdx < extraChannelIds.length; cIdx++) {
+        const chId = extraChannelIds[cIdx];
+        if (!chId) continue;
+        row.push(
+          formatNumber(snap.extraChannels[chId]?.[id] ?? Number.NaN, precision, missingToken),
+        );
+      }
 
       studyLines.push(row.map(escapeCsvCell).join(","));
     }
@@ -704,6 +728,13 @@ export const exportStage: StagePlugin<ExportStageConfig, ExportStageOutput> = {
               missingToken,
               INTEGER_PHENOTYPES.has(pheno),
             ),
+          );
+        }
+        for (let cIdx = 0; cIdx < extraChannelIds.length; cIdx++) {
+          const chId = extraChannelIds[cIdx];
+          if (!chId) continue;
+          row.push(
+            formatNumber(traj.extraChannels[chId]?.[v] ?? Number.NaN, precision, missingToken),
           );
         }
 

@@ -5,6 +5,12 @@
  */
 
 import {
+  type CausalChainPlugin,
+  type ChainBaselineContext,
+  type ChainRegistry,
+  resolveCustomChainParams,
+} from "./chains/registry.ts";
+import {
   computeEducationCutpoints,
   computeEducationMoments,
   computeEducationShares,
@@ -23,7 +29,7 @@ import {
   prepareMortalityDerivatives,
 } from "./mortality.ts";
 import { createPopulationStore, type PopulationStore } from "./population.ts";
-import { exponential, normal01, StreamId, uniform01 } from "./prng.ts";
+import { exponential, normal01, StreamId, streamIdFor, uniform01 } from "./prng.ts";
 import {
   AGE_MAX,
   AGE_MIN,
@@ -33,6 +39,7 @@ import {
 } from "./schema.ts";
 import type {
   CohortCurves,
+  CustomChainParamValues,
   MortalityTable,
   RareVariantCode,
   SexCode,
@@ -437,11 +444,16 @@ export function initializeBaselinePopulation(
   config: WorldConfig,
   curves: CohortCurves = config.cohort,
   precomputed?: WorldDerivatives,
+  chainRegistry?: ChainRegistry<WorldParams>,
 ): PopulationStore {
   const p = config.p;
   const k =
     precomputed ?? prepareWorldDerivatives(p, curves, config.mortality ?? DEFAULT_MORTALITY_TABLE);
-  const store = createPopulationStore(p.N);
+  const extraSpecs = chainRegistry ? chainRegistry.getExtraChannelSpecs() : {};
+  const baselineChannelIds = Object.values(extraSpecs)
+    .filter((spec) => spec.tier === "baseline")
+    .map((spec) => spec.id);
+  const store = createPopulationStore(p.N, baselineChannelIds);
   const n = p.N;
   const seed = p.seed;
 
@@ -718,6 +730,56 @@ export function initializeBaselinePopulation(
     const tPace = meanOneLogNormal(tsd, normal01(seed, StreamId.TERMINAL_DECLINE, i, 0));
     store.terminalPace[i] = (p.termRate || 0) * tPace;
     store.mortalityFixHr[i] = computeFixedAdultMortalityMultiplier(female, ses, birthYear, p);
+  }
+
+  if (chainRegistry) {
+    const initEntries: {
+      readonly plugin: CausalChainPlugin<WorldParams>;
+      readonly initPerson: NonNullable<
+        NonNullable<CausalChainPlugin<WorldParams>["hooks"]>["initPerson"]
+      >;
+      readonly extParams: CustomChainParamValues;
+    }[] = [];
+    for (const plugin of chainRegistry.getHookedChains()) {
+      const initFn = plugin.hooks?.initPerson;
+      if (initFn) {
+        initEntries.push({
+          plugin,
+          initPerson: initFn,
+          extParams: resolveCustomChainParams(plugin, config),
+        });
+      }
+    }
+    if (initEntries.length > 0) {
+      let activePluginId = "";
+      const ctx: {
+        personId: number;
+        readonly seed: number;
+        readonly store: PopulationStore;
+        readonly config: WorldConfig;
+        extParams: CustomChainParamValues;
+        streamId(varName: string): number;
+      } = {
+        personId: 0,
+        seed,
+        store,
+        config,
+        extParams: {},
+        streamId(varName: string): number {
+          return streamIdFor(`lab:${activePluginId}:${varName}`);
+        },
+      };
+      for (let hIdx = 0; hIdx < initEntries.length; hIdx++) {
+        const entry = initEntries[hIdx];
+        if (!entry) continue;
+        activePluginId = entry.plugin.id;
+        ctx.extParams = entry.extParams;
+        for (let i = 0; i < n; i++) {
+          ctx.personId = i;
+          entry.initPerson(ctx as ChainBaselineContext);
+        }
+      }
+    }
   }
 
   return store;

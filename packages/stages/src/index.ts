@@ -14,7 +14,7 @@ import { interventionStage } from "./intervention.ts";
 import { measurementStage } from "./measurement.ts";
 import { type PipelineResult, runPipeline, StageRegistry } from "./registry.ts";
 import { selectionStage } from "./selection.ts";
-import { worldStage } from "./world.ts";
+import { createWorldStage, type WorldStageOptions, worldStage } from "./world.ts";
 
 export * from "./analysis.ts";
 export * from "./enrollment.ts";
@@ -29,9 +29,9 @@ export * from "./stats.ts";
 export * from "./world.ts";
 
 /** Create a `StageRegistry` pre-populated with all canonical BCAS research stages. */
-export function createDefaultStageRegistry(): StageRegistry {
+export function createDefaultStageRegistry(options?: WorldStageOptions): StageRegistry {
   return new StageRegistry()
-    .register(worldStage)
+    .register(options ? createWorldStage(options) : worldStage)
     .register(enrollmentStage)
     .register(selectionStage)
     .register(measurementStage)

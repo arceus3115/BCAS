@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { RAW_V104_INSIGHTS } from "./insights-data.ts";
 import {
   COHORT_CURVE_DEFS,
   COHORT_YEARS,
@@ -70,6 +71,7 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     const raw = JSON.parse(readFileSync(INSIGHTS_PATH, "utf8")) as InsightsDocument;
     assert.equal(raw.sourceVersion, "v104");
     assert.equal(raw.entries.length, 11);
+    assert.deepEqual(RAW_V104_INSIGHTS, raw);
     for (const entry of raw.entries) {
       assert.ok(entry.id.length > 0);
       assert.ok(entry.title.length > 0);

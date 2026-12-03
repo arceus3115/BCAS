@@ -4,7 +4,22 @@
  * Strictly zero runtime dependencies and erasable syntax only.
  */
 
+import type { ChainRegistry } from "./chains/registry.ts";
 import type { PopulationStore, StudyYearSnapshot } from "./population.ts";
+
+export type ScientificBasis = "empirical" | "assumption" | "exploratory";
+
+export interface ExtraChannelSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly unit: string;
+  readonly tier: "baseline" | "annual";
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly basis: ScientificBasis;
+  readonly citation?: string | undefined;
+  readonly description: string;
+}
 
 export type Sex = "female" | "male";
 
@@ -328,10 +343,13 @@ export interface WorldParams {
   sexLate: number;
 }
 
+export type CustomChainParamValues = Readonly<Record<string, number | boolean | string>>;
+
 export interface WorldConfig {
   p: WorldParams;
   cohort: CohortCurves;
   mortality?: MortalityTable;
+  ext?: Readonly<Record<string, CustomChainParamValues>> | undefined;
 }
 
 /**
@@ -344,6 +362,8 @@ export interface WorldState {
   config: WorldConfig;
   population: PopulationStore;
   snapshot: StudyYearSnapshot;
+  readonly extraChannelSpecs?: Readonly<Record<string, ExtraChannelSpec>> | undefined;
+  readonly chainRegistry?: ChainRegistry<WorldParams> | undefined;
 }
 
 /** Per-phenotype measurement error, validity, and saturating practice parameters. */
@@ -537,15 +557,21 @@ export interface ParamDef<T = number | boolean | string> {
   integer?: boolean;
   probability?: boolean;
   options?: readonly ParamOption<T>[];
+  basis?: ScientificBasis | undefined;
   citation?: string;
   description: string;
+}
+
+export interface InsightParagraphObject {
+  updateDate: string | null;
+  text: string;
 }
 
 export interface InsightEntry {
   id: string;
   title: string;
   capturedDate: string | null;
-  paragraphs: string[];
+  paragraphs: (string | InsightParagraphObject)[];
 }
 
 export interface InsightsDocument {

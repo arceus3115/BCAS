@@ -5,14 +5,17 @@
  * Zero external dependencies; never mutates baseline files on disk.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 import {
   A_POS_CL,
   AGE_MAX,
   AGE_MIN,
   type AnalysisVarId,
   ClinicalStageCode,
+  createDefaultInsightsDocument,
+  createDefaultSettings,
   DEFAULT_CHAIN_REGISTRY,
   describeWorldEquations,
   diffScorecards,
@@ -143,7 +146,11 @@ function roundNum(value: number | null | undefined, digits = 4): number | null {
 }
 
 function loadBaselineSettingsClone(): SettingsDocument {
-  const rawJson = readFileSync(DEFAULT_BASELINE_URL, "utf8");
+  const baselineFile = fileURLToPath(DEFAULT_BASELINE_URL);
+  if (!existsSync(baselineFile)) {
+    return createDefaultSettings();
+  }
+  const rawJson = readFileSync(baselineFile, "utf8");
   const parsed = parseSettingsJson(rawJson);
   if (!parsed.validation.valid) {
     throw new Error(
@@ -171,7 +178,11 @@ function summarizeInsightText(entry: RawInsightEntry, maxChars = 115): string {
 }
 
 function loadInsightsDocument(): RawInsightsDocument {
-  const raw = JSON.parse(readFileSync(DEFAULT_INSIGHTS_URL, "utf8")) as unknown;
+  const insightsFile = fileURLToPath(DEFAULT_INSIGHTS_URL);
+  if (!existsSync(insightsFile)) {
+    return createDefaultInsightsDocument() as unknown as RawInsightsDocument;
+  }
+  const raw = JSON.parse(readFileSync(insightsFile, "utf8")) as unknown;
   if (!isPlainObject(raw) || !Array.isArray(raw.entries)) {
     throw new Error("Malformed configs/insights.json");
   }

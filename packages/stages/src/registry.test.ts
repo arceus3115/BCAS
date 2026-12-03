@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDefaultWorldConfig } from "@bcas/core";
 import {
+  createDefaultChainRegistry,
+  createDefaultWorldConfig,
+  defineCausalChain,
+} from "@bcas/core";
+import {
+  type AnalysisStageOutput,
   createDefaultStageConfigs,
   createDefaultStageRegistry,
   defineImagineStage,
+  type ExportStageOutput,
+  type MeasurementStageOutput,
   registerImagineStage,
   runPipeline,
   StageCycleError,
@@ -225,5 +232,73 @@ describe("@bcas/stages declarative StagePlugin registry & pipeline scheduler", (
     assert.ok(
       Number.isFinite(res.getData<{ combinedScore: number }>("imagine_custom_index").combinedScore),
     );
+  });
+
+  it("supports wrapStage, getDownstreamImpact, and extraChannels flowing to analysis and export", () => {
+    const customChain = defineCausalChain({
+      id: "lab_marker",
+      label: "Lab Marker",
+      dependsOn: ["aging"],
+      paramsSchema: [],
+      extraChannels: [
+        {
+          id: "labBurden",
+          label: "Lab Burden",
+          unit: "z",
+          tier: "annual",
+          basis: "exploratory",
+          description: "Synthetic annual burden channel.",
+        },
+      ],
+      hooks: {
+        stepYear(state, delta) {
+          delta.setExtraChannel("labBurden", (state.age - 40) * 0.05);
+        },
+      },
+      describeEquations: () => ["labBurden = 0.05 * (age - 40)"],
+    });
+    const chainRegistry = createDefaultChainRegistry().register(customChain);
+    const stageRegistry = createDefaultStageRegistry({ chainRegistry });
+
+    const impact = stageRegistry.getDownstreamImpact("measurement");
+    assert.deepEqual(impact, ["analysis", "followup", "intervention", "export"]);
+
+    stageRegistry.wrapStage<unknown, MeasurementStageOutput>("measurement", {
+      id: "shift_mem",
+      label: "Shift measured memory +0.5 SD",
+      execute(ctx, cfg, next) {
+        const out = next(ctx, cfg);
+        const memArr = out.measured.byPhenotype.mem;
+        for (let i = 0; i < memArr.length; i++) {
+          const val = memArr[i];
+          if (val !== undefined && Number.isFinite(val)) {
+            memArr[i] = val + 0.5;
+          }
+        }
+        return out;
+      },
+    });
+
+    const configs = createDefaultStageConfigs();
+    const worldCfg = createDefaultWorldConfig();
+    worldCfg.p.N = 1_500;
+    configs.world = worldCfg;
+
+    const baselineRes = runPipeline(createDefaultStageRegistry(), configs, ["analysis"]);
+    const wrappedRes = runPipeline(stageRegistry, configs, ["export", "analysis"]);
+
+    const baseAnalysis = baselineRes.getData<AnalysisStageOutput>("analysis");
+    const wrappedAnalysis = wrappedRes.getData<AnalysisStageOutput>("analysis");
+    assert.ok(
+      Math.abs(wrappedAnalysis.measuredSample.meanY - baseAnalysis.measuredSample.meanY - 0.5) <
+        1e-4,
+    );
+    assert.ok(wrappedAnalysis.extraChannelSummaries?.labBurden);
+    assert.equal(wrappedAnalysis.extraChannelSummaries.labBurden.unit, "z");
+
+    const exportOut = wrappedRes.getData<ExportStageOutput>("export");
+    assert.ok(exportOut.columns.studyyear.includes("true_labBurden"));
+    assert.ok(exportOut.columns.visits.includes("true_labBurden"));
+    assert.ok(exportOut.dictionaryCsv.includes("true_labBurden"));
   });
 });

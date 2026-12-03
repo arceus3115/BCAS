@@ -4,7 +4,11 @@
  * Eliminates code/documentation drift by generating live formulas from runtime state.
  */
 
-import { type ChainRegistry, DEFAULT_CHAIN_REGISTRY } from "./chains/index.ts";
+import {
+  type ChainRegistry,
+  DEFAULT_CHAIN_REGISTRY,
+  resolveCustomChainParams,
+} from "./chains/index.ts";
 import { EDU_REF } from "./cohort-effects.ts";
 import { DEFAULT_MORTALITY_TABLE } from "./schema.ts";
 import type { WorldConfig, WorldParams } from "./types.ts";
@@ -28,7 +32,12 @@ export interface WorldEquationsSummary {
   readonly text: string;
 }
 
-function isChainEnabled(chainId: string, params: WorldParams): boolean {
+function isChainEnabled(
+  chainId: string,
+  params: WorldParams,
+  config: WorldConfig,
+  registry: ChainRegistry<WorldParams>,
+): boolean {
   switch (chainId) {
     case "aging":
       return params.aging;
@@ -48,8 +57,16 @@ function isChainEnabled(chainId: string, params: WorldParams): boolean {
       return params.engage;
     case "terminal_decline":
       return params.term;
-    default:
+    default: {
+      const plugin = registry.get(chainId);
+      if (plugin?.isCustom) {
+        const resolved = resolveCustomChainParams(plugin, config);
+        if (typeof resolved.enabled === "boolean") {
+          return resolved.enabled;
+        }
+      }
       return true;
+    }
   }
 }
 
@@ -147,7 +164,7 @@ export function describeWorldEquations(
   const chains: ChainEquationsSection[] = orderedChains.map((plugin) => ({
     id: plugin.id,
     label: plugin.label,
-    active: isChainEnabled(plugin.id, config.p),
+    active: isChainEnabled(plugin.id, config.p, config, registry),
     lines: plugin.describeEquations(config.p, config),
   }));
   const clinical = describeClinicalSection(config.p);

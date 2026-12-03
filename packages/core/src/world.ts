@@ -28,6 +28,13 @@ import { evaluateWmhLesion } from "./chains/cardiovascular.ts";
 import { evaluateEngagementBase } from "./chains/engagement.ts";
 import { evaluateFallingResilienceMultiplier } from "./chains/falling-resilience.ts";
 import { evaluateLateFraction } from "./chains/late.ts";
+import {
+  type CausalChainPlugin,
+  type ChainAnnualState,
+  type ChainRegistry,
+  type MutableChainAnnualDelta,
+  resolveCustomChainParams,
+} from "./chains/registry.ts";
 import { evaluateSleepDisruption } from "./chains/sleep.ts";
 import {
   applyBehavioralFloor,
@@ -52,14 +59,18 @@ import {
   normal01FromBase,
   prepareStreamPersonBase,
   StreamId,
+  streamIdFor,
 } from "./prng.ts";
 import { AGE_MAX, AGE_MIN, DEFAULT_MORTALITY_TABLE } from "./schema.ts";
 import type {
   CohortCurves,
+  CustomChainParamValues,
+  ExtraChannelSpec,
   InterventionKind,
   MortalityTable,
   PhenotypeId,
   WorldConfig,
+  WorldParams,
   WorldState,
 } from "./types.ts";
 
@@ -78,6 +89,7 @@ export interface InterventionModifier {
 
 export interface RunWorldOptions {
   readonly precomputed?: WorldDerivatives;
+  readonly chainRegistry?: ChainRegistry<WorldParams>;
   readonly interventionModifier?:
     | InterventionModifier
     | ((personId: number) => InterventionModifier | null | undefined);
@@ -86,6 +98,7 @@ export interface RunWorldOptions {
 export interface EvaluateLifeOptions {
   readonly intervention?: InterventionModifier | null;
   readonly precomputed?: WorldDerivatives;
+  readonly chainRegistry?: ChainRegistry<WorldParams>;
 }
 
 export interface EvaluateCohortOptions {
@@ -94,6 +107,7 @@ export interface EvaluateCohortOptions {
     | null
     | ((personId: number, cohortIndex: number) => InterventionModifier | null | undefined);
   readonly precomputed?: WorldDerivatives;
+  readonly chainRegistry?: ChainRegistry<WorldParams>;
 }
 
 export interface LifeTrajectory {
@@ -130,6 +144,7 @@ export interface LifeTrajectory {
   readonly mmse: Float32Array;
   readonly cdrSb: Float32Array;
   readonly byPhenotype: Readonly<Record<PhenotypeId, Float32Array>>;
+  readonly extraChannels: Readonly<Record<string, Float32Array>>;
 }
 
 export interface CohortTrajectories {
@@ -165,11 +180,49 @@ export interface SimulatedLifeSlots {
   readonly speedOut: Float64Array;
   readonly executiveOut: Float64Array;
   readonly motivationOut: Float64Array;
+  readonly extraChannels: Readonly<Record<string, Float64Array>>;
 }
 
 export interface ReplayCohortSlotsOptions {
   readonly precomputed?: WorldDerivatives;
   readonly intervention?: InterventionModifier | null;
+  readonly chainRegistry?: ChainRegistry<WorldParams>;
+}
+
+interface HookStepEntry {
+  readonly pluginId: string;
+  readonly extParams: CustomChainParamValues;
+  readonly stepYear: NonNullable<NonNullable<CausalChainPlugin<WorldParams>["hooks"]>["stepYear"]>;
+}
+
+interface ChainHookRuntime {
+  readonly extraChannelSpecs: Readonly<Record<string, ExtraChannelSpec>>;
+  readonly extraChannelIds: readonly string[];
+  readonly baselineChannelIds: readonly string[];
+  readonly annualChannelIds: readonly string[];
+  readonly stepEntries: readonly HookStepEntry[];
+}
+
+interface MutableChainAnnualStateView {
+  personId: number;
+  age: number;
+  seed: number;
+  female: boolean;
+  store: PopulationStore;
+  config: WorldConfig;
+  extParams: CustomChainParamValues;
+  amyloidCl: number;
+  amyloidLoad: number;
+  tauSuvr: number;
+  wmhMl: number;
+  hippocampusMl: number;
+  cortexMm: number;
+  wholeBrainFraction: number;
+  vascularRisk: boolean;
+  lateActive: boolean;
+  dementia: boolean;
+  getExtraChannel(channelId: string): number;
+  streamId(varName: string): number;
 }
 
 interface SimulationScratch {
@@ -218,10 +271,61 @@ interface SimulationScratch {
   readonly slotExeOut: Float64Array;
   readonly slotMotOut: Float64Array;
   readonly slotSemOut: Float64Array;
+  readonly slotExtraChannels: Record<string, Float64Array>;
+  readonly currentExtraValues: Record<string, number>;
+  readonly hookState: MutableChainAnnualStateView;
+  readonly hookDelta: MutableChainAnnualDelta;
+  activeHookPluginId: string;
 }
 
-function createSimulationScratch(): SimulationScratch {
+function prepareChainHookRuntime(
+  chainRegistry: ChainRegistry<WorldParams> | undefined,
+  config: WorldConfig,
+): ChainHookRuntime | null {
+  if (!chainRegistry) return null;
+  const extraChannelSpecs = chainRegistry.getExtraChannelSpecs();
+  const extraChannelIds = Object.keys(extraChannelSpecs);
+  const baselineChannelIds: string[] = [];
+  const annualChannelIds: string[] = [];
+  for (const id of extraChannelIds) {
+    const spec = extraChannelSpecs[id];
+    if (!spec) continue;
+    if (spec.tier === "baseline") baselineChannelIds.push(id);
+    else annualChannelIds.push(id);
+  }
+  const stepEntries: HookStepEntry[] = [];
+  for (const plugin of chainRegistry.getHookedChains()) {
+    const stepFn = plugin.hooks?.stepYear;
+    if (stepFn) {
+      stepEntries.push({
+        pluginId: plugin.id,
+        extParams: resolveCustomChainParams(plugin, config),
+        stepYear: stepFn,
+      });
+    }
+  }
+  if (extraChannelIds.length === 0 && stepEntries.length === 0) {
+    return null;
+  }
   return {
+    extraChannelSpecs,
+    extraChannelIds,
+    baselineChannelIds,
+    annualChannelIds,
+    stepEntries,
+  };
+}
+
+function createSimulationScratch(hookRuntime: ChainHookRuntime | null = null): SimulationScratch {
+  const slotExtraChannels: Record<string, Float64Array> = {};
+  const currentExtraValues: Record<string, number> = {};
+  if (hookRuntime) {
+    for (const id of hookRuntime.extraChannelIds) {
+      slotExtraChannels[id] = new Float64Array(ALL_AGE_SLOTS);
+      currentExtraValues[id] = Number.NaN;
+    }
+  }
+  const scratch: SimulationScratch = {
     yMem: new Float64Array(PRE40_SLOTS),
     ySpd: new Float64Array(PRE40_SLOTS),
     yExe: new Float64Array(PRE40_SLOTS),
@@ -272,7 +376,54 @@ function createSimulationScratch(): SimulationScratch {
     slotExeOut: new Float64Array(ALL_AGE_SLOTS),
     slotMotOut: new Float64Array(ALL_AGE_SLOTS),
     slotSemOut: new Float64Array(ALL_AGE_SLOTS),
+    slotExtraChannels,
+    currentExtraValues,
+    activeHookPluginId: "",
+    hookState: {
+      personId: 0,
+      age: 0,
+      seed: 0,
+      female: false,
+      store: null as unknown as PopulationStore,
+      config: null as unknown as WorldConfig,
+      extParams: {},
+      amyloidCl: 0,
+      amyloidLoad: 0,
+      tauSuvr: 0,
+      wmhMl: 0,
+      hippocampusMl: 0,
+      cortexMm: 0,
+      wholeBrainFraction: 0,
+      vascularRisk: false,
+      lateActive: false,
+      dementia: false,
+      getExtraChannel(channelId: string): number {
+        const val = currentExtraValues[channelId];
+        return val === undefined ? Number.NaN : val;
+      },
+      streamId(varName: string): number {
+        return streamIdFor(`lab:${scratch.activeHookPluginId}:${varName}`);
+      },
+    },
+    hookDelta: {
+      dMem: 0,
+      dSpd: 0,
+      dExe: 0,
+      dMot: 0,
+      dSem: 0,
+      dHippPct: 0,
+      dCtxPct: 0,
+      dWbPct: 0,
+      dWmhMl: 0,
+      dAmyloidCl: 0,
+      dTauSuvr: 0,
+      mortalityHrMult: 1,
+      setExtraChannel(channelId: string, value: number): void {
+        currentExtraValues[channelId] = value;
+      },
+    },
   };
+  return scratch;
 }
 
 interface MutableOutcomeSink {
@@ -306,11 +457,25 @@ function simulatePersonLife(
   studyYearAge: number,
   iv: InterventionModifier | null | undefined,
   outcomes: MutableOutcomeSink,
+  hookRuntime: ChainHookRuntime | null,
 ): void {
   const p = config.p;
   const seed = p.seed;
   const female = store.sex[i] === 1;
   const md = k.mortality;
+
+  if (hookRuntime !== null) {
+    for (let idx = 0; idx < hookRuntime.baselineChannelIds.length; idx++) {
+      const id = hookRuntime.baselineChannelIds[idx];
+      if (!id) continue;
+      scratch.currentExtraValues[id] = store.extraChannels[id]?.[i] ?? Number.NaN;
+    }
+    for (let idx = 0; idx < hookRuntime.annualChannelIds.length; idx++) {
+      const id = hookRuntime.annualChannelIds[idx];
+      if (!id) continue;
+      scratch.currentExtraValues[id] = 0;
+    }
+  }
 
   outcomes.deathAge = Number.NaN;
   outcomes.terminalOnsetAge = Number.NaN;
@@ -848,6 +1013,14 @@ function simulatePersonLife(
         scratch.slotExeOut[slot] = exeOutY;
         scratch.slotMotOut[slot] = motOutY;
         scratch.slotSemOut[slot] = semOutY;
+        if (hookRuntime !== null) {
+          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+            const chId = hookRuntime.extraChannelIds[chIdx];
+            if (!chId) continue;
+            const buf = scratch.slotExtraChannels[chId];
+            if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+          }
+        }
       }
 
       if (snapshot !== null && a === studyYearAge) {
@@ -873,6 +1046,14 @@ function simulatePersonLife(
         snapshot.motivation[i] = motOutY;
         snapshot.mmse[i] = mmseY;
         snapshot.cdrSb[i] = cdrY;
+        if (hookRuntime !== null) {
+          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+            const chId = hookRuntime.extraChannelIds[chIdx];
+            if (!chId) continue;
+            const snapBuf = snapshot.extraChannels[chId];
+            if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+          }
+        }
       }
     }
   }
@@ -920,6 +1101,11 @@ function simulatePersonLife(
   let tmOn = Number.NaN;
   let diedAdult = false;
   let postDeathExtraStepDone = false;
+  let cumHookMem = 0;
+  let cumHookSpd = 0;
+  let cumHookExe = 0;
+  let cumHookMot = 0;
+  let cumHookSem = 0;
 
   const loopEnd = recordAllSlots ? Math.min(AGE_MAX + 1, maxAgeStop + 1) : AGE_MAX;
 
@@ -1062,10 +1248,10 @@ function simulatePersonLife(
       ivA0,
       ivS,
     );
-    const wmh = wBg + wLes;
-    const lwp = wmh > 1 ? Math.log2(wmh) : 0;
+    let wmh = wBg + wLes;
+    let lwp = wmh > 1 ? Math.log2(wmh) : 0;
     const lbp = wBg > 1 ? Math.log2(wBg) : 0;
-    const lsp = lwp - lbp;
+    let lsp = lwp - lbp;
 
     // 4. Sleep
     const sleepVal = evaluateSleepDisruption(
@@ -1106,6 +1292,82 @@ function simulatePersonLife(
     const vm = evaluateFallingResilienceMultiplier(a, p.resil, p.resFallAge, p.resFallDbl);
     const bC = bCog * vm;
 
+    let yearHookHippPct = 0;
+    let yearHookCtxPct = 0;
+    let yearHookWbPct = 0;
+    let yearHookMortMult = 1;
+
+    if (hookRuntime !== null && hookRuntime.stepEntries.length > 0) {
+      const hs = scratch.hookState;
+      const hd = scratch.hookDelta;
+      hs.personId = i;
+      hs.age = a;
+      hs.seed = seed;
+      hs.female = female;
+      hs.store = store;
+      hs.config = config;
+      hs.amyloidCl = cl;
+      hs.amyloidLoad = af;
+      hs.tauSuvr = tau;
+      hs.wmhMl = wmh;
+      hs.hippocampusMl = hip;
+      hs.cortexMm = ctx;
+      hs.wholeBrainFraction = bpf;
+      hs.vascularRisk = ms;
+      hs.lateActive = lateFlagVal === 1;
+      hs.dementia = dem;
+
+      let dClSum = 0;
+      let dTauSum = 0;
+      let dWmhSum = 0;
+      const stepCount = hookRuntime.stepEntries.length;
+      for (let hIdx = 0; hIdx < stepCount; hIdx++) {
+        const entry = hookRuntime.stepEntries[hIdx];
+        if (!entry) continue;
+        scratch.activeHookPluginId = entry.pluginId;
+        hs.extParams = entry.extParams;
+        hd.dMem = 0;
+        hd.dSpd = 0;
+        hd.dExe = 0;
+        hd.dMot = 0;
+        hd.dSem = 0;
+        hd.dHippPct = 0;
+        hd.dCtxPct = 0;
+        hd.dWbPct = 0;
+        hd.dWmhMl = 0;
+        hd.dAmyloidCl = 0;
+        hd.dTauSuvr = 0;
+        hd.mortalityHrMult = 1;
+        entry.stepYear(hs as ChainAnnualState, hd);
+        cumHookMem += hd.dMem;
+        cumHookSpd += hd.dSpd;
+        cumHookExe += hd.dExe;
+        cumHookMot += hd.dMot;
+        cumHookSem += hd.dSem;
+        yearHookHippPct += hd.dHippPct;
+        yearHookCtxPct += hd.dCtxPct;
+        yearHookWbPct += hd.dWbPct;
+        dWmhSum += hd.dWmhMl;
+        dClSum += hd.dAmyloidCl;
+        dTauSum += hd.dTauSuvr;
+        if (Number.isFinite(hd.mortalityHrMult)) {
+          yearHookMortMult *= Math.max(0, hd.mortalityHrMult);
+        }
+      }
+      if (dClSum !== 0) {
+        cl = Math.max(0, cl + dClSum);
+        af = evaluateAmyloidLoad(cl);
+      }
+      if (dTauSum !== 0) {
+        tau = Math.max(0, tau + dTauSum);
+      }
+      if (dWmhSum !== 0) {
+        wmh = Math.max(0, wmh + dWmhSum);
+        lwp = wmh > 1 ? Math.log2(wmh) : 0;
+        lsp = lwp - lbp;
+      }
+    }
+
     // 7. Domain cognition & motivation (unfloored)
     const adM = bC * (p.tauMem * fxD * cT + p.amyMem * fxD * af * gC);
     const adS = bC * (p.tauSpd * fxD * cT + p.amySpd * fxD * af * gC);
@@ -1140,11 +1402,34 @@ function simulatePersonLife(
       cvM -
       p.sleepMem * fxS * sleepVal +
       brainMem -
-      tq;
+      tq +
+      cumHookMem;
     const spdRaw =
-      spd0 - aSpd - wkS + oS + oG + eSpd - adS - ltS - cvS - p.sleepSpd * fxS * sleepVal - tq;
+      spd0 -
+      aSpd -
+      wkS +
+      oS +
+      oG +
+      eSpd -
+      adS -
+      ltS -
+      cvS -
+      p.sleepSpd * fxS * sleepVal -
+      tq +
+      cumHookSpd;
     const exeRaw =
-      exe0 - aExe - wkE + oE + oG + eExe - adE - ltE - cvE - p.sleepExe * fxS * sleepVal - tq;
+      exe0 -
+      aExe -
+      wkE +
+      oE +
+      oG +
+      eExe -
+      adE -
+      ltE -
+      cvE -
+      p.sleepExe * fxS * sleepVal -
+      tq +
+      cumHookExe;
     const motRaw =
       mot0 -
       aMot -
@@ -1153,11 +1438,17 @@ function simulatePersonLife(
       p.engMot * fxE * engDisplay -
       adO -
       cvO -
-      p.sleepMot * fxS * sleepVal;
+      p.sleepMot * fxS * sleepVal +
+      cumHookMot;
     const cSem =
       adActive && needOutputs && dSem > 0 ? evaluateTauTollSaturation(dSem, p.cogCap, k.cTY3) : 0;
     const semRaw = needOutputs
-      ? sem0 + semAgeRate * (aAG - ADULT_ANCHOR_AGE) + oSm - bC * p.tauSem * fxD * cSem - tq
+      ? sem0 +
+        semAgeRate * (aAG - ADULT_ANCHOR_AGE) +
+        oSm -
+        bC * p.tauSem * fxD * cSem -
+        tq +
+        cumHookSem
       : 0;
 
     // 8. Clinical staging (uses unfloored domain scores)
@@ -1231,6 +1522,14 @@ function simulatePersonLife(
         scratch.slotExeOut[slot] = exeOut;
         scratch.slotMotOut[slot] = motOut;
         scratch.slotSemOut[slot] = semOut;
+        if (hookRuntime !== null) {
+          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+            const chId = hookRuntime.extraChannelIds[chIdx];
+            if (!chId) continue;
+            const buf = scratch.slotExtraChannels[chId];
+            if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+          }
+        }
       }
 
       if (captureSnap && snapshot !== null) {
@@ -1256,6 +1555,14 @@ function simulatePersonLife(
         snapshot.motivation[i] = motOut;
         snapshot.mmse[i] = mmse;
         snapshot.cdrSb[i] = cdrSb;
+        if (hookRuntime !== null) {
+          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+            const chId = hookRuntime.extraChannelIds[chIdx];
+            if (!chId) continue;
+            const snapBuf = snapshot.extraChannels[chId];
+            if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+          }
+        }
       }
     }
 
@@ -1284,6 +1591,9 @@ function simulatePersonLife(
       );
       tmOn = mortStep.terminalOnsetAge;
       ht = mortStep.nextTerminalCumulativeHazard;
+      if (yearHookMortMult !== 1) {
+        mortStep.hazard *= yearHookMortMult;
+      }
 
       if (hAdult + mortStep.hazard >= eDeath) {
         const deathAge = a + (eDeath - hAdult) / mortStep.hazard;
@@ -1347,7 +1657,7 @@ function simulatePersonLife(
       bBrain * gNn * p.tauHipp * fxD * tadX;
     const hL = bBrain * p.lateHipp * fxL * lf;
     const hM = ms ? p.metsAtrophy * fxC * cvF : 0;
-    const rH = Math.min(50, hA + hE + hD + hL + hM);
+    const rH = Math.min(50, Math.max(0, hA + hE + hD + hL + hM + yearHookHippPct));
 
     const cA = rCtx * (accelRate[a] ?? 0) * agF;
     const cE = cA * (fB - 1);
@@ -1356,7 +1666,7 @@ function simulatePersonLife(
       bBrain * gNn * p.tauCtx * fxD * tadX;
     const cL = bBrain * p.lateCtx * fxL * lf;
     const cM = ms ? p.metsCtx * fxC * cvF : 0;
-    const rC = Math.min(50, cA + cE + cD + cL + cM);
+    const rC = Math.min(50, Math.max(0, cA + cE + cD + cL + cM + yearHookCtxPct));
 
     const wAgePct = (wbAbs / bpf) * agF;
     const wEng = wAgePct * (fB - 1);
@@ -1365,7 +1675,7 @@ function simulatePersonLife(
       bBrain * gNn * p.tauWB * fxD * tadX;
     const wLate = bBrain * p.lateWB * fxL * lf;
     const wCv = ms ? p.cvWB * fxC * cvF : 0;
-    const rW = Math.min(50, wAgePct + wEng + wAd + wLate + wCv);
+    const rW = Math.min(50, Math.max(0, wAgePct + wEng + wAd + wLate + wCv + yearHookWbPct));
 
     hip *= 1 - rH / 100;
     ctx *= 1 - rC / 100;
@@ -1404,10 +1714,12 @@ export function runWorld(
   options?: RunWorldOptions,
 ): WorldState {
   const p = config.p;
+  const registry = options?.chainRegistry;
   const k = options?.precomputed ?? prepareWorldDerivatives(p, curves, mortalityTable);
-  const store = initializeBaselinePopulation(config, curves, k);
-  const snapshot = createStudyYearSnapshot(p.N);
-  const scratch = createSimulationScratch();
+  const hookRuntime = prepareChainHookRuntime(registry, config);
+  const store = initializeBaselinePopulation(config, curves, k, registry);
+  const snapshot = createStudyYearSnapshot(p.N, hookRuntime ? hookRuntime.extraChannelIds : []);
+  const scratch = createSimulationScratch(hookRuntime);
   const outcomes: MutableOutcomeSink = {
     deathAge: Number.NaN,
     terminalOnsetAge: Number.NaN,
@@ -1441,6 +1753,7 @@ export function runWorld(
       studyYearAge,
       iv,
       outcomes,
+      hookRuntime,
     );
   }
 
@@ -1451,10 +1764,16 @@ export function runWorld(
     config,
     population: store,
     snapshot,
+    ...(hookRuntime ? { extraChannelSpecs: hookRuntime.extraChannelSpecs } : {}),
+    ...(registry ? { chainRegistry: registry } : {}),
   };
 }
 
-function createEmptyLifeTrajectory(personId: number, ages: readonly number[]): LifeTrajectory {
+function createEmptyLifeTrajectory(
+  personId: number,
+  ages: readonly number[],
+  extraChannelIds: readonly string[] = [],
+): LifeTrajectory {
   const len = ages.length;
   const nanBuf = (): Float32Array => {
     const arr = new Float32Array(len);
@@ -1476,6 +1795,11 @@ function createEmptyLifeTrajectory(personId: number, ages: readonly number[]): L
   const motivation = nanBuf();
   const mmse = nanBuf();
   const cdrSb = nanBuf();
+  const extraChannels: Record<string, Float32Array> = {};
+  for (let i = 0; i < extraChannelIds.length; i++) {
+    const chId = extraChannelIds[i];
+    if (chId) extraChannels[chId] = nanBuf();
+  }
 
   return {
     personId,
@@ -1527,6 +1851,7 @@ function createEmptyLifeTrajectory(personId: number, ages: readonly number[]): L
       ptau: ptau217,
       tau: tauSuvr,
     },
+    extraChannels,
   };
 }
 
@@ -1538,6 +1863,7 @@ function replaySinglePerson(
   scratch: SimulationScratch,
   outcomes: MutableOutcomeSink,
   iv: InterventionModifier | null | undefined,
+  hookRuntime: ChainHookRuntime | null,
 ): LifeTrajectory {
   if (!Number.isInteger(personId) || personId < 0 || personId >= world.count) {
     throw new RangeError(`personId ${personId} out of bounds [0, ${world.count - 1}]`);
@@ -1545,7 +1871,11 @@ function replaySinglePerson(
 
   const p = world.config.p;
   const store = world.population;
-  const traj = createEmptyLifeTrajectory(personId, ages);
+  const traj = createEmptyLifeTrajectory(
+    personId,
+    ages,
+    hookRuntime ? hookRuntime.extraChannelIds : [],
+  );
 
   if (ages.length === 0) return traj;
 
@@ -1572,6 +1902,7 @@ function replaySinglePerson(
     -1,
     iv,
     outcomes,
+    hookRuntime,
   );
 
   const deathAge = outcomes.deathAge;
@@ -1619,6 +1950,15 @@ function replaySinglePerson(
       traj.motivation[idx] = scratch.slotMotOut[slot0] ?? Number.NaN;
       traj.mmse[idx] = scratch.slotMmse[slot0] ?? Number.NaN;
       traj.cdrSb[idx] = cdrVal;
+      if (hookRuntime !== null) {
+        for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+          const chId = hookRuntime.extraChannelIds[chIdx];
+          if (!chId) continue;
+          const outArr = traj.extraChannels[chId];
+          const srcArr = scratch.slotExtraChannels[chId];
+          if (outArr && srcArr) outArr[idx] = srcArr[slot0] ?? Number.NaN;
+        }
+      }
     } else {
       // Fractional age: alive while strictly before `deathAge`, linear interpolation between `aFloor` and `aFloor + 1`
       if (reqAge >= deathAge) continue;
@@ -1672,6 +2012,17 @@ function replaySinglePerson(
       traj.motivation[idx] = applyBehavioralFloor(mot0, motRaw, p.cogFloor);
       traj.mmse[idx] = mmse;
       traj.cdrSb[idx] = cdrVal;
+      if (hookRuntime !== null) {
+        for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+          const chId = hookRuntime.extraChannelIds[chIdx];
+          if (!chId) continue;
+          const outArr = traj.extraChannels[chId];
+          const srcArr = scratch.slotExtraChannels[chId];
+          if (outArr && srcArr) {
+            outArr[idx] = w0 * (srcArr[slot0] ?? 0) + w1 * (srcArr[slot1] ?? 0);
+          }
+        }
+      }
     }
   }
 
@@ -1706,7 +2057,11 @@ export function evaluateLife(
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
-  const scratch = createSimulationScratch();
+  const hookRuntime = prepareChainHookRuntime(
+    options?.chainRegistry ?? world.chainRegistry,
+    world.config,
+  );
+  const scratch = createSimulationScratch(hookRuntime);
   const outcomes: MutableOutcomeSink = {
     deathAge: Number.NaN,
     terminalOnsetAge: Number.NaN,
@@ -1717,7 +2072,16 @@ export function evaluateLife(
     dementiaOnsetAge: Number.NaN,
     g0: 0,
   };
-  return replaySinglePerson(world, personId, ages, k, scratch, outcomes, options?.intervention);
+  return replaySinglePerson(
+    world,
+    personId,
+    ages,
+    k,
+    scratch,
+    outcomes,
+    options?.intervention,
+    hookRuntime,
+  );
 }
 
 /**
@@ -1737,7 +2101,11 @@ export function evaluateCohort(
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
-  const scratch = createSimulationScratch();
+  const hookRuntime = prepareChainHookRuntime(
+    options?.chainRegistry ?? world.chainRegistry,
+    world.config,
+  );
+  const scratch = createSimulationScratch(hookRuntime);
   const outcomes: MutableOutcomeSink = {
     deathAge: Number.NaN,
     terminalOnsetAge: Number.NaN,
@@ -1769,6 +2137,7 @@ export function evaluateCohort(
       scratch,
       outcomes,
       personIv,
+      hookRuntime,
     );
   }
 
@@ -1798,7 +2167,11 @@ export function replayCohortSlots(
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
-  const scratch = createSimulationScratch();
+  const hookRuntime = prepareChainHookRuntime(
+    options?.chainRegistry ?? world.chainRegistry,
+    world.config,
+  );
+  const scratch = createSimulationScratch(hookRuntime);
   const outcomes: MutableOutcomeSink = {
     deathAge: Number.NaN,
     terminalOnsetAge: Number.NaN,
@@ -1832,6 +2205,7 @@ export function replayCohortSlots(
     speedOut: scratch.slotSpdOut,
     executiveOut: scratch.slotExeOut,
     motivationOut: scratch.slotMotOut,
+    extraChannels: scratch.slotExtraChannels,
   };
 
   const store = world.population;
@@ -1860,6 +2234,7 @@ export function replayCohortSlots(
       -1,
       iv,
       outcomes,
+      hookRuntime,
     );
     slotView.personId = personId;
     slotView.maxAgeSimulated = maxAgeStop;

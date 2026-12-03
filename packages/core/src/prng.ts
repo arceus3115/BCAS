@@ -61,6 +61,9 @@ export const StreamId = {
 
 export type StreamId = (typeof StreamId)[keyof typeof StreamId];
 
+/** Reserved high bit isolating lab/plugin PRNG streams from core `StreamId` constants (`0..45`). */
+export const LAB_STREAM_NAMESPACE_BIT = 0x80000000;
+
 const U32_RANGE = 0x100000000;
 const TWO_PI = 2 * Math.PI;
 
@@ -73,6 +76,23 @@ function mix32(value: number): number {
   h = Math.imul(h, 0xc2b2ae35) >>> 0;
   h ^= h >>> 16;
   return h >>> 0;
+}
+
+/**
+ * Derive a deterministic, collision-resistant PRNG stream ID in the reserved
+ * high-bit namespace (`>= 0x80000000`) for a custom plugin or lab variable key
+ * (e.g., `"lab:smoking_vascular:packYears"`).
+ */
+export function streamIdFor(namespaceKey: string): number {
+  if (typeof namespaceKey !== "string" || namespaceKey.trim().length === 0) {
+    throw new RangeError("streamIdFor namespaceKey must be a non-empty string.");
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < namespaceKey.length; i++) {
+    hash ^= namespaceKey.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (mix32(hash) | LAB_STREAM_NAMESPACE_BIT) >>> 0;
 }
 
 /**

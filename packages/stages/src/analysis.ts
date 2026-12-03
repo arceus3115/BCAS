@@ -41,6 +41,13 @@ export interface BiomarkerSubgroupComparison {
   readonly measuredBasis: readonly SubgroupAnalysisResult[];
 }
 
+export interface ExtraChannelSummary {
+  readonly mean: number;
+  readonly sd: number;
+  readonly n: number;
+  readonly unit: string;
+}
+
 export interface AnalysisBiasReport {
   readonly selectionBiasR: number | null;
   readonly measurementAttenuationR: number | null;
@@ -69,6 +76,7 @@ export interface AnalysisStageOutput {
     readonly groupB: SubgroupAnalysisResult | null;
   };
   readonly bias: AnalysisBiasReport;
+  readonly extraChannelSummaries?: Readonly<Record<string, ExtraChannelSummary>> | undefined;
   readonly summary: Record<string, number | string | boolean>;
 }
 
@@ -609,6 +617,41 @@ export const analysisStage: StagePlugin<AnalysisConfig, AnalysisStageOutput> = {
       measurementMeanDeltaY: measuredSample.meanY - trueSample.meanY,
     };
 
+    const extraChannelEntries = Object.entries(world.snapshot.extraChannels);
+    let extraChannelSummaries: Record<string, ExtraChannelSummary> | undefined;
+    if (extraChannelEntries.length > 0) {
+      extraChannelSummaries = {};
+      for (const [channelId, buf] of extraChannelEntries) {
+        let count = 0;
+        let sum = 0;
+        for (let idx = 0; idx < measurement.personIds.length; idx++) {
+          const pid = measurement.personIds[idx] ?? 0;
+          const v = buf[pid] ?? Number.NaN;
+          if (!Number.isFinite(v)) continue;
+          sum += v;
+          count++;
+        }
+        const mean = count > 0 ? sum / count : Number.NaN;
+        let ss = 0;
+        if (count > 1) {
+          for (let idx = 0; idx < measurement.personIds.length; idx++) {
+            const pid = measurement.personIds[idx] ?? 0;
+            const v = buf[pid] ?? Number.NaN;
+            if (!Number.isFinite(v)) continue;
+            const d = v - mean;
+            ss += d * d;
+          }
+        }
+        const sd = count > 1 ? Math.sqrt(ss / (count - 1)) : 0;
+        extraChannelSummaries[channelId] = {
+          mean,
+          sd,
+          n: count,
+          unit: world.extraChannelSpecs?.[channelId]?.unit ?? "",
+        };
+      }
+    }
+
     return {
       config: { ...config },
       xVar: config.x,
@@ -631,6 +674,7 @@ export const analysisStage: StagePlugin<AnalysisConfig, AnalysisStageOutput> = {
         groupB: evalBand(config.gB),
       },
       bias,
+      ...(extraChannelSummaries !== undefined ? { extraChannelSummaries } : {}),
       summary: {
         xVar: config.x,
         yVar: config.y,
