@@ -48,7 +48,7 @@ This file breaks down the [Blueprint.md](./Blueprint.md) architecture into seque
     - `packages/core/src/equations.ts`: Dynamic `describeWorldEquations(config)` generated strictly from active `ParamDef` & chain metadata.
   - **Verification**: DAG cycle detection tests, counterfactual stream-isolation tests (toggling `late` leaves baseline & AD onset draws unchanged), `ad_cascade_expanded` matches `ad_cascade_basic` identically at defaults, live equations reflect config toggles; `npm run check` passes.
 
-- [ ] **Task 4 (`feat/t4-measurement-and-reality-checks`) — Downstream Measurement Engine & 12 Empirical Reality Checks *(Milestone Gate)***
+- [x] **Task 4 (`feat/t4-measurement-and-reality-checks`) — Downstream Measurement Engine & 12 Empirical Reality Checks *(Milestone Gate)***
   - **Deliverables**:
     - `packages/core/src/measurement.ts`: Pure downstream `applyMeasurement(...)` implementing validity `r`, age/CDR/sex-scaled occasion error `e70`, saturating practice gains `(g1, G, h)`, MMSE/CDR-SB/biomarker bounds & discretization, and selective missed visits/dropout.
     - `packages/core/src/reality-checks.ts`: All 12 Empirical Reality Checks matched to exact cohorts, calendar years, age bands, reliabilities, and denominators + `diffScorecards()` regression auditor.
