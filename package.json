@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit && tsc -p packages/web/tsconfig.json --noEmit && tsc -p packages/web/tsconfig.worker.json --noEmit",
     "test": "node --test \"packages/*/src/**/*.test.ts\"",
     "build:web": "node packages/web/scripts/build.ts",
+    "build:packages": "node scripts/build-packages.ts",
     "dev:web": "node packages/web/scripts/serve.ts",
     "check": "npm run lint && npm run typecheck && npm test"
   },

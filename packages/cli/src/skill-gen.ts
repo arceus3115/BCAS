@@ -1,0 +1,315 @@
+/**
+ * Zero-drift portable Skill bundle generator (`skills/bcas/SKILL.md` + schema-derived
+ * `references/`), plus `bcas init-agent` multi-agent installer (`skill` | `mcp` | `rules`).
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  A_POS_CL,
+  AGE_MAX,
+  AGE_MIN,
+  DEFAULT_CHAIN_REGISTRY,
+  REALITY_CHECK_SPECS,
+  T_POS_SUVR,
+  WORLD_PARAM_DEFS,
+} from "@bcas/core";
+import { createDefaultStageRegistry } from "@bcas/stages";
+import { CliConfigError, isPlainObject } from "./config.ts";
+
+export interface SkillBundleFiles {
+  readonly "SKILL.md": string;
+  readonly "references/chains-and-hooks.md": string;
+  readonly "references/stages-and-channels.md": string;
+  readonly "references/checks-and-units.md": string;
+}
+
+const RULES_START_MARKER = "<!-- bcas:start -->";
+const RULES_END_MARKER = "<!-- bcas:end -->";
+
+/**
+ * Deterministically generate the complete portable `skills/bcas/` documentation bundle
+ * directly from `@bcas/core` and `@bcas/stages` registries (zero drift by construction).
+ */
+export function generateSkillBundle(): SkillBundleFiles {
+  const orderedChains = DEFAULT_CHAIN_REGISTRY.getOrdered();
+  const stageReg = createDefaultStageRegistry();
+  const orderedStages = stageReg.topologicalOrder();
+  const groups = [...new Set(WORLD_PARAM_DEFS.map((d) => d.group))];
+
+  const skillMd = [
+    "---",
+    "name: bcas",
+    "description: Build, verify, and mockup brain & cognitive aging hypotheses on BCAS using low-token schema inspection, deterministic plugins, and empirical reality checks.",
+    "---",
+    "",
+    "# BCAS Science Mockup Skill",
+    "",
+    "You are extending **BCAS** — a deterministic microsimulation toolkit for brain and cognitive aging research.",
+    "",
+    "## Mandatory Low-Token Workflow (5-Stage Cycle)",
+    '1. **SPEC**: Before writing code for a new feature, create a brief via `bcas spec <slug> --type <chain|stage|check> --hypothesis "..."` (or read the user\'s spec).',
+    "2. **INSPECT CONTRACTS (Do NOT read large core source files)**:",
+    "   - `bcas inspect chains` / `bcas inspect stages` / `bcas inspect checks`",
+    `   - \`bcas inspect params <group>\` (groups: \`${groups.join(", ")}\`)`,
+    "   - `bcas inspect units` & `bcas inspect impact <id>`",
+    "3. **SCAFFOLD**: Generate typed boilerplate instead of writing plumbing by hand:",
+    "   - `bcas scaffold chain <id>` (biological hooks in `chains/`)",
+    "   - `bcas scaffold stage <id> [--wrap <stageId>]` (analyses/wrappers in `stages/`)",
+    "   - `bcas scaffold check <id>` (empirical checks in `checks/`)",
+    "4. **VERIFY (Two-Speed Gate)**:",
+    "   - Iterate fast: `bcas check --fast` (`N=10,000`, <1s, checks Snapshot-Replay Parity).",
+    "   - **Tail-Noise Rule**: Treat `N=10,000` as draft/directionality only (watch `Low-denominator tail-noise warning`). Never save a verified run on `--fast` without `--draft`.",
+    '   - Final verification: `bcas check --save <slug> --hypothesis "..."` (`N=120,000`) + `bcas mockup <slug>`.',
+    "5. **RECORD PUZZLES HONESTLY**:",
+    "   - If a new mechanism or check conflicts with existing checks, **do NOT fudge parameters** to force passes.",
+    '   - Run `bcas check --sensitivity <checkId>` or `--sweep <param=min:max>` and record the conflict with `bcas promote-insight <slug> --title "..." --puzzle`.',
+    "",
+    "## Non-Negotiable Scientific Rules",
+    "- **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.",
+    '- **Grounding Required**: Every custom parameter, `extraChannel`, and reality check must declare `basis: "empirical" | "assumption" | "exploratory"`, `unit`, and `citation` (when empirical).',
+    '- **PRNG Isolation**: Always draw plugin randomness via `ctx.streamId("var")` / `state.streamId("var")` (`streamIdFor`) so unrelated counterfactual draws stay bit-identical.',
+    "",
+    "## Reference Guides (Read Only When Authoring That Extension Type)",
+    "- Biological hooks & causal DAG: `references/chains-and-hooks.md`",
+    "- Pipeline stages, `wrapStage`, & `extraChannels`: `references/stages-and-channels.md`",
+    "- Empirical checks & canonical units: `references/checks-and-units.md`",
+    "",
+  ].join("\n");
+
+  const chainsDoc = [
+    "# Causal Chains & Runtime Hook Contract",
+    "",
+    `Registered built-in chains (${orderedChains.length}, topological order):`,
+    ...orderedChains.map(
+      (c) =>
+        `- \`${c.id}\` (${c.label}) — dependsOn: [${c.dependsOn.join(", ") || "none"}], params: ${c.paramsSchema.length}`,
+    ),
+    "",
+    "## Authoring a Custom Chain (`chains/<id>.ts`)",
+    "Use `defineCausalChain` from `@bcas/core`:",
+    '- `paramsSchema`: array of `ParamDef` with mandatory `basis` (`"empirical" | "assumption" | "exploratory"`) and `citation` (when `empirical`).',
+    '- `extraChannels`: optional `ExtraChannelSpec[]` (`tier: "baseline" | "annual"`, `unit`, `basis`).',
+    '- `hooks.initPerson(ctx)`: runs once per life `0..N-1`. Write baseline channels to `ctx.store.extraChannels[id][ctx.personId]`. Use `ctx.streamId("var")` for PRNG draws.',
+    "- `hooks.stepYear(state, delta)`: runs at adult ages `40..maxAge` inside BOTH `runWorld()` and `evaluateLife()`/`replayCohortSlots()`. Add to `delta.dMem`, `delta.dSpd`, `delta.dExe`, `delta.dMot`, `delta.dSem`, `delta.dHippPct`, `delta.dCtxPct`, `delta.dWbPct`, `delta.dWmhMl`, `delta.dAmyloidCl`, `delta.dTauSuvr`, `delta.mortalityHrMult`, or call `delta.setExtraChannel(id, val)`.",
+    "",
+    "## Snapshot-Replay Parity Invariant",
+    "Never hold hidden mutable closures between years inside `stepYear` unless strictly derived from `state` and `extraChannels`—`bcas check` enforces bit-identical `runWorld()` snapshot vs. `evaluateLife()` replay.",
+    "",
+  ].join("\n");
+
+  const stagesDoc = [
+    "# Pipeline Stages, Wrappers & Extra Channels",
+    "",
+    `Canonical stages (${orderedStages.length}, topological order):`,
+    ...orderedStages.map(
+      (s) => `- \`${s.id}\` (${s.label}) — dependsOn: [${s.dependsOn.join(", ") || "none"}]`,
+    ),
+    "",
+    "## Two Ways to Extend Stages (`stages/<id>.ts`)",
+    "1. **Leaf / Imagine Stage**: `defineImagineStage({ id, label, dependsOn, defaultConfig, paramsSchema, execute })`.",
+    '   - Reads upstream results via `ctx.getData<WorldStageOutput>("world")`, `selection`, `measurement`, `analysis`, etc.',
+    '2. **Wrap an Upstream Stage**: `defineStageWrapper({ stageId: "measurement", id: "...", execute(ctx, cfg, next) { ... } })`.',
+    "   - Preserves upstream stage ID & output contract so all downstream stages (`analysis`, `followup`, `intervention`, `export`) inherit your behavior automatically.",
+    "",
+    "## Open `extraChannels` Flow",
+    "- Any channel declared on a `CausalChainPlugin` is automatically allocated in `PopulationStore`/`StudyYearSnapshot`, included in `AnalysisStageOutput.extraChannelSummaries`, and exported in `studyyear.csv`, `visits.csv`, and `dictionary.csv`.",
+    "",
+  ].join("\n");
+
+  const checksDoc = [
+    "# Empirical Reality Checks & Canonical Units",
+    "",
+    `Core Reality Checks (${REALITY_CHECK_SPECS.length}):`,
+    ...REALITY_CHECK_SPECS.map(
+      (c) =>
+        `- \`${c.id}\`: ${c.label} | target \`${c.target}\` | ref ${c.reference} (${c.unit})${c.knownPuzzle ? " **[Known Puzzle]**" : ""} — ${c.source}`,
+    ),
+    "",
+    "## Authoring a Custom Check (`checks/<id>.ts`)",
+    "Use `defineRealityCheck({ id, label, cohort, target, min, max, reference, unit, source, basis, evaluate })`.",
+    "Always evaluate `bcas check` across ALL checks together (core + lab) and inspect cross-check trade-offs via `bcas check --sensitivity <checkId>`.",
+    "",
+    "## Canonical Internal Scales",
+    `- Ages simulated: \`${AGE_MIN}..${AGE_MAX}\` (adult life-course chains start at 40, amyloid at 50).`,
+    `- Amyloid PET: Centiloid (CL); positivity \`>= ${A_POS_CL} CL\`; load \`= max(0, (CL - 12) / 88)\`.`,
+    `- Tau PET: temporal ROI SUVR; positivity \`>= ${T_POS_SUVR} SUVR\`.`,
+    "- Cognition (`mem`, `sem`, `spd`, `exe`, `mot`): SD units anchored to dementia-free ages 50–65.",
+    "- Clinical scales: `mmse` integer `[0..30]`, `cdrSb` half-point steps `[0..18]` (`0` CU, `0.5..2.5` MCI, `>= 3.0` Dementia).",
+    "",
+  ].join("\n");
+
+  return {
+    "SKILL.md": skillMd,
+    "references/chains-and-hooks.md": chainsDoc,
+    "references/stages-and-channels.md": stagesDoc,
+    "references/checks-and-units.md": checksDoc,
+  };
+}
+
+export function writeSkillBundleToDir(outDir: string): readonly string[] {
+  const bundle = generateSkillBundle();
+  const resolvedOut = resolve(outDir);
+  const written: string[] = [];
+  for (const [relPath, content] of Object.entries(bundle)) {
+    const abs = join(resolvedOut, relPath);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content, "utf8");
+    written.push(abs);
+  }
+  return written;
+}
+
+export function resolveRepoSkillSourceDir(): string | null {
+  const candidates = [
+    fileURLToPath(new URL("./skills/bcas", import.meta.url)),
+    fileURLToPath(new URL("../skills/bcas", import.meta.url)),
+    fileURLToPath(new URL("../../skills/bcas", import.meta.url)),
+    fileURLToPath(new URL("../../../skills/bcas", import.meta.url)),
+  ];
+  for (const c of candidates) {
+    if (existsSync(join(c, "SKILL.md"))) return c;
+  }
+  return null;
+}
+
+export interface GenerateSkillDocsOutput {
+  readonly ok: boolean;
+  readonly outDir: string;
+  readonly files: readonly string[];
+}
+
+export function runGenerateSkillDocsCommand(outDir?: string): {
+  readonly exitCode: number;
+  readonly text: string;
+  readonly data: GenerateSkillDocsOutput;
+} {
+  const targetDir = outDir
+    ? resolve(outDir)
+    : resolve(fileURLToPath(new URL("../../../skills/bcas", import.meta.url)));
+  const files = writeSkillBundleToDir(targetDir);
+  return {
+    exitCode: 0,
+    text: `Generated BCAS skill bundle (${files.length} files) in ${targetDir}\n`,
+    data: { ok: true, outDir: targetDir, files },
+  };
+}
+
+export type InitAgentTarget = "skill" | "mcp" | "rules" | "all";
+
+export interface InitAgentOutput {
+  readonly ok: boolean;
+  readonly dir: string;
+  readonly target: InitAgentTarget;
+  readonly updatedFiles: readonly string[];
+}
+
+export function runInitAgentCommand(options: {
+  readonly target?: string | undefined;
+  readonly dir?: string | undefined;
+  readonly workspaceDir?: string | undefined;
+}): { readonly exitCode: number; readonly text: string; readonly data: InitAgentOutput } {
+  const targetRaw = (options.target ?? "skill").trim().toLowerCase();
+  if (
+    targetRaw !== "skill" &&
+    targetRaw !== "mcp" &&
+    targetRaw !== "rules" &&
+    targetRaw !== "all"
+  ) {
+    throw new CliConfigError(
+      `Invalid --target "${options.target}". Expected "skill", "mcp", "rules", or "all".`,
+      2,
+    );
+  }
+  const target = targetRaw as InitAgentTarget;
+  const dir = resolve(options.dir ?? ".");
+  const updatedFiles: string[] = [];
+
+  if (target === "skill" || target === "all") {
+    const destSkillDir = join(dir, ".agents/skills/bcas");
+    const srcSkillDir = resolveRepoSkillSourceDir();
+    if (srcSkillDir) {
+      const bundle = generateSkillBundle();
+      for (const relPath of Object.keys(bundle)) {
+        const srcFile = join(srcSkillDir, relPath);
+        const destFile = join(destSkillDir, relPath);
+        mkdirSync(dirname(destFile), { recursive: true });
+        writeFileSync(
+          destFile,
+          existsSync(srcFile)
+            ? readFileSync(srcFile, "utf8")
+            : bundle[relPath as keyof SkillBundleFiles],
+          "utf8",
+        );
+        updatedFiles.push(destFile);
+      }
+    } else {
+      updatedFiles.push(...writeSkillBundleToDir(destSkillDir));
+    }
+  }
+
+  if (target === "mcp" || target === "all") {
+    const mcpPath = join(dir, ".mcp.json");
+    let mcpObj: Record<string, unknown> = {};
+    if (existsSync(mcpPath)) {
+      const parsed = JSON.parse(readFileSync(mcpPath, "utf8")) as unknown;
+      if (isPlainObject(parsed)) mcpObj = { ...parsed };
+    }
+    const existingServers = isPlainObject(mcpObj.mcpServers) ? { ...mcpObj.mcpServers } : {};
+    const wsArgs = options.workspaceDir
+      ? ["--workspace", resolve(options.workspaceDir)]
+      : existsSync(join(dir, "bcas.config.json"))
+        ? ["--workspace", dir]
+        : [];
+    existingServers.bcas = {
+      command: "bcas-mcp",
+      args: wsArgs,
+    };
+    mcpObj.mcpServers = existingServers;
+    mkdirSync(dirname(mcpPath), { recursive: true });
+    writeFileSync(mcpPath, `${JSON.stringify(mcpObj, null, 2)}\n`, "utf8");
+    updatedFiles.push(mcpPath);
+  }
+
+  if (target === "rules" || target === "all") {
+    const agentsPath = join(dir, "AGENTS.md");
+    const block = [
+      RULES_START_MARKER,
+      "## BCAS Science Mockup Workflow",
+      '- Start new features with `bcas spec <slug> --type <chain|stage|check> --hypothesis "..."`.',
+      "- Use `bcas inspect <chains|stages|checks|params|store|units|impact>` instead of reading core source files.",
+      "- Scaffold plugins via `bcas scaffold <chain|stage|check> <id>` with explicit `basis` and `citation`.",
+      "- Verify fast with `bcas check --fast` (draft only), and finalize with `bcas check --save <slug>` + `bcas mockup <slug>`.",
+      '- If reality checks conflict, record a Puzzle via `bcas promote-insight <slug> --title "..." --puzzle` instead of tuning parameters arbitrarily.',
+      RULES_END_MARKER,
+    ].join("\n");
+
+    let nextContent = `${block}\n`;
+    if (existsSync(agentsPath)) {
+      const existing = readFileSync(agentsPath, "utf8");
+      const startIdx = existing.indexOf(RULES_START_MARKER);
+      const endIdx = existing.indexOf(RULES_END_MARKER);
+      if (startIdx >= 0 && endIdx > startIdx) {
+        nextContent = `${existing.slice(0, startIdx)}${block}${existing.slice(endIdx + RULES_END_MARKER.length)}`;
+      } else {
+        nextContent = `${existing.trimEnd()}\n\n${block}\n`;
+      }
+    }
+    mkdirSync(dirname(agentsPath), { recursive: true });
+    writeFileSync(agentsPath, nextContent, "utf8");
+    updatedFiles.push(agentsPath);
+  }
+
+  const data: InitAgentOutput = {
+    ok: true,
+    dir,
+    target,
+    updatedFiles,
+  };
+  return {
+    exitCode: 0,
+    text: `Configured BCAS agent target "${target}" in ${dir}:\n${updatedFiles.map((f) => `  - ${f}`).join("\n")}\n`,
+    data,
+  };
+}
