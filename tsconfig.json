@@ -23,6 +23,7 @@
     "node_modules",
     "dist",
     "packages/web/src/app.ts",
+    "packages/web/src/app-notes.ts",
     "packages/web/src/charts-canvas.ts",
     "packages/web/src/charts-interactive.ts",
     "packages/web/src/worker.ts"
