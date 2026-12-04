@@ -575,19 +575,43 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       );
       assert.equal(adxMut.isError, false);
 
-      // 7) Tool 6: get_equations (default + patched)
+      // 7) Tool 6: get_equations (default, compact, filtered, + patched)
       const eqBase = extractToolPayload(
         await client.request(14, "tools/call", { name: "get_equations", arguments: {} }),
       );
       assert.equal(eqBase.isError, false);
       assert.ok(
-        eqBase.text.length < 6_000,
-        `get_equations too verbose: ${eqBase.text.length} chars`,
+        eqBase.text.length < 10_000,
+        `get_equations full payload too verbose: ${eqBase.text.length} chars`,
       );
       assert.ok((eqBase.payload.activeChains as readonly string[]).includes("ad_cascade_basic"));
       assert.ok(
         (eqBase.payload.inactiveChains as readonly string[]).includes("ad_cascade_expanded"),
       );
+
+      const eqCompact = extractToolPayload(
+        await client.request(1401, "tools/call", {
+          name: "get_equations",
+          arguments: { detail: "compact" },
+        }),
+      );
+      assert.equal(eqCompact.isError, false);
+      assert.ok(
+        eqCompact.text.length < 4_500,
+        `get_equations compact payload too verbose: ${eqCompact.text.length} chars`,
+      );
+
+      const eqFiltered = extractToolPayload(
+        await client.request(1402, "tools/call", {
+          name: "get_equations",
+          arguments: { detail: "compact", chains_filter: ["cardiovascular"] },
+        }),
+      );
+      assert.equal(eqFiltered.isError, false);
+      assert.deepEqual(Object.keys(eqFiltered.payload.chains as Record<string, unknown>), [
+        "cardiovascular",
+      ]);
+      assert.ok(eqFiltered.text.length < 1_500);
 
       const eqPatched = extractToolPayload(
         await client.request(15, "tools/call", {

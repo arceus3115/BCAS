@@ -149,6 +149,16 @@ describe("@bcas/cli (`bcas`) workspace, inspect, scaffold, check, sweep, and sen
     };
     assert.ok(impactData.data.stageDownstream.includes("analysis"));
 
+    const impactGroup = runBcas(["inspect", "impact", "child", "--workspace", labDir, "--json"]);
+    assert.equal(impactGroup.status, 0, impactGroup.stderr);
+    const groupData = JSON.parse(impactGroup.stdout) as {
+      data: { kind: string; phase: string; params: string[]; stageDownstream: string[] };
+    };
+    assert.equal(groupData.data.kind, "param_group");
+    assert.equal(groupData.data.phase, "baseline");
+    assert.ok(groupData.data.params.includes("chSesHR"));
+    assert.ok(groupData.data.stageDownstream.includes("world"));
+
     // Verify inspect sees our custom plugins
     const chainsInsp = runBcas(["inspect", "chains", "--workspace", labDir]);
     assert.equal(chainsInsp.status, 0);
