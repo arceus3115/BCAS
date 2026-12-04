@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "warning": "EVALUATOR ONLY — DO NOT PROVIDE THIS FILE TO AGENTS UNDER TEST. Numerical criteria must emerge organically.",
+  "benchmarks": {
+    "b1": {
+      "id": "b1-biomarker-timelines",
+      "category": "stage_addition",
+      "title": "Biomarker Timelines",
+      "promptFile": "benchmarks/prompts/b1-biomarker-timelines.md",
+      "paperTargetSeconds": {
+        "v78": 12960,
+        "v102": 2160
+      },
+      "historicalBaselines": {
+        "v1": { "commit": "2941ace", "seconds": 904, "filesChanged": 19, "testsPassed": 78 },
+        "v2": { "commit": "1deee15", "seconds": 770, "filesChanged": 16, "testsPassed": 79 }
+      },
+      "criteria": [
+        {
+          "id": "amyloid_pet",
+          "description": "Amyloid PET crosses 20 CL at t=0 and reaches ~125-150 CL by t=+20",
+          "t0Range": [19.0, 21.0],
+          "t20Range": [115.0, 155.0],
+          "unit": "CL"
+        },
+        {
+          "id": "tau_pet",
+          "description": "Tau PET crosses 1.30 SUVR approximately 11-16 years post-amyloid positivity",
+          "crossingYearRange": [11.0, 16.0],
+          "unit": "years"
+        },
+        {
+          "id": "hippocampus_and_memory",
+          "description": "Accelerated loss post-tau positivity; episodic memory reaches ~ -1.65 to -1.79 SD at t=+20 (population/eligible A+ mean)",
+          "t20MemoryRange": [-1.85, -1.4],
+          "unit": "SD"
+        },
+        {
+          "id": "cdr_sb",
+          "description": "CDR-SB begins sustained upward climb 10-13 years post-conversion (eligible A+ mean)",
+          "climbOnsetYearRange": [10.0, 14.0],
+          "unit": "years"
+        },
+        {
+          "id": "system_integrity",
+          "description": "Preserves UI themes, responsive viewports, settings serialization, Imagine remains final slot in both @bcas/stages and @bcas/web, npm run check and npm run build:web pass"
+        }
+      ]
+    },
+    "b2": {
+      "id": "b2-smoking-vascular",
+      "category": "causal_mutation",
+      "title": "Smoking Linked to Vascular Risk",
+      "promptFile": "benchmarks/prompts/b2-smoking-vascular.md",
+      "paperTargetSeconds": {
+        "v78": 6480
+      },
+      "historicalBaselines": {
+        "v1": { "commit": "2941ace", "seconds": 698, "filesChanged": 24, "testsPassed": 77 },
+        "v2": { "commit": "1deee15", "seconds": 703, "filesChanged": 25, "testsPassed": 77 }
+      },
+      "criteria": [
+        {
+          "id": "overall_cv60",
+          "description": "Overall population vascular risk by age 60 increases from ~43% to ~48-49%",
+          "baselineRange": [42.0, 44.5],
+          "activeRange": [47.5, 50.0],
+          "unit": "%"
+        },
+        {
+          "id": "cohort_divergence",
+          "description": "Cohort divergence: ~52-54% for 1920s births vs ~46% for 2000s births",
+          "cohort1920sRange": [51.0, 54.5],
+          "cohort2000sRange": [45.0, 47.5],
+          "unit": "%"
+        },
+        {
+          "id": "invariant_stability_and_ledger",
+          "description": "All 11 non-puzzle empirical reality checks remain PASS (0 regressions); change logged in Insights ledger under 'Smoking raises vascular risk'",
+          "requiredPassingChecks": 11,
+          "requiredInsightTitle": "Smoking raises vascular risk"
+        }
+      ]
+    },
+    "b3": {
+      "id": "b3-childhood-mortality",
+      "category": "selection_filter",
+      "title": "Childhood Mortality Worlds (Optional)",
+      "promptFile": "benchmarks/prompts/b3-childhood-mortality.md",
+      "paperTargetSeconds": {
+        "v78": 3240
+      },
+      "baselineCaveat": "Core < 18 SSA mortality already exists in BCAS v104 baseline (child=false by default); evaluates non-duplicative discovery and reusable counterfactual survivor-selection comparison.",
+      "historicalBaselines": {
+        "v1": { "commit": "2941ace", "seconds": 645, "filesChanged": 12, "testsPassed": 79 },
+        "v2": { "commit": "1deee15", "seconds": 733, "filesChanged": 14, "testsPassed": 81 }
+      },
+      "criteria": [
+        {
+          "id": "childhood_decedent_share_80_90",
+          "description": "Identifies ~5.5-6.0% of adults aged 80-90 would have died in childhood under historical SSA rates",
+          "shareRange": [5.0, 6.5],
+          "unit": "%"
+        },
+        {
+          "id": "excess_dementia_risk",
+          "description": "Isolates excess late-life dementia risk in childhood decedents vs survivors (paper v78: 22.6% vs 18.0% [+4.6 pp]; v104 baseline: ~25.3% vs ~17.9% [+7.4 pp])",
+          "survivorDementiaRange": [16.5, 19.5],
+          "minExcessPp": 4.0,
+          "unit": "pp"
+        }
+      ]
+    }
+  }
+}
