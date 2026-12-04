@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { InsightsDocument } from "@bcas/core";
+import { type InsightsDocument, RAW_V104_INSIGHTS } from "@bcas/core";
 import type { CheckCommandOutput } from "./check.ts";
 import type { CompareCommandOutput, LedgerRunSummary, PromoteInsightOutput } from "./ledger.ts";
 import type { MockupCommandOutput } from "./mockup.ts";
@@ -122,7 +122,7 @@ describe("@bcas/cli Lab Ledger, Provenance, Compare, Insights, and Science Mocku
     assert.equal(promOut.isPuzzle, true);
     assert.ok(promOut.title.startsWith("[PUZZLE] "));
     const insightsDoc = JSON.parse(readFileSync(promOut.insightsPath, "utf8")) as InsightsDocument;
-    assert.equal(insightsDoc.entries.length, 12);
+    assert.equal(insightsDoc.entries.length, RAW_V104_INSIGHTS.entries.length + 1);
 
     // 5. Render static HTML/SVG Science Mockup
     const mockRes = runBcas(["mockup", "air-exposure-v1", "--workspace", labDir, "--json"]);

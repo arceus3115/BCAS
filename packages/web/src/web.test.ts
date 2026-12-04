@@ -8,6 +8,7 @@ import {
   createDefaultSettings,
   DROPOUT_PARAM_DEFS,
   MEASUREMENT_PARAM_DEFS,
+  RAW_V104_INSIGHTS,
   type RealityCheckScorecard,
   SELECTION_STRATEGY_SCHEMAS,
   WORLD_PARAM_DEFS,
@@ -148,7 +149,7 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       readFileSync(join(REPO_ROOT, "configs", "insights.json"), "utf8"),
     );
     const insights = normalizeInsightsDocument(insightsRaw);
-    assert.equal(insights.entries.length, 11);
+    assert.equal(insights.entries.length, RAW_V104_INSIGHTS.entries.length);
     assert.ok((insights.entries[0]?.paragraphs.length ?? 0) >= 1);
   });
 

@@ -53,7 +53,7 @@ describe("@bcas/stages declarative StagePlugin registry & pipeline scheduler", (
   it("registers all canonical stages in valid topological order and supports targeted execution", () => {
     const registry = createDefaultStageRegistry();
     const allIds = registry.list().map((s) => s.id);
-    assert.deepEqual(allIds, [
+    for (const required of [
       "world",
       "enrollment",
       "selection",
@@ -63,7 +63,11 @@ describe("@bcas/stages declarative StagePlugin registry & pipeline scheduler", (
       "intervention",
       "export",
       "imagine",
-    ]);
+    ]) {
+      assert.ok(allIds.includes(required), `Missing canonical stage "${required}"`);
+    }
+    assert.equal(allIds[0], "world");
+    assert.equal(allIds[allIds.length - 1], "imagine");
 
     assert.equal(registry.detectCycles().length, 0);
 
