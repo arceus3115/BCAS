@@ -12,6 +12,7 @@ import {
   evaluateCohort,
   evaluateLife,
   evaluateRealityChecks,
+  interpolateCohortCurve,
   LAB_STREAM_NAMESPACE_BIT,
   normal01,
   replayCohortSlots,
@@ -317,5 +318,187 @@ describe("@bcas/core extensible causal hooks, extraChannels, and pluggable reali
     const addedItem = diff.items.find((item) => item.id === "smoking_mean_check");
     assert.ok(addedItem);
     assert.equal(addedItem.transition, "added_pass");
+  });
+
+  it("modulates built-in onset hazards via modifyOnsetHazards with exact scaling, stream isolation, and replay parity", () => {
+    const smokingOnsetChain = defineCausalChain({
+      id: "smoking_onset_plugin",
+      label: "Cohort Smoking -> Vascular Risk Onset",
+      dependsOn: ["cardiovascular"],
+      paramsSchema: [
+        {
+          key: "enabled",
+          label: "Enable smoking onset hazard multiplier",
+          type: "boolean",
+          group: "smoking_onset_plugin",
+          default: true,
+          basis: "assumption",
+          description: "Toggle cohort smoking multiplier on vascular risk onset hazard.",
+        },
+        {
+          key: "hrBase",
+          label: "Hazard multiplier base per unit exposure",
+          type: "number",
+          group: "smoking_onset_plugin",
+          default: 2,
+          min: 1,
+          max: 5,
+          unit: "x",
+          basis: "assumption",
+          description: "Base for 2^(exposure) vascular hazard multiplier.",
+        },
+      ],
+      extraChannels: [
+        {
+          id: "earlySmokeExp",
+          label: "Early-adulthood smoking exposure (18-40)",
+          unit: "proportion",
+          tier: "baseline",
+          basis: "empirical",
+          citation: "Historical US cohort smoking curves",
+          description: "Mean cohort smoking prevalence during ages 18-40 on [0, 1].",
+        },
+      ],
+      hooks: {
+        modifyOnsetHazards(ctx, mults) {
+          if (ctx.extParams.enabled === false) return;
+          const sex = ctx.female ? "women" : "men";
+          let sum = 0;
+          for (let age = 18; age <= 40; age++) {
+            sum += interpolateCohortCurve(ctx.config.cohort, "smoking", ctx.birthYear + age, sex);
+          }
+          const exp = sum / 23 / 100;
+          const buf = ctx.store.extraChannels.earlySmokeExp;
+          if (buf) buf[ctx.personId] = exp;
+          const base = Number(ctx.extParams.hrBase ?? 2);
+          mults.cvRiskHrMult *= base ** exp;
+        },
+      },
+      describeEquations: () => ["cvRiskHazard *= hrBase^(meanSmoking18to40)"],
+    });
+
+    const cfgBase = createDefaultWorldConfig();
+    cfgBase.p.N = 10_000;
+    const baseWorld = runWorld(cfgBase);
+
+    const reg = createDefaultChainRegistry().register(smokingOnsetChain);
+    const cfgSmoke = createDefaultWorldConfig();
+    cfgSmoke.p.N = 10_000;
+    const smokeWorld = runWorld(cfgSmoke, cfgSmoke.cohort, cfgSmoke.mortality, {
+      chainRegistry: reg,
+    });
+
+    // Unrelated onset ages and core traits remain bit-identical (zero PRNG stream bleed)
+    assert.deepEqual(smokeWorld.population.amyloidOnsetAge, baseWorld.population.amyloidOnsetAge);
+    assert.deepEqual(smokeWorld.population.lateOnsetAge, baseWorld.population.lateOnsetAge);
+    assert.deepEqual(smokeWorld.population.childhoodAbility, baseWorld.population.childhoodAbility);
+
+    // Exact closed-form per-person cvRiskOnsetAge scaling: (msOn - 25) scales by 1 / 2^(exp)
+    let checked = 0;
+    let baseCv60 = 0;
+    let smokeCv60 = 0;
+    let alive60 = 0;
+    let c20BaseCv = 0;
+    let c20Cv = 0;
+    let c20N = 0;
+    let c00BaseCv = 0;
+    let c00Cv = 0;
+    let c00N = 0;
+    for (let i = 0; i < baseWorld.count; i++) {
+      const exp = smokeWorld.population.extraChannels.earlySmokeExp?.[i] ?? 0;
+      const bOn = baseWorld.population.cvRiskOnsetAge[i] ?? Number.NaN;
+      const sOn = smokeWorld.population.cvRiskOnsetAge[i] ?? Number.NaN;
+      if (Number.isFinite(bOn) && Number.isFinite(sOn) && checked < 50) {
+        const expected = 25 + (bOn - 25) / 2 ** exp;
+        assert.ok(Math.abs(sOn - expected) < 1e-4, `Person ${i}: ${sOn} vs ${expected}`);
+        checked++;
+      }
+      if ((baseWorld.population.deathAge[i] ?? 0) > 60) {
+        alive60++;
+        if (bOn <= 60) baseCv60++;
+      }
+      if ((smokeWorld.population.deathAge[i] ?? 0) > 60) {
+        const hasCv = sOn <= 60;
+        const hadBaseCv = bOn <= 60;
+        if (hasCv) smokeCv60++;
+        const by = smokeWorld.population.birthYear[i] ?? 0;
+        if (by >= 1926 && by <= 1940) {
+          c20N++;
+          if (hadBaseCv) c20BaseCv++;
+          if (hasCv) c20Cv++;
+        } else if (by >= 1995 && by <= 2008) {
+          c00N++;
+          if (hadBaseCv) c00BaseCv++;
+          if (hasCv) c00Cv++;
+        }
+      }
+    }
+    assert.equal(checked, 50);
+    // Overall age-60 vascular risk rises ~4-6 pp and early high-smoking cohorts rise much more than recent cohorts
+    const baseRate = baseCv60 / alive60;
+    const smokeRate = smokeCv60 / alive60;
+    const earlyShift = (c20Cv - c20BaseCv) / c20N;
+    const recentShift = (c00Cv - c00BaseCv) / c00N;
+    assert.ok(
+      smokeRate - baseRate > 0.03,
+      `Expected CV risk increase, got ${baseRate} -> ${smokeRate}`,
+    );
+    assert.ok(
+      earlyShift > recentShift + 0.04,
+      `Expected larger smoking CV shift in 1926-1940 (+${(earlyShift * 100).toFixed(2)}pp) than 1995-2008 (+${(recentShift * 100).toFixed(2)}pp)`,
+    );
+    assert.ok(
+      c20Cv / c20N > c00Cv / c00N + 0.02,
+      `Expected 1926-1940 cohort (${c20Cv}/${c20N}) > 1995-2008 cohort (${c00Cv}/${c00N}) CV risk`,
+    );
+
+    // Snapshot-Replay Parity holds bit-for-bit
+    let verified = 0;
+    for (let i = 0; i < smokeWorld.count && verified < 10; i++) {
+      if (
+        smokeWorld.snapshot.aliveAtStudyYear[i] === 1 &&
+        (smokeWorld.snapshot.ageAtStudyYear[i] ?? 0) >= 55
+      ) {
+        const age = smokeWorld.snapshot.ageAtStudyYear[i] ?? 55;
+        const life = evaluateLife(smokeWorld, i, [age]);
+        assert.equal(life.wmhMl[0], smokeWorld.snapshot.wmhMl[i]);
+        assert.equal(life.episodic[0], smokeWorld.snapshot.episodic[i]);
+        assert.equal(
+          life.extraChannels.earlySmokeExp?.[0],
+          smokeWorld.snapshot.extraChannels.earlySmokeExp?.[i],
+        );
+        verified++;
+      }
+    }
+    assert.equal(verified, 10);
+
+    // Zero hazard multipliers cleanly suppress amyloid/LATE/WMH onsets
+    const zeroOnsetChain = defineCausalChain({
+      id: "suppress_onsets",
+      label: "Suppress Amyloid, LATE, and WMH",
+      dependsOn: [],
+      paramsSchema: [],
+      hooks: {
+        modifyOnsetHazards(_ctx, mults) {
+          mults.amyloidHrMult = 0;
+          mults.lateHrMult = 0;
+          mults.wmhHrMult = 0;
+        },
+      },
+      describeEquations: () => ["amyloid/late/wmh onset multipliers = 0"],
+    });
+    const zeroReg = createDefaultChainRegistry().register(zeroOnsetChain);
+    const cfgSmall = createDefaultWorldConfig();
+    cfgSmall.p.N = 500;
+    const zeroWorld = runWorld(cfgSmall, cfgSmall.cohort, cfgSmall.mortality, {
+      chainRegistry: zeroReg,
+    });
+    for (let i = 0; i < zeroWorld.count; i++) {
+      if (zeroWorld.population.rareVariant[i] === 0) {
+        assert.equal(Number.isNaN(zeroWorld.population.amyloidOnsetAge[i]), true);
+      }
+      assert.equal(Number.isNaN(zeroWorld.population.lateOnsetAge[i]), true);
+      assert.equal(Number.isNaN(zeroWorld.population.wmhOnsetAge[i]), true);
+    }
   });
 });

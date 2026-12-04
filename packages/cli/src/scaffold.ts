@@ -116,6 +116,11 @@ export const ${camel}Chain: CausalChainPlugin<WorldParams> = defineCausalChain({
     },
   ],
   hooks: {
+    // Optional pre-onset hook: scale built-in pathway onset hazards before sampling:
+    // modifyOnsetHazards(ctx, mults) {
+    //   if (ctx.extParams.enabled === false) return;
+    //   mults.cvRiskHrMult *= 1.0; // also supports amyloidHrMult, lateHrMult, wmhHrMult
+    // },
     initPerson(ctx) {
       const z = normal01(ctx.seed, ctx.streamId("exposure"), ctx.personId, 0);
       const buf = ctx.store.extraChannels.${camel}_exposure;

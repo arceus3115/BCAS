@@ -39,6 +39,35 @@ export interface ChainBaselineContext {
   streamId(varName: string): number;
 }
 
+export interface ChainOnsetHazardContext {
+  readonly personId: number;
+  readonly seed: number;
+  readonly birthYear: number;
+  readonly female: boolean;
+  readonly ses: number;
+  readonly childhoodAbility: number;
+  readonly educationYears: number;
+  readonly apoeE4: number;
+  readonly apoeE2: number;
+  readonly prs: number;
+  readonly resistance: number;
+  readonly resilience: number;
+  readonly maintenance: number;
+  readonly sleepTrait: number;
+  readonly engagementTrait: number;
+  readonly store: PopulationStore;
+  readonly config: WorldConfig;
+  readonly extParams: CustomChainParamValues;
+  streamId(varName: string): number;
+}
+
+export interface MutableOnsetHazardMultipliers {
+  amyloidHrMult: number;
+  lateHrMult: number;
+  cvRiskHrMult: number;
+  wmhHrMult: number;
+}
+
 export interface ChainAnnualState {
   readonly personId: number;
   readonly age: number;
@@ -78,6 +107,7 @@ export interface MutableChainAnnualDelta {
 }
 
 export interface CausalChainHooks {
+  modifyOnsetHazards?(ctx: ChainOnsetHazardContext, mults: MutableOnsetHazardMultipliers): void;
   initPerson?(ctx: ChainBaselineContext): void;
   stepYear?(state: ChainAnnualState, delta: MutableChainAnnualDelta): void;
 }
@@ -526,7 +556,7 @@ export class ChainRegistry<TParams = WorldParams> {
     return specs;
   }
 
-  /** Return ordered chain plugins that implement runtime hooks (`initPerson` or `stepYear`). */
+  /** Return ordered chain plugins that implement runtime hooks (`modifyOnsetHazards`, `initPerson`, or `stepYear`). */
   getHookedChains(): readonly CausalChainPlugin<TParams>[] {
     return this.getOrdered().filter((p) => p.hooks !== undefined);
   }
