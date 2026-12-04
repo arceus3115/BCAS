@@ -28,7 +28,7 @@ import {
 import { CliConfigError, lintConfigFile, loadValidatedSettings } from "./config.ts";
 import { runInspect } from "./inspect.ts";
 import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
-import { runMockupCommand } from "./mockup.ts";
+import { runMockupCommand, runMockupCompareCommand } from "./mockup.ts";
 import { formatScaffoldText, runScaffold } from "./scaffold.ts";
 import { runGenerateSkillDocsCommand, runInitAgentCommand } from "./skill-gen.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
@@ -599,19 +599,61 @@ export async function runCliAsync(
           strict: true,
           options: {
             out: { type: "string", short: "o" },
+            compare: { type: "boolean" },
+            strata: { type: "string" },
+            falsifiable: { type: "string" },
             workspace: { type: "string", short: "w" },
             json: { type: "boolean" },
             help: { type: "boolean", short: "h" },
           },
         });
-        const runRef = parsed.positionals[0];
-        if (!runRef) {
-          throw new CliConfigError("Usage: bcas mockup <runId-or-slug> [--out <dir>]", 2);
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const strataRaw = parsed.values.strata;
+        if (
+          strataRaw !== undefined &&
+          strataRaw !== "cohorts" &&
+          strataRaw !== "sex" &&
+          strataRaw !== "apoe" &&
+          strataRaw !== "age_bands"
+        ) {
+          throw new CliConfigError(
+            `Invalid --strata "${strataRaw}". Expected one of: cohorts, sex, apoe, age_bands.`,
+            2,
+          );
         }
         const ws = await loadWorkspace(parsed.values.workspace);
+        if (parsed.values.compare) {
+          const [runRefA, runRefB] = parsed.positionals;
+          if (!runRefA || !runRefB) {
+            throw new CliConfigError(
+              "Usage: bcas mockup --compare <runA> <runB> [--strata <cohorts|sex|apoe|age_bands>] [--out <dir>]",
+              2,
+            );
+          }
+          const out = runMockupCompareCommand({
+            runRefA,
+            runRefB,
+            outDir: parsed.values.out,
+            strataPreset: strataRaw as WorldStratumPreset | undefined,
+            workspace: ws,
+          });
+          return emitOutcome(out, Boolean(parsed.values.json), io);
+        }
+        const runRef = parsed.positionals[0];
+        if (!runRef) {
+          throw new CliConfigError(
+            "Usage: bcas mockup <runId-or-slug> [--strata <cohorts|sex|apoe|age_bands>] [--falsifiable <text>] [--out <dir>]",
+            2,
+          );
+        }
         const out = runMockupCommand({
           runRef,
           outDir: parsed.values.out,
+          strataPreset: strataRaw as WorldStratumPreset | undefined,
+          falsifiablePrediction: parsed.values.falsifiable,
           workspace: ws,
         });
         return emitOutcome(out, Boolean(parsed.values.json), io);
