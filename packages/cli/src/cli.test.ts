@@ -26,6 +26,7 @@ import {
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const CLI_ENTRY = resolve(REPO_ROOT, "packages/cli/src/cli.ts");
 const CLI_BIN = resolve(REPO_ROOT, "node_modules/.bin/aging-check");
+const BCAS_BIN = resolve(REPO_ROOT, "node_modules/.bin/bcas");
 const V104_BASELINE = resolve(REPO_ROOT, "configs/v104-baseline.json");
 
 function runCliSubprocess(
@@ -145,6 +146,15 @@ describe("@bcas/cli (`aging-check`) unit & end-to-end suite", () => {
     const binHelp = runCliSubprocess(["--help"], CLI_BIN, false);
     assert.equal(binHelp.status, 0);
     assert.match(binHelp.stdout, /aging-check/);
+
+    assert.equal(existsSync(BCAS_BIN), true, "Expected node_modules/.bin/bcas symlink");
+    const bcasBinHelp = runCliSubprocess(["--help"], BCAS_BIN, false);
+    assert.equal(bcasBinHelp.status, 0);
+    assert.match(bcasBinHelp.stdout, /bcas/);
+
+    const npxHelp = runCliSubprocess(["--no-install", "bcas", "--help"], "npx", false);
+    assert.equal(npxHelp.status, 0, `npx bcas failed: ${npxHelp.stderr}`);
+    assert.match(npxHelp.stdout, /bcas/);
 
     const unknownCmd = runCliSubprocess(["does-not-exist"]);
     assert.equal(unknownCmd.status, 2);
