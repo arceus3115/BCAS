@@ -210,7 +210,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
 
   it("handles JSON-RPC lifecycle, notifications, errors, partial chunks, and multi-message chunks", async () => {
     const server = createBcasMcpServer();
-    assert.equal(server.tools.length, 6);
+    assert.equal(server.tools.length, BCAS_MCP_TOOLS.length);
 
     // Initialize version negotiation
     const initRes = handleJsonRpcMessage(
@@ -356,6 +356,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           "run_intervention_trial",
           "mutate_causal_chain",
           "get_equations",
+          "compare_worlds",
         ],
       );
 
@@ -624,6 +625,28 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       assert.ok(patchedActive.includes("ad_cascade_expanded"));
       assert.ok(!patchedActive.includes("ad_cascade_basic"));
       assert.ok(!patchedActive.includes("late"));
+
+      // 7b) Tool 7: compare_worlds (paired counterfactual across strata)
+      const cmpRes = extractToolPayload(
+        await client.request(1501, "tools/call", {
+          name: "compare_worlds",
+          arguments: {
+            candidate_patch: { child: true },
+            age_min: 80,
+            age_max: 90,
+            strata_preset: "sex",
+            sample_size: 4_000,
+            seed: 7,
+          },
+        }),
+      );
+      assert.equal(cmpRes.isError, false);
+      assert.ok(cmpRes.text.length < 6_000);
+      const cmpOverall = cmpRes.payload.overall as {
+        transitions: { diedInChildhoodInCandidateCount: number };
+      };
+      assert.ok(cmpOverall.transitions.diedInChildhoodInCandidateCount > 0);
+      assert.equal((cmpRes.payload.strata as unknown[]).length, 2);
 
       // 8) Error responses over stdio
       const badMethod = await client.request(16, "unknown/method");

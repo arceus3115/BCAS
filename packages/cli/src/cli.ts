@@ -3,7 +3,13 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { type AnalysisVarId, describeWorldEquations, type PhenotypeId } from "@bcas/core";
+import {
+  type AnalysisVarId,
+  describeWorldEquations,
+  type PhenotypeId,
+  type WorldStratumPreset,
+  type WorldSubgroupFilter,
+} from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
 import { runExecuteSpecCommand, runSpecCommand } from "./agent-cycle.ts";
 import { runCheckCommand } from "./check.ts";
@@ -11,6 +17,7 @@ import {
   type CommandOutcome,
   formatHelpText,
   runBenchCommand,
+  runCompareWorldsCommand,
   runEquationsCommand,
   runEvaluateBiasCommand,
   runExportCommand,
@@ -777,6 +784,107 @@ export async function runCliAsync(
           );
         }
         return runCli(argv, io);
+      }
+
+      case "compare-worlds": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: false,
+          strict: true,
+          options: {
+            config: { type: "string", short: "c" },
+            workspace: { type: "string", short: "w" },
+            "baseline-patch": { type: "string" },
+            "candidate-patch": { type: "string" },
+            N: { type: "string" },
+            seed: { type: "string" },
+            "age-min": { type: "string" },
+            "age-max": { type: "string" },
+            "birth-min": { type: "string" },
+            "birth-max": { type: "string" },
+            sex: { type: "string" },
+            "all-lives": { type: "boolean" },
+            strata: { type: "string" },
+            "no-checks": { type: "boolean" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const rawCand = parsed.values["candidate-patch"];
+        if (!rawCand) {
+          throw new CliConfigError("compare-worlds requires --candidate-patch <json>.", 2);
+        }
+        const parsePatchJson = (raw: string, flag: string): Record<string, unknown> => {
+          let parsedObj: unknown;
+          try {
+            parsedObj = JSON.parse(raw);
+          } catch (err) {
+            throw new CliConfigError(
+              `Invalid JSON for ${flag}: ${err instanceof Error ? err.message : String(err)}`,
+              2,
+            );
+          }
+          if (typeof parsedObj !== "object" || parsedObj === null || Array.isArray(parsedObj)) {
+            throw new CliConfigError(`${flag} must be a JSON object.`, 2);
+          }
+          return parsedObj as Record<string, unknown>;
+        };
+        const candidatePatch = parsePatchJson(rawCand, "--candidate-patch");
+        const baselinePatch = parsed.values["baseline-patch"]
+          ? parsePatchJson(parsed.values["baseline-patch"], "--baseline-patch")
+          : undefined;
+
+        const sexRaw = parsed.values.sex;
+        if (sexRaw !== undefined && sexRaw !== "women" && sexRaw !== "men") {
+          throw new CliConfigError(`Invalid --sex "${sexRaw}". Expected "women" or "men".`, 2);
+        }
+        const strataRaw = parsed.values.strata;
+        if (
+          strataRaw !== undefined &&
+          strataRaw !== "cohorts" &&
+          strataRaw !== "sex" &&
+          strataRaw !== "apoe" &&
+          strataRaw !== "age_bands"
+        ) {
+          throw new CliConfigError(
+            `Invalid --strata "${strataRaw}". Expected one of: cohorts, sex, apoe, age_bands.`,
+            2,
+          );
+        }
+
+        const ageMin = parseStrictNumberFlag("--age-min", parsed.values["age-min"]);
+        const ageMax = parseStrictNumberFlag("--age-max", parsed.values["age-max"]);
+        const birthYearMin = parseStrictIntFlag("--birth-min", parsed.values["birth-min"]);
+        const birthYearMax = parseStrictIntFlag("--birth-max", parsed.values["birth-max"]);
+        const subgroup: WorldSubgroupFilter = {
+          ...(ageMin !== undefined ? { ageMin } : {}),
+          ...(ageMax !== undefined ? { ageMax } : {}),
+          ...(birthYearMin !== undefined ? { birthYearMin } : {}),
+          ...(birthYearMax !== undefined ? { birthYearMax } : {}),
+          ...(sexRaw !== undefined ? { sex: sexRaw } : {}),
+          ...(parsed.values["all-lives"] ? { aliveOnly: false } : {}),
+        };
+
+        const ws = parsed.values.workspace
+          ? await loadWorkspace(parsed.values.workspace)
+          : undefined;
+        const outcome = runCompareWorldsCommand({
+          configPath: parsed.values.config,
+          baselinePatch,
+          candidatePatch,
+          populationN: parseStrictIntFlag("--N", parsed.values.N),
+          seed: parseStrictIntFlag("--seed", parsed.values.seed),
+          subgroup,
+          strataPreset: strataRaw as WorldStratumPreset | undefined,
+          includeScorecard: !parsed.values["no-checks"],
+          chainRegistry: ws?.chainRegistry,
+          realityCheckRegistry: ws?.realityCheckRegistry,
+        });
+        return emitOutcome(outcome, Boolean(parsed.values.json), io);
       }
 
       default:

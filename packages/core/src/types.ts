@@ -494,6 +494,8 @@ export interface SettingsDocument {
   about?: string;
   world: WorldConfig;
   view?: Record<string, unknown>;
+  /** Optional extensible stage configuration bucket keyed by `StagePlugin.id`. */
+  stages?: Record<string, Record<string, unknown>>;
   enroll: EnrollmentConfig;
   select: SelectionConfig;
   measure: MeasurementStageConfig;

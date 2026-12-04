@@ -5426,6 +5426,17 @@ export function migrateSettings(raw: unknown): SettingsMigrationResult {
   if (typeof raw.saved === "string") settings.saved = raw.saved;
   if (typeof raw.about === "string") settings.about = raw.about;
   if (isPlainObject(raw.view)) settings.view = structuredClone(raw.view);
+  if (isPlainObject(raw.stages)) {
+    const cleanStages: Record<string, Record<string, unknown>> = {};
+    for (const [stageId, stageCfg] of Object.entries(raw.stages)) {
+      if (isPlainObject(stageCfg)) {
+        cleanStages[stageId] = structuredClone(stageCfg);
+      }
+    }
+    if (Object.keys(cleanStages).length > 0) {
+      settings.stages = cleanStages;
+    }
+  }
 
   return { settings, notes, sourceVersion };
 }
@@ -5505,6 +5516,9 @@ export function serializeSettingsJson(
   }
   if (settings.about !== undefined) out.about = settings.about;
   if (settings.view !== undefined) out.view = structuredClone(settings.view);
+  if (settings.stages !== undefined && Object.keys(settings.stages).length > 0) {
+    out.stages = structuredClone(settings.stages);
+  }
 
   return JSON.stringify(out, null, options?.pretty === false ? undefined : 2);
 }

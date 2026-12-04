@@ -88,6 +88,8 @@ export interface InterventionModifier {
 }
 
 export interface RunWorldOptions {
+  readonly cohort?: CohortCurves;
+  readonly mortality?: MortalityTable;
   readonly precomputed?: WorldDerivatives;
   readonly chainRegistry?: ChainRegistry<WorldParams>;
   readonly interventionModifier?:
@@ -1702,17 +1704,50 @@ function simulatePersonLife(
   }
 }
 
+function isCohortCurvesObject(value: unknown): value is CohortCurves {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "edu" in value &&
+    "smoking" in value &&
+    "ch18" in value
+  );
+}
+
 /**
  * Execute the full BCAS World simulation across `config.p.N` individuals (`18 .. deathAge`),
  * populating Tier 1 life-course event ages in `PopulationStore` and Tier 2 `studyYear`
  * true phenotype snapshots in `StudyYearSnapshot`.
+ *
+ * Accepts either `runWorld(config, options?)` (preferred) or the legacy positional form
+ * `runWorld(config, curves?, mortalityTable?, options?)`.
  */
+export function runWorld(config: WorldConfig, options?: RunWorldOptions): WorldState;
 export function runWorld(
   config: WorldConfig,
-  curves: CohortCurves = config.cohort,
-  mortalityTable: MortalityTable = config.mortality ?? DEFAULT_MORTALITY_TABLE,
+  curves: CohortCurves | undefined,
+  mortalityTable?: MortalityTable,
   options?: RunWorldOptions,
+): WorldState;
+export function runWorld(
+  config: WorldConfig,
+  curvesOrOptions?: CohortCurves | RunWorldOptions,
+  mortalityTableArg?: MortalityTable,
+  optionsArg?: RunWorldOptions,
 ): WorldState {
+  const isOptionsSecondArg =
+    curvesOrOptions !== undefined &&
+    !isCohortCurvesObject(curvesOrOptions) &&
+    mortalityTableArg === undefined &&
+    optionsArg === undefined;
+  const options: RunWorldOptions | undefined = isOptionsSecondArg ? curvesOrOptions : optionsArg;
+  const curves: CohortCurves = isOptionsSecondArg
+    ? (options?.cohort ?? config.cohort)
+    : ((curvesOrOptions as CohortCurves | undefined) ?? options?.cohort ?? config.cohort);
+  const mortalityTable: MortalityTable = isOptionsSecondArg
+    ? (options?.mortality ?? config.mortality ?? DEFAULT_MORTALITY_TABLE)
+    : (mortalityTableArg ?? options?.mortality ?? config.mortality ?? DEFAULT_MORTALITY_TABLE);
+
   const p = config.p;
   const registry = options?.chainRegistry;
   const k = options?.precomputed ?? prepareWorldDerivatives(p, curves, mortalityTable);

@@ -1,7 +1,7 @@
 /**
- * Implementations & JSON Schema definitions for all 6 BCAS MCP tools:
+ * Implementations & JSON Schema definitions for all 7 BCAS MCP tools:
  * `get_invariants`, `run_simulation`, `test_selection_filter`,
- * `run_intervention_trial`, `mutate_causal_chain`, and `get_equations`.
+ * `run_intervention_trial`, `mutate_causal_chain`, `get_equations`, and `compare_worlds`.
  * Zero external dependencies; never mutates baseline files on disk.
  */
 
@@ -15,6 +15,7 @@ import {
   type AnalysisVarId,
   type ChainRegistry,
   ClinicalStageCode,
+  compareWorlds,
   createDefaultInsightsDocument,
   createDefaultRealityCheckRegistry,
   createDefaultSettings,
@@ -35,6 +36,8 @@ import {
   validateWorldConfig,
   WORLD_PARAM_MAP,
   type WorldParams,
+  type WorldStratumPreset,
+  type WorldSubgroupFilter,
 } from "@bcas/core";
 import {
   type AnalysisStageOutput,
@@ -1779,6 +1782,234 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     },
   };
 
+  // ============================================================================
+  // Tool 7: compare_worlds
+  // ============================================================================
+
+  const compareWorldsTool: McpToolRegistration = {
+    definition: {
+      name: "compare_worlds",
+      description:
+        "Run a paired same-life counterfactual comparison between a baseline world and candidate patch across a target subgroup and optional strata (cohorts, sex, apoe, age_bands), returning subgroup deltas, same-life transitions, and reality-check scorecard diff.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          baseline_patch: {
+            type: "object",
+            description: "Optional WorldParams/ext overrides for the baseline world.",
+          },
+          candidate_patch: {
+            type: "object",
+            description: "WorldParams/ext overrides for the candidate hypothesis world.",
+          },
+          sample_size: {
+            type: "integer",
+            minimum: 200,
+            maximum: 120000,
+            description: "Population size N for both worlds (default 10000 for fast iteration).",
+          },
+          seed: {
+            type: "integer",
+            minimum: 1,
+            description: "Optional shared world PRNG seed.",
+          },
+          age_min: { type: "number", description: "Optional minimum study-year age filter." },
+          age_max: { type: "number", description: "Optional maximum study-year age filter." },
+          birth_year_min: { type: "integer", description: "Optional minimum birth year filter." },
+          birth_year_max: { type: "integer", description: "Optional maximum birth year filter." },
+          sex: {
+            type: "string",
+            enum: ["women", "men"],
+            description: "Optional sex subgroup filter.",
+          },
+          alive_only: {
+            type: "boolean",
+            description: "Restrict snapshot subgroup to living study-year adults (default true).",
+          },
+          strata_preset: {
+            type: "string",
+            enum: ["cohorts", "sex", "apoe", "age_bands"],
+            description: "Optional built-in stratification preset.",
+          },
+          include_scorecard: {
+            type: "boolean",
+            description: "Include full reality-check scorecard diff (default true).",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Optional response verbosity ("compact" or "full", default "compact").',
+          },
+        },
+        required: ["candidate_patch"],
+      },
+    },
+    execute(args): McpCallToolResult {
+      const t0 = performance.now();
+      const argIssues = validateAllowedKeys(
+        args,
+        new Set([
+          "baseline_patch",
+          "candidate_patch",
+          "sample_size",
+          "seed",
+          "age_min",
+          "age_max",
+          "birth_year_min",
+          "birth_year_max",
+          "sex",
+          "alive_only",
+          "strata_preset",
+          "include_scorecard",
+          "detail",
+        ]),
+      );
+
+      const sampleSize =
+        checkOptionalInteger(args, "sample_size", 200, 120_000, argIssues) ?? 10_000;
+      const seed = checkOptionalInteger(args, "seed", 1, 2_147_483_647, argIssues);
+      const ageMin = checkOptionalNumber(args, "age_min", 18, 110, argIssues);
+      const ageMax = checkOptionalNumber(args, "age_max", 18, 110, argIssues);
+      const birthYearMin = checkOptionalInteger(args, "birth_year_min", 1900, 2030, argIssues);
+      const birthYearMax = checkOptionalInteger(args, "birth_year_max", 1900, 2030, argIssues);
+      const aliveOnly = checkOptionalBoolean(args, "alive_only", argIssues);
+      const includeScorecard = checkOptionalBoolean(args, "include_scorecard", argIssues) ?? true;
+      const detail = args.detail === undefined ? "compact" : checkDetailMode(args, argIssues);
+
+      let sex: "women" | "men" | undefined;
+      if (args.sex !== undefined) {
+        if (args.sex === "women" || args.sex === "men") {
+          sex = args.sex;
+        } else {
+          argIssues.push({
+            path: "sex",
+            code: "INVALID_OPTION",
+            message: '`sex` must be "women" or "men".',
+            severity: "error",
+          });
+        }
+      }
+
+      let strataPreset: WorldStratumPreset | undefined;
+      if (args.strata_preset !== undefined) {
+        if (
+          args.strata_preset === "cohorts" ||
+          args.strata_preset === "sex" ||
+          args.strata_preset === "apoe" ||
+          args.strata_preset === "age_bands"
+        ) {
+          strataPreset = args.strata_preset;
+        } else {
+          argIssues.push({
+            path: "strata_preset",
+            code: "INVALID_OPTION",
+            message: '`strata_preset` must be one of "cohorts", "sex", "apoe", "age_bands".',
+            severity: "error",
+          });
+        }
+      }
+
+      const baseSettings = loadBaselineSettingsClone();
+      const candSettings = loadBaselineSettingsClone();
+      const baseIssues = applyWorldPatchToSettings(
+        baseSettings,
+        args.baseline_patch,
+        seed,
+        sampleSize,
+        [...argIssues],
+        chainRegistry,
+      );
+      const candIssues = applyWorldPatchToSettings(
+        candSettings,
+        args.candidate_patch,
+        seed,
+        sampleSize,
+        [],
+        chainRegistry,
+      );
+      const allIssues = [...baseIssues, ...candIssues];
+      const errors = allIssues.filter((i) => i.severity === "error");
+      if (errors.length > 0) {
+        return makeToolError({
+          ok: false,
+          error: errors[0]?.message ?? "Invalid arguments for compare_worlds.",
+          issues: allIssues,
+        });
+      }
+
+      const subgroup: WorldSubgroupFilter = {
+        ...(ageMin !== undefined ? { ageMin } : {}),
+        ...(ageMax !== undefined ? { ageMax } : {}),
+        ...(birthYearMin !== undefined ? { birthYearMin } : {}),
+        ...(birthYearMax !== undefined ? { birthYearMax } : {}),
+        ...(sex !== undefined ? { sex } : {}),
+        ...(aliveOnly !== undefined ? { aliveOnly } : {}),
+      };
+
+      const cmp = compareWorlds(baseSettings.world, candSettings.world, {
+        subgroup,
+        strataPreset,
+        includeScorecard,
+        chainRegistry,
+        realityCheckRegistry,
+      });
+
+      const compactStratum = (s: typeof cmp.overall) => ({
+        id: s.id,
+        label: s.label,
+        baseN: s.baseline.count,
+        candN: s.candidate.count,
+        dementiaPct: {
+          base: roundNum(s.baseline.dementiaPct, 2),
+          cand: roundNum(s.candidate.dementiaPct, 2),
+          delta: roundNum(s.deltas.dementiaPct, 2),
+        },
+        vascularBy60Pct: {
+          base: roundNum(s.baseline.vascularRiskBy60Pct, 2),
+          cand: roundNum(s.candidate.vascularRiskBy60Pct, 2),
+          delta: roundNum(s.deltas.vascularRiskBy60Pct, 2),
+        },
+        meanEpisodic: {
+          base: roundNum(s.baseline.meanEpisodic, 3),
+          cand: roundNum(s.candidate.meanEpisodic, 3),
+          delta: roundNum(s.deltas.meanEpisodic, 3),
+        },
+        transitions: s.sameLifeTransition,
+      });
+
+      if (detail === "compact") {
+        return makeToolSuccess({
+          ok: true,
+          populationSize: cmp.populationSize,
+          seed: cmp.seed,
+          overall: compactStratum(cmp.overall),
+          strata: cmp.strata.map(compactStratum),
+          scorecard: cmp.scorecardDiff
+            ? {
+                baselinePassCount: cmp.scorecardDiff.baselinePassCount,
+                candidatePassCount: cmp.scorecardDiff.candidatePassCount,
+                hasRegressions: cmp.scorecardDiff.hasRegressions,
+                summary: cmp.scorecardDiff.summary,
+              }
+            : null,
+          elapsedMs: roundNum(performance.now() - t0, 1),
+        });
+      }
+
+      return makeToolSuccess({
+        ok: true,
+        populationSize: cmp.populationSize,
+        seed: cmp.seed,
+        studyYear: cmp.studyYear,
+        overall: cmp.overall,
+        strata: cmp.strata,
+        scorecardDiff: cmp.scorecardDiff,
+        elapsedMs: roundNum(performance.now() - t0, 1),
+      });
+    },
+  };
+
   return [
     getInvariantsTool,
     runSimulationTool,
@@ -1786,6 +2017,7 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     runInterventionTrialTool,
     mutateCausalChainTool,
     getEquationsTool,
+    compareWorldsTool,
   ];
 }
 
