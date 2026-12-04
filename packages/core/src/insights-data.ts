@@ -1,7 +1,10 @@
 /**
- * Embedded v104 Insights & Puzzles dataset (`configs/insights.json`) so `@bcas/core`,
- * `@bcas/cli`, and `@bcas/mcp` work identically when installed as npm packages without
- * reading monorepo-relative filesystem paths.
+ * AUTO-GENERATED from `configs/insights.json` — do not edit manually.
+ * Edit `configs/insights.json` and run `npm run sync:insights`.
+ *
+ * Embedded Insights & Puzzles dataset so `@bcas/core`, `@bcas/cli`, `@bcas/mcp`,
+ * and `@bcas/web` work identically in browser Web Workers and installed npm packages
+ * without reading monorepo-relative filesystem paths.
  */
 
 import type { InsightsDocument } from "./types.ts";
