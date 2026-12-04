@@ -334,15 +334,64 @@ export function runInspect(
 
     case "impact": {
       if (!target) {
-        throw new CliConfigError("Usage: bcas inspect impact <chainId-or-stageId>", 2);
+        throw new CliConfigError("Usage: bcas inspect impact <chainId|stageId|paramGroup>", 2);
       }
       const isChain = workspace.chainRegistry.has(target);
       const isStage = workspace.stageRegistry.has(target);
-      if (!isChain && !isStage) {
+      const groupKey = target.toLowerCase();
+      const groupParams = WORLD_PARAM_DEFS.filter((d) => d.group.toLowerCase() === groupKey);
+      const isParamGroup = !isChain && !isStage && groupParams.length > 0;
+      if (!isChain && !isStage && !isParamGroup) {
         throw new CliConfigError(
-          `Unknown chain or stage "${target}". Run "bcas inspect chains" or "bcas inspect stages".`,
+          `Unknown chain, stage, or parameter group "${target}". Run "bcas inspect chains", "bcas inspect stages", or "bcas inspect params".`,
           1,
         );
+      }
+      const allChecks = workspace.realityCheckRegistry.list().map((c) => c.id);
+      if (isParamGroup) {
+        const baselineGroups = new Set([
+          "pop",
+          "edu",
+          "gen",
+          "res",
+          "start",
+          "resil",
+          "surv",
+          "child",
+          "exc",
+        ]);
+        const phase = baselineGroups.has(groupKey) ? "baseline" : "annual";
+        const groupKeySet = new Set(groupParams.map((d) => d.key));
+        const coupledChains = workspace.chainRegistry
+          .getOrdered()
+          .filter((c) => c.paramsSchema.some((p) => groupKeySet.has(p.key)))
+          .map((c) => c.id);
+        const stageDownstream = ["world", ...workspace.stageRegistry.getDownstreamImpact("world")];
+        const paramKeys = groupParams.map((d) => d.key);
+        const lines = [
+          `Downstream Impact Analysis for "${groupKey}" (WorldParamGroup, phase=${phase}, ${paramKeys.length} params):`,
+          `  Parameters        : ${paramKeys.join(", ")}`,
+          `  Coupled Chains    : ${coupledChains.length ? coupledChains.join(", ") : "(baseline/world core determinant)"}`,
+          `  Downstream Stages : ${stageDownstream.join(" -> ")}`,
+          `  Coupled Checks    : ${allChecks.join(", ")}`,
+          "  Guardrails        : Verify PRNG isolation + Snapshot-Replay Parity + run all checks together via 'bcas check'.",
+        ];
+        return {
+          text: `${lines.join("\n")}\n`,
+          output: {
+            ok: true,
+            topic,
+            target: groupKey,
+            data: {
+              kind: "param_group",
+              phase,
+              params: paramKeys,
+              coupledChains,
+              stageDownstream,
+              coupledChecks: allChecks,
+            },
+          },
+        };
       }
       const chainDownstream = isChain ? workspace.chainRegistry.getDownstreamImpact(target) : [];
       const stageDownstream = isStage
@@ -350,7 +399,6 @@ export function runInspect(
         : isChain
           ? ["world", ...workspace.stageRegistry.getDownstreamImpact("world")]
           : [];
-      const allChecks = workspace.realityCheckRegistry.list().map((c) => c.id);
       const lines = [
         `Downstream Impact Analysis for "${target}" (${isChain ? "CausalChain" : "Stage"}):`,
         ...(isChain

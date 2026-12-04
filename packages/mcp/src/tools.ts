@@ -1683,6 +1683,12 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
             description:
               "Optional. When true, includes disabled/inactive causal chain sections in `chains` (default false).",
           },
+          chains_filter: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Optional list of chain IDs to include in `chains` for ultra-low-token targeted inspection.",
+          },
           detail: {
             type: "string",
             enum: ["compact", "full"],
@@ -1694,10 +1700,26 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     execute(args): McpCallToolResult {
       const argIssues = validateAllowedKeys(
         args,
-        new Set(["config_patch", "include_inactive", "detail"]),
+        new Set(["config_patch", "include_inactive", "chains_filter", "detail"]),
       );
       const includeInactive = checkOptionalBoolean(args, "include_inactive", argIssues) ?? false;
       const detail = checkDetailMode(args, argIssues);
+      let chainsFilterSet: Set<string> | null = null;
+      if (args.chains_filter !== undefined) {
+        if (
+          !Array.isArray(args.chains_filter) ||
+          args.chains_filter.some((x) => typeof x !== "string" || x.trim().length === 0)
+        ) {
+          argIssues.push({
+            path: "chains_filter",
+            code: "INVALID_TYPE",
+            message: "`chains_filter` must be an array of non-empty chain ID strings.",
+            severity: "error",
+          });
+        } else {
+          chainsFilterSet = new Set(args.chains_filter.map((s) => s.trim()));
+        }
+      }
 
       const settings = loadBaselineSettingsClone();
       const allIssues = applyWorldPatchToSettings(
@@ -1722,7 +1744,11 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
       const inactiveChains = eq.chains.filter((c) => !c.active).map((c) => c.id);
       const chains: Record<string, readonly string[]> = {};
       for (const c of eq.chains) {
-        if (includeInactive || c.active) {
+        if (chainsFilterSet !== null) {
+          if (chainsFilterSet.has(c.id)) {
+            chains[c.id] = c.lines;
+          }
+        } else if (includeInactive || c.active) {
           chains[c.id] = c.lines;
         }
       }

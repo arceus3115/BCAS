@@ -59,11 +59,15 @@ The reference papers in `Resources/` (`2026.11.24.769018v1.full.pdf` and `media-
 ## 3. Repository Commands
 
 ```bash
-npm run lint        # Biome lint & format check
-npm run format      # Biome auto-format
-npm run typecheck   # Strict TypeScript check across all workspaces
-npm test            # Run unit tests via Node built-in test runner
-npm run check       # Full pre-commit gate: lint + typecheck + test
+npm run lint          # Biome lint & format check
+npm run format        # Biome auto-format
+npm run typecheck     # Strict TypeScript check across all workspaces
+npm test              # Run unit tests via Node built-in test runner
+npm run check         # Full pre-commit gate: lint + typecheck + test
+npm run sync:insights # Regenerate packages/core/src/insights-data.ts from configs/insights.json
+npm run sync:skills   # Regenerate skills/bcas/ from live chain/stage/check registries
+npm run sync          # Run both sync:insights and sync:skills (required after editing insights, core chains, or stages)
+npx bcas <command>    # Invoke the BCAS CLI directly inside the monorepo
 ```
 
 ---

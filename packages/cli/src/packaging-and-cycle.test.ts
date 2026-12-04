@@ -58,7 +58,7 @@ describe("@bcas/cli 5-stage agent cycle, zero-drift skill, init-agent & publisha
       assert.equal(
         readFileSync(committedPath, "utf8"),
         generated[relPath],
-        `Skill drift detected in ${relPath}; run "bcas generate-skill-docs"`,
+        `Skill drift detected in ${relPath}; run "npm run sync:skills" (or "npx bcas generate-skill-docs")`,
       );
     }
 
