@@ -1,5 +1,17 @@
-import type { WorkerRequest, WorkerResponse, WorldSpaghettiData } from "./protocol.ts";
-import { createWorkerSessionState, handleWorkerRequest } from "./worker-core.ts";
+import type { CausalChainPlugin, RealityCheckPlugin, WorldParams } from "@bcas/core";
+import type { StagePlugin } from "@bcas/stages";
+import type {
+  WorkerRequest,
+  WorkerResponse,
+  WorkspaceManifest,
+  WorldSpaghettiData,
+} from "./protocol.ts";
+import {
+  applyLoadedWorkspaceToSession,
+  createWorkerSessionState,
+  extractWorkspacePluginsFromModule,
+  handleWorkerRequest,
+} from "./worker-core.ts";
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 const sessionState = createWorkerSessionState();
@@ -33,7 +45,62 @@ function getTransferables(response: WorkerResponse): Transferable[] {
   return [];
 }
 
+async function handleLoadWorkspaceAsync(
+  id: number,
+  manifest: WorkspaceManifest,
+): Promise<WorkerResponse> {
+  try {
+    const chains: CausalChainPlugin<WorldParams>[] = [];
+    const stages: StagePlugin<unknown, unknown>[] = [];
+    const checks: RealityCheckPlugin[] = [];
+    const warnings: string[] = [];
+
+    const loadKind = async (urls: readonly string[], kind: "chain" | "stage" | "check") => {
+      for (const rawUrl of urls) {
+        try {
+          const resolvedUrl = new URL(rawUrl, workerScope.location.origin).href;
+          const mod = (await import(/* @vite-ignore */ resolvedUrl)) as Record<string, unknown>;
+          const extracted = extractWorkspacePluginsFromModule(mod, kind);
+          chains.push(...extracted.chains);
+          stages.push(...extracted.stages);
+          checks.push(...extracted.checks);
+        } catch (err: unknown) {
+          warnings.push(
+            `Failed to load ${kind} plugin ${rawUrl}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    };
+
+    await loadKind(manifest.chains, "chain");
+    await loadKind(manifest.stages, "stage");
+    await loadKind(manifest.checks, "check");
+
+    const data = applyLoadedWorkspaceToSession(sessionState, {
+      manifest,
+      chains,
+      stages,
+      checks,
+      warnings,
+    });
+    return { id, type: "result", action: "loadWorkspace", data };
+  } catch (err: unknown) {
+    return {
+      id,
+      type: "error",
+      action: "loadWorkspace",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 workerScope.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
+  if (event.data.type === "loadWorkspace") {
+    void handleLoadWorkspaceAsync(event.data.id, event.data.manifest).then((response) => {
+      workerScope.postMessage(response);
+    });
+    return;
+  }
   const response = handleWorkerRequest(event.data, sessionState);
   const transferables = getTransferables(response);
   if (transferables.length > 0) {
