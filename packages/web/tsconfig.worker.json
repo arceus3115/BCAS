@@ -4,6 +4,6 @@
     "lib": ["ES2024", "WebWorker"],
     "types": []
   },
-  "include": ["src/worker.ts", "src/protocol.ts", "src/worker-core.ts"],
-  "exclude": ["node_modules", "dist", "src/app.ts", "src/web.test.ts"]
+  "include": ["src/worker.ts", "src/protocol.ts", "src/worker-core.ts", "src/worker-world.ts"],
+  "exclude": ["node_modules", "dist", "src/app.ts", "src/app-notes.ts", "src/web.test.ts"]
 }

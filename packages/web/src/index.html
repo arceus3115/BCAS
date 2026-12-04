@@ -79,6 +79,12 @@
             <span class="rail-title">Intervention</span>
             <span id="rail-badge-interv" class="rail-badge">Clinical trial</span>
           </button>
+          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+          <button type="button" role="tab" id="tab-imagine" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="imagine">
+            <span class="rail-title">Imagine</span>
+            <span id="rail-badge-imagine" class="rail-badge">Extensible slot</span>
+          </button>
         </div>
 
         <span class="rail-divider" aria-hidden="true"></span>
@@ -766,6 +772,32 @@
                 <tbody id="interv-attendance-body"></tbody>
               </table>
             </section>
+          </div>
+        </div>
+
+        <!-- Stage 8: Imagine (Open Extensibility Slot) -->
+        <div role="tabpanel" id="panel-imagine" aria-labelledby="tab-imagine" hidden="until-found">
+          <div class="panel-inner">
+            <div class="hud-strip-header">
+              <div>
+                <h2>Stage 8 &mdash; Imagine (Open Extensibility Slot)</h2>
+                <p class="panel-lead">
+                  Reserved final pipeline slot for lab-authored stages, custom analyses, and experimental visualizations registered via <code>defineImagineStage()</code> or <code>WEB_STAGE_DESCRIPTORS</code>.
+                </p>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Build a New Stage Without Modifying Core Math</h3>
+              <p>
+                Every custom stage runs deterministically downstream of <code>World</code>, <code>Selection</code>, and <code>Measurement</code> while preserving strict <code>true</code> vs. <code>measured</code> separation.
+              </p>
+              <pre><code>npx bcas scaffold stage my_custom_stage --dir ./my-lab-study
+npx bcas inspect stages --workspace ./my-lab-study
+npx bcas check --workspace ./my-lab-study --fast</code></pre>
+              <p class="panel-lead">
+                Insert first-class UI stages before this slot by registering a descriptor in <code>packages/web/src/stage-registry.ts</code> so <strong>Imagine</strong> remains the final slot.
+              </p>
+            </div>
           </div>
         </div>
 

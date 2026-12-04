@@ -56,6 +56,7 @@ import {
   setCohortCurveKnot,
   setSelectionCriteriaValue,
   setWorldParamValue,
+  WEB_STAGE_DESCRIPTORS,
 } from "./index.ts";
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -278,7 +279,8 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.equal(pipeCachedRes.data.selection.selectedCount, pipeData.selection.selectedCount);
 
     // 5c. Top visual pipeline rail icons
-    assert.equal(PIPELINE_STAGES.length, 7);
+    assert.equal(PIPELINE_STAGES.length, WEB_STAGE_DESCRIPTORS.length);
+    assert.ok(PIPELINE_STAGES.length >= 8);
     for (const st of PIPELINE_STAGES) {
       const iconSvg = renderPipelineStageIconSvg(st.id);
       assert.ok(iconSvg.startsWith("<svg "));
@@ -484,17 +486,31 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     }
     assert.equal(computeSettingsDiff(current, baseline).totalDiffCount, 0);
 
-    // Ensure every static byId(...) selector in app.ts exists in index.html
+    // Ensure every static byId(...) selector in app.ts and app-notes.ts exists in index.html
     const html = readFileSync(join(TEST_DIR, "index.html"), "utf8");
-    const appSrc = readFileSync(join(TEST_DIR, "app.ts"), "utf8");
-    const idMatches = appSrc.matchAll(/byId(?:<[^>]+>)?\("([^"]+)"\)/g);
-    for (const match of idMatches) {
-      const id = match[1];
-      if (!id) continue;
-      assert.ok(
-        html.includes(`id="${id}"`),
-        `index.html is missing DOM element #${id} referenced in app.ts`,
-      );
+    for (const srcFile of ["app.ts", "app-notes.ts"]) {
+      const srcText = readFileSync(join(TEST_DIR, srcFile), "utf8");
+      const idMatches = srcText.matchAll(/byId(?:<[^>]+>)?\("([^"]+)"\)/g);
+      for (const match of idMatches) {
+        const id = match[1];
+        if (!id) continue;
+        assert.ok(
+          html.includes(`id="${id}"`),
+          `index.html is missing DOM element #${id} referenced in ${srcFile}`,
+        );
+      }
+    }
+
+    // Ensure every stage descriptor in WEB_STAGE_DESCRIPTORS is wired into index.html and Imagine is final
+    assert.ok(WEB_STAGE_DESCRIPTORS.length >= 8);
+    assert.equal(WEB_STAGE_DESCRIPTORS[0]?.id, "world");
+    const lastStage = WEB_STAGE_DESCRIPTORS[WEB_STAGE_DESCRIPTORS.length - 1];
+    assert.equal(lastStage?.id, "imagine");
+    assert.equal(lastStage?.isExtensibilitySlot, true);
+    for (const stage of WEB_STAGE_DESCRIPTORS) {
+      assert.ok(html.includes(`id="${stage.tabId}"`), `Missing rail tab #${stage.tabId}`);
+      assert.ok(html.includes(`id="${stage.panelId}"`), `Missing panel #${stage.panelId}`);
+      assert.ok(html.includes(`id="${stage.badgeId}"`), `Missing rail badge #${stage.badgeId}`);
     }
   });
 

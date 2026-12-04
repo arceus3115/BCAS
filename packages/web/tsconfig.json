@@ -6,15 +6,18 @@
   },
   "include": [
     "src/app.ts",
+    "src/app-notes.ts",
     "src/charts-canvas.ts",
     "src/charts-interactive.ts",
     "src/charts-study.ts",
     "src/index.ts",
     "src/pipeline-icons.ts",
     "src/protocol.ts",
+    "src/stage-registry.ts",
     "src/state.ts",
     "src/svg.ts",
-    "src/worker-core.ts"
+    "src/worker-core.ts",
+    "src/worker-world.ts"
   ],
   "exclude": ["node_modules", "dist", "src/worker.ts", "src/web.test.ts"]
 }

@@ -10,7 +10,8 @@ export type PipelineStageId =
   | "measure"
   | "analysis"
   | "follow"
-  | "interv";
+  | "interv"
+  | "imagine";
 
 export interface PipelineStageMeta {
   readonly id: PipelineStageId;
@@ -166,6 +167,12 @@ const INTERV_ICON = `<g fill="none" stroke-linecap="round">
 <path class="ic-accf" d="M157.5 43.4 L174 50.4 L157.6 57 Z"/>
 <circle class="ic-accf" cx="84" cy="42" r="4.6"/>`;
 
+const IMAGINE_ICON = `<g fill="none" stroke-linecap="round">
+  <rect class="ic-funnel" x="28" y="16" width="140" height="76" rx="12" stroke-width="2.4" stroke-dasharray="7 5"/>
+  <line class="ic-acc" x1="98" y1="34" x2="98" y2="74" stroke-width="3.6"/>
+  <line class="ic-acc" x1="78" y1="54" x2="118" y2="54" stroke-width="3.6"/>
+</g>`;
+
 export const PIPELINE_STAGES: readonly PipelineStageMeta[] = [
   {
     id: "world",
@@ -236,6 +243,16 @@ export const PIPELINE_STAGES: readonly PipelineStageMeta[] = [
     title: "Intervention",
     subtitle: "Trial & counterfactual",
     iconInnerMarkup: INTERV_ICON,
+  },
+  {
+    id: "imagine",
+    stepNumber: 8,
+    tabId: "tab-imagine",
+    panelId: "panel-imagine",
+    badgeId: "rail-badge-imagine",
+    title: "Imagine",
+    subtitle: "Extensible stage slot",
+    iconInnerMarkup: IMAGINE_ICON,
   },
 ];
 

@@ -6,6 +6,7 @@ export * from "./charts-study.ts";
 export * from "./palette.ts";
 export * from "./pipeline-icons.ts";
 export * from "./protocol.ts";
+export * from "./stage-registry.ts";
 export * from "./state.ts";
 export * from "./svg.ts";
 export * from "./worker-core.ts";
