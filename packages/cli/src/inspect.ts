@@ -183,7 +183,7 @@ export function runInspect(
       ];
       if (verbose) {
         lines.push(
-          "Hook contract: initPerson(ctx) sets store.extraChannels / streamId(var); stepYear(state, delta) adds dMem..dSem, dHippPct/dCtxPct/dWbPct, dWmhMl/dAmyloidCl/dTauSuvr, mortalityHrMult, setExtraChannel(id, val).",
+          "Hook contract: modifyOnsetHazards(ctx, mults) scales amyloidHrMult/lateHrMult/cvRiskHrMult/wmhHrMult before onset sampling; initPerson(ctx) sets store.extraChannels / streamId(var); stepYear(state, delta) adds dMem..dSem, dHippPct/dCtxPct/dWbPct, dWmhMl/dAmyloidCl/dTauSuvr, mortalityHrMult, setExtraChannel(id, val).",
         );
       }
       return {

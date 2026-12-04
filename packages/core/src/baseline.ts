@@ -7,7 +7,9 @@
 import {
   type CausalChainPlugin,
   type ChainBaselineContext,
+  type ChainOnsetHazardContext,
   type ChainRegistry,
+  type MutableOnsetHazardMultipliers,
   resolveCustomChainParams,
 } from "./chains/registry.ts";
 import {
@@ -467,6 +469,57 @@ export function initializeBaselinePopulation(
   const tsd = p.termSD || 0;
   const defaultFemaleProb = p.pctFemale / 100;
 
+  const onsetEntries: {
+    readonly plugin: CausalChainPlugin<WorldParams>;
+    readonly modifyOnsetHazards: NonNullable<
+      NonNullable<CausalChainPlugin<WorldParams>["hooks"]>["modifyOnsetHazards"]
+    >;
+    readonly extParams: CustomChainParamValues;
+  }[] = [];
+  if (chainRegistry) {
+    for (const plugin of chainRegistry.getHookedChains()) {
+      const fn = plugin.hooks?.modifyOnsetHazards;
+      if (fn) {
+        onsetEntries.push({
+          plugin,
+          modifyOnsetHazards: fn,
+          extParams: resolveCustomChainParams(plugin, config),
+        });
+      }
+    }
+  }
+  const hasOnsetHooks = onsetEntries.length > 0;
+  let activeOnsetPluginId = "";
+  const onsetMults: MutableOnsetHazardMultipliers = {
+    amyloidHrMult: 1,
+    lateHrMult: 1,
+    cvRiskHrMult: 1,
+    wmhHrMult: 1,
+  };
+  const onsetCtx = {
+    personId: 0,
+    seed,
+    birthYear: 0,
+    female: false,
+    ses: 0,
+    childhoodAbility: 0,
+    educationYears: 0,
+    apoeE4: 0,
+    apoeE2: 0,
+    prs: 0,
+    resistance: 0,
+    resilience: 0,
+    maintenance: 0,
+    sleepTrait: 0,
+    engagementTrait: 0,
+    store,
+    config,
+    extParams: {} as CustomChainParamValues,
+    streamId(varName: string): number {
+      return streamIdFor(`lab:${activeOnsetPluginId}:${varName}`);
+    },
+  };
+
   for (let i = 0; i < n; i++) {
     // 1. Birth year, day of year & sex
     const yb = uniform01(seed, StreamId.BIRTH_YEAR, i, 0) * birthSpan;
@@ -641,12 +694,61 @@ export function initializeBaselinePopulation(
     store.amyloidBaseCl[i] = clb;
     store.amyloidMaxCl[i] = clmax;
 
-    // 10. Amyloid & AD tau cascade onset/kinetics
+    // 10. Pre-onset plugin hazard multipliers (zero overhead when unused)
+    let amyHookMult = 1;
+    let lateHookMult = 1;
+    let cvHookMult = 1;
+    let wmhHookMult = 1;
+    if (hasOnsetHooks) {
+      onsetMults.amyloidHrMult = 1;
+      onsetMults.lateHrMult = 1;
+      onsetMults.cvRiskHrMult = 1;
+      onsetMults.wmhHrMult = 1;
+      onsetCtx.personId = i;
+      onsetCtx.birthYear = birthYear;
+      onsetCtx.female = female === 1;
+      onsetCtx.ses = ses;
+      onsetCtx.childhoodAbility = abil;
+      onsetCtx.educationYears = eduY;
+      onsetCtx.apoeE4 = n4;
+      onsetCtx.apoeE2 = n2;
+      onsetCtx.prs = prs;
+      onsetCtx.resistance = R;
+      onsetCtx.resilience = Q;
+      onsetCtx.maintenance = M;
+      onsetCtx.sleepTrait = sT;
+      onsetCtx.engagementTrait = eT;
+      for (let hIdx = 0; hIdx < onsetEntries.length; hIdx++) {
+        const entry = onsetEntries[hIdx];
+        if (!entry) continue;
+        activeOnsetPluginId = entry.plugin.id;
+        onsetCtx.extParams = entry.extParams;
+        entry.modifyOnsetHazards(onsetCtx as ChainOnsetHazardContext, onsetMults);
+      }
+      amyHookMult =
+        Number.isFinite(onsetMults.amyloidHrMult) && onsetMults.amyloidHrMult >= 0
+          ? onsetMults.amyloidHrMult
+          : 1;
+      lateHookMult =
+        Number.isFinite(onsetMults.lateHrMult) && onsetMults.lateHrMult >= 0
+          ? onsetMults.lateHrMult
+          : 1;
+      cvHookMult =
+        Number.isFinite(onsetMults.cvRiskHrMult) && onsetMults.cvRiskHrMult >= 0
+          ? onsetMults.cvRiskHrMult
+          : 1;
+      wmhHookMult =
+        Number.isFinite(onsetMults.wmhHrMult) && onsetMults.wmhHrMult >= 0
+          ? onsetMults.wmhHrMult
+          : 1;
+    }
+
+    // 11. Amyloid & AD tau cascade onset/kinetics
     let aOn = Number.NaN;
     if (adActive) {
       if (rv > 0) {
         aOn = Math.max(AGE_MIN, rvX - RARE_VARIANT_LEAD_YEARS);
-      } else if (k.h70 > 0) {
+      } else if (k.h70 > 0 && amyHookMult > 0) {
         const fE4 = n4 === 2 && p.gen && p.e44HR > 0 ? p.e44HR : Math.exp(k.lnE4 * n4);
         const fE2 = Math.exp(k.lnE2 * n2);
         const fPRS = meanOneLogNormal(k.lnPRS, prs);
@@ -655,7 +757,9 @@ export function initializeBaselinePopulation(
         const eAmy = exponential(1, seed, StreamId.AMYLOID_SUSCEPTIBILITY, i, 0);
         aOn =
           70 +
-          Math.log((eAmy * k.alphaA) / (k.h70 * fE4 * fE2 * fPRS * fRes * fSleep) + k.expA0) /
+          Math.log(
+            (eAmy * k.alphaA) / (k.h70 * fE4 * fE2 * fPRS * fRes * fSleep * amyHookMult) + k.expA0,
+          ) /
             k.alphaA;
       }
     }
@@ -686,29 +790,30 @@ export function initializeBaselinePopulation(
       store.tauMidAge[i] = tMid;
     }
 
-    // 11. LATE onset
-    if (p.late && k.h85 > 0) {
+    // 12. LATE onset
+    const h85Eff = k.h85 * lateHookMult;
+    if (p.late && h85Eff > 0) {
       const eLate = exponential(1, seed, StreamId.LATE_ONSET, i, 0);
       const aOnForLate = Number.isFinite(aOn) ? aOn : 999;
       const ea = Math.exp(k.alphaL * (clamp(aOnForLate, ADULT_ANCHOR_AGE, 130) - 85));
-      const h1 = (k.h85 / k.alphaL) * (ea - k.expL0);
+      const h1 = (h85Eff / k.alphaL) * (ea - k.expL0);
       if (eLate <= h1) {
-        store.lateOnsetAge[i] = 85 + Math.log((eLate * k.alphaL) / k.h85 + k.expL0) / k.alphaL;
+        store.lateOnsetAge[i] = 85 + Math.log((eLate * k.alphaL) / h85Eff + k.expL0) / k.alphaL;
       } else {
         const lateMult = fxD === 1 ? p.lateAD : p.lateAD ** fxD;
         store.lateOnsetAge[i] =
-          85 + Math.log(((eLate - h1) * k.alphaL) / (k.h85 * lateMult) + ea) / k.alphaL;
+          85 + Math.log(((eLate - h1) * k.alphaL) / (h85Eff * lateMult) + ea) / k.alphaL;
       }
     }
 
-    // 12. Cardiovascular risk & WMH onset
+    // 13. Cardiovascular risk & WMH onset
     const fCvSES = meanOneLogNormal(-k.lnMetsSES, ses);
     const fCvEng = meanOneLogNormal(k.lnEngCV * fxE, eT);
     const fCvSleep = meanOneLogNormal(k.lnSleepCV * fxS, sT);
     let msOn = Number.NaN;
-    if (p.mets && k.lamMS > 0) {
+    if (p.mets && k.lamMS > 0 && cvHookMult > 0) {
       const eMets = exponential(1, seed, StreamId.VASCULAR_RISK, i, 0);
-      msOn = 25 + eMets / (k.lamMS * fCvSES * fCvEng * fCvSleep);
+      msOn = 25 + eMets / (k.lamMS * fCvSES * fCvEng * fCvSleep * cvHookMult);
     }
     store.cvRiskOnsetAge[i] = msOn;
 
@@ -719,11 +824,12 @@ export function initializeBaselinePopulation(
       p.wmhCap * Math.exp(p.wmhCapSD * normal01(seed, StreamId.CVD_TRAJECTORY, i, 1)),
     );
 
-    if (p.mets && k.hW85 > 0) {
+    const hW85Eff = k.hW85 * wmhHookMult;
+    if (p.mets && hW85Eff > 0) {
       const fWv = p.wmhHR ** fxC;
       const fWa = p.amyWMH ** fxD;
       const wE = exponential(1, seed, StreamId.CVD_ONSET, i, 0);
-      store.wmhOnsetAge[i] = computeWmhOnsetAge(msOn, aOn, fWv, fWa, k.alphaW, k.hW85, wE);
+      store.wmhOnsetAge[i] = computeWmhOnsetAge(msOn, aOn, fWv, fWa, k.alphaW, hW85Eff, wE);
     }
 
     // 13. Terminal decline pace & fixed mortality hazard multiplier
