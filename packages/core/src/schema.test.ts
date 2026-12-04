@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { formatInsightsDataModule } from "../../../scripts/sync-insights.ts";
 import { RAW_V104_INSIGHTS } from "./insights-data.ts";
 import {
   COHORT_CURVE_DEFS,
@@ -24,6 +25,7 @@ import type { InsightsDocument, SettingsDocument, WorldConfig } from "./types.ts
 
 const V104_BASELINE_PATH = new URL("../../../configs/v104-baseline.json", import.meta.url);
 const INSIGHTS_PATH = new URL("../../../configs/insights.json", import.meta.url);
+const INSIGHTS_DATA_PATH = new URL("./insights-data.ts", import.meta.url);
 
 describe("@bcas/core parameter schemas and v104 settings", () => {
   it("keeps parameter registries complete and consistent", () => {
@@ -67,11 +69,18 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     assert.equal(noMortVal.valid, true);
   });
 
-  it("validates configs/insights.json contains all 11 v104 entries", () => {
+  it("validates configs/insights.json stays byte-identical to generated insights-data.ts", () => {
     const raw = JSON.parse(readFileSync(INSIGHTS_PATH, "utf8")) as InsightsDocument;
     assert.equal(raw.sourceVersion, "v104");
-    assert.equal(raw.entries.length, 11);
+    assert.ok(raw.entries.length >= 11);
     assert.deepEqual(RAW_V104_INSIGHTS, raw);
+    const actualSource = readFileSync(INSIGHTS_DATA_PATH, "utf8");
+    const expectedSource = formatInsightsDataModule(raw);
+    assert.equal(
+      actualSource,
+      expectedSource,
+      "packages/core/src/insights-data.ts drifted from configs/insights.json. Run 'npm run sync:insights'.",
+    );
     for (const entry of raw.entries) {
       assert.ok(entry.id.length > 0);
       assert.ok(entry.title.length > 0);
