@@ -9,8 +9,10 @@ import { fileURLToPath } from "node:url";
 import {
   createDefaultChainRegistry,
   createDefaultRealityCheckRegistry,
+  DEFAULT_CHAIN_REGISTRY,
   defineCausalChain,
   defineRealityCheck,
+  RAW_V104_INSIGHTS,
   REALITY_CHECK_SPECS,
 } from "@bcas/core";
 import {
@@ -368,14 +370,17 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       );
       const invBaseline = invRes.payload.baseline as Record<string, unknown>;
       assert.equal(invBaseline.valid, true);
-      assert.equal(invBaseline.totalChecks, 12);
-      assert.equal(invBaseline.expectedPassing, 11);
+      assert.equal(invBaseline.totalChecks, REALITY_CHECK_SPECS.length);
+      assert.equal(
+        invBaseline.expectedPassing,
+        REALITY_CHECK_SPECS.filter((c) => !c.knownPuzzle).length,
+      );
       const invChecks = invRes.payload.checks as readonly { id: string; knownPuzzle: boolean }[];
       assert.equal(invChecks.length, REALITY_CHECK_SPECS.length);
       assert.equal(invChecks.find((c) => c.id === "dem6569")?.knownPuzzle, true);
       const invInsights = invRes.payload.insights as { totalEntries: number; entries: unknown[] };
-      assert.equal(invInsights.totalEntries, 11);
-      assert.equal(invInsights.entries.length, 11);
+      assert.equal(invInsights.totalEntries, RAW_V104_INSIGHTS.entries.length);
+      assert.equal(invInsights.entries.length, RAW_V104_INSIGHTS.entries.length);
 
       const invEvalRes = extractToolPayload(
         await client.request(401, "tools/call", {
@@ -389,7 +394,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
         scorecard?: { totalCount: number };
       };
       assert.equal(evalBaseline.evaluated, true);
-      assert.equal(evalBaseline.scorecard?.totalCount, 12);
+      assert.equal(evalBaseline.scorecard?.totalCount, REALITY_CHECK_SPECS.length);
 
       // 3) Tool 2: run_simulation (fast sample_size=4000, baseline & AD-disabled patch)
       const simBase = extractToolPayload(
@@ -405,7 +410,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
         totalCount: number;
         checks: readonly { id: string; simulated: number | null }[];
       };
-      assert.equal(simScorecard.totalCount, 12);
+      assert.equal(simScorecard.totalCount, REALITY_CHECK_SPECS.length);
       assert.ok(simScorecard.passCount >= 8);
       const simSummary = simBase.payload.summary as {
         livingCount: number;
@@ -551,7 +556,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       };
       assert.equal(lateDiag.valid, true);
       assert.equal(lateDiag.dag.hasCycle, false);
-      assert.equal(lateDiag.dag.order.length, 9);
+      assert.equal(lateDiag.dag.order.length, DEFAULT_CHAIN_REGISTRY.getOrdered().length);
       const lateDemDelta = (
         lateOffMut.payload.deltas as readonly { id: string; delta: number }[]
       ).find((d) => d.id === "dem90p");

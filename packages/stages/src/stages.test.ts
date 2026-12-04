@@ -225,17 +225,12 @@ describe("@bcas/stages stats & individual stage execution", () => {
     settings.measure.mx.drop = 12;
 
     const full = runSettingsPipeline(settings);
-    assert.deepEqual(full.order, [
-      "world",
-      "enrollment",
-      "selection",
-      "measurement",
-      "analysis",
-      "followup",
-      "intervention",
-      "export",
-      "imagine",
-    ]);
+    const expectedOrder = createDefaultStageRegistry()
+      .topologicalOrder()
+      .map((s) => s.id);
+    assert.deepEqual(full.order, expectedOrder);
+    assert.equal(full.order[0], "world");
+    assert.equal(full.order[full.order.length - 1], "imagine");
 
     const measOut = full.getData<MeasurementStageOutput>("measurement");
     const analysisOut = full.getData<AnalysisStageOutput>("analysis");

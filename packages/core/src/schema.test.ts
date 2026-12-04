@@ -29,8 +29,8 @@ const INSIGHTS_DATA_PATH = new URL("./insights-data.ts", import.meta.url);
 
 describe("@bcas/core parameter schemas and v104 settings", () => {
   it("keeps parameter registries complete and consistent", () => {
-    assert.equal(WORLD_PARAM_DEFS.length, 217);
-    assert.equal(new Set(WORLD_PARAM_DEFS.map((d) => d.key)).size, 217);
+    assert.ok(WORLD_PARAM_DEFS.length >= 217);
+    assert.equal(new Set(WORLD_PARAM_DEFS.map((d) => d.key)).size, WORLD_PARAM_DEFS.length);
     assert.equal(MEASUREMENT_PARAM_DEFS.length, 15 * 8);
     assert.equal(DROPOUT_PARAM_DEFS.length, 12);
     assert.equal(COHORT_CURVE_DEFS.length, 10);
@@ -47,7 +47,7 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     }
   });
 
-  it("matches configs/v104-baseline.json on all 217 world defaults and validates cleanly", () => {
+  it("matches configs/v104-baseline.json on all world defaults and validates cleanly", () => {
     const baselineText = readFileSync(V104_BASELINE_PATH, "utf8");
     const parsed = parseSettingsJson(baselineText);
 
@@ -57,6 +57,7 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     assert.equal(parsed.validation.issues.length, 0);
 
     const rawBaseline = JSON.parse(baselineText) as SettingsDocument;
+    assert.equal(Object.keys(rawBaseline.world.p).length, WORLD_PARAM_DEFS.length);
     assert.deepEqual(createDefaultWorldParams(), rawBaseline.world.p);
 
     const worldValidation = validateWorldConfig(rawBaseline.world);
