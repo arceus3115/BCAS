@@ -13,6 +13,7 @@ import {
   RAW_V104_INSIGHTS,
   type RealityCheckScorecard,
   SELECTION_STRATEGY_SCHEMAS,
+  SETTINGS_SCHEMA_VERSION,
   WORLD_PARAM_DEFS,
   type WorldParams,
 } from "@bcas/core";
@@ -139,7 +140,7 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     const json = exportSettingsToJsonText(settings);
     const parsed = loadSettingsFromJsonText(json);
     assert.equal(parsed.validation.valid, true);
-    assert.equal(parsed.settings.v, 19);
+    assert.equal(parsed.settings.v, SETTINGS_SCHEMA_VERSION);
     assert.equal(parsed.settings.world.p.seed, 42);
     assert.equal(parsed.settings.world.p.N, 15000);
     assert.equal(parsed.settings.measure.ms.mem.err, 0.55);
@@ -154,7 +155,7 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     const migrated = loadSettingsFromJsonText(legacyV14);
     assert.equal(migrated.validation.valid, true);
     assert.equal(migrated.sourceVersion, 14);
-    assert.equal(migrated.settings.v, 19);
+    assert.equal(migrated.settings.v, SETTINGS_SCHEMA_VERSION);
     assert.equal(migrated.settings.world.p.seed, 9);
 
     const insightsRaw: unknown = JSON.parse(

@@ -57,6 +57,12 @@ export const StreamId = {
   FOLLOWUP: 43,
   INTERVENTION: 44,
   REALITY_CHECKS: 45,
+  STROKE_ONSET: 46,
+  STROKE_SEVERITY: 47,
+  LEWY_ONSET: 48,
+  LEWY_TRAJECTORY: 49,
+  EARLY_NON_AD_ONSET: 50,
+  EARLY_NON_AD_TRAJECTORY: 51,
 } as const;
 
 export type StreamId = (typeof StreamId)[keyof typeof StreamId];

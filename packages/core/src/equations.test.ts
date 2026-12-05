@@ -18,11 +18,20 @@ describe("@bcas/core dynamic equation descriptions", () => {
     const adBasicSec = baseEq.chains.find((c) => c.id === "ad_cascade_basic");
     const adExpSec = baseEq.chains.find((c) => c.id === "ad_cascade_expanded");
     const lateSec = baseEq.chains.find((c) => c.id === "late");
+    const strokeSec = baseEq.chains.find((c) => c.id === "stroke");
+    const lewySec = baseEq.chains.find((c) => c.id === "lewy_body");
+    const ftldSec = baseEq.chains.find((c) => c.id === "early_non_ad");
     const resilSec = baseEq.chains.find((c) => c.id === "falling_resilience");
 
     assert.equal(adBasicSec?.active, true);
     assert.equal(adExpSec?.active, false);
     assert.equal(lateSec?.active, true);
+    assert.equal(strokeSec?.active, true);
+    assert.equal(lewySec?.active, true);
+    assert.equal(ftldSec?.active, true);
+    assert.ok(strokeSec?.lines.some((l) => l.includes("Clinical stroke onset")));
+    assert.ok(lewySec?.lines.some((l) => l.includes("Lewy body onset")));
+    assert.ok(ftldSec?.lines.some((l) => l.includes("Midlife-peaking FTLD")));
     assert.ok(resilSec?.lines.some((l) => l.includes("Falling resilience OFF")));
 
     // Toggle LATE off, enable Falling Resilience, switch to AD expanded with custom weights, edit rate

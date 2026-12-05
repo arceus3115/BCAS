@@ -47,25 +47,43 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     }
   });
 
-  it("matches configs/v104-baseline.json on all world defaults and validates cleanly", () => {
+  it("migrates locked configs/v104-baseline.json (v19) with v20 early-dementia chains disabled and validates v20 defaults", () => {
     const baselineText = readFileSync(V104_BASELINE_PATH, "utf8");
     const parsed = parseSettingsJson(baselineText);
 
-    assert.equal(parsed.sourceVersion, SETTINGS_SCHEMA_VERSION);
-    assert.equal(parsed.notes.length, 0);
+    assert.equal(parsed.sourceVersion, 19);
+    assert.equal(parsed.settings.v, SETTINGS_SCHEMA_VERSION);
     assert.equal(parsed.validation.valid, true, JSON.stringify(parsed.validation.issues));
     assert.equal(parsed.validation.issues.length, 0);
+    assert.equal(parsed.settings.world.p.stroke, false);
+    assert.equal(parsed.settings.world.p.lewy, false);
+    assert.equal(parsed.settings.world.p.ftld, false);
 
     const rawBaseline = JSON.parse(baselineText) as SettingsDocument;
-    assert.equal(Object.keys(rawBaseline.world.p).length, WORLD_PARAM_DEFS.length);
-    assert.deepEqual(createDefaultWorldParams(), rawBaseline.world.p);
+    const defaultParams = createDefaultWorldParams();
+    for (const [key, val] of Object.entries(rawBaseline.world.p)) {
+      assert.deepEqual(
+        (parsed.settings.world.p as unknown as Record<string, unknown>)[key],
+        val,
+        `v104 key "${key}" drifted during v19 -> v20 migration`,
+      );
+      assert.deepEqual(
+        (defaultParams as unknown as Record<string, unknown>)[key],
+        val,
+        `v104 baseline parameter "${key}" changed in v20 defaults`,
+      );
+    }
 
-    const worldValidation = validateWorldConfig(rawBaseline.world);
-    assert.equal(worldValidation.valid, true);
+    const v20World = createDefaultWorldConfig();
+    assert.equal(v20World.p.stroke, true);
+    assert.equal(v20World.p.lewy, true);
+    assert.equal(v20World.p.ftld, true);
+    const worldValidation = validateWorldConfig(v20World);
+    assert.equal(worldValidation.valid, true, JSON.stringify(worldValidation.issues));
     assert.equal(worldValidation.issues.length, 0);
 
-    // Also accepts WorldConfig without explicit mortality block (as exported from v104 HTML)
-    const { mortality: _omitMortality, ...withoutMortality } = rawBaseline.world;
+    // Also accepts WorldConfig without explicit mortality block (as exported from HTML)
+    const { mortality: _omitMortality, ...withoutMortality } = v20World;
     const noMortVal = validateWorldConfig(withoutMortality);
     assert.equal(noMortVal.valid, true);
   });
@@ -212,7 +230,10 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
     };
     const migrated = migrateSettings(legacy);
     assert.equal(migrated.sourceVersion, 17);
-    assert.equal(migrated.settings.v, 19);
+    assert.equal(migrated.settings.v, SETTINGS_SCHEMA_VERSION);
+    assert.equal(migrated.settings.world.p.stroke, false);
+    assert.equal(migrated.settings.world.p.lewy, false);
+    assert.equal(migrated.settings.world.p.ftld, false);
     assert.equal(migrated.settings.world.p.ad, true);
     assert.equal(migrated.settings.world.p.adx, false);
     assert.equal(migrated.settings.world.p.e44HR, 8.93);

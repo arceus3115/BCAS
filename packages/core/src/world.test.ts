@@ -106,6 +106,47 @@ describe("@bcas/core clinical staging, causal chains, world engine & replay", ()
     assert.ok(noLateWorld.population.lateOnsetAge.every((v) => Number.isNaN(v)));
     assert.ok(noLateWorld.snapshot.lateFlag.every((v) => v === 0));
 
+    // 1b. Disabling stroke, lewy, and ftld preserves all baseline traits & amyloidOnsetAge bit-for-bit
+    const noEarlyCfg = createDefaultWorldConfig();
+    noEarlyCfg.p.N = 4_000;
+    noEarlyCfg.p.stroke = false;
+    noEarlyCfg.p.lewy = false;
+    noEarlyCfg.p.ftld = false;
+    const noEarlyWorld = runWorld(noEarlyCfg);
+    assert.deepEqual(noEarlyWorld.population.birthYear, baseWorld.population.birthYear);
+    assert.deepEqual(noEarlyWorld.population.episodic40, baseWorld.population.episodic40);
+    assert.deepEqual(noEarlyWorld.population.amyloidOnsetAge, baseWorld.population.amyloidOnsetAge);
+    assert.ok(noEarlyWorld.population.strokeOnsetAge.every((v) => Number.isNaN(v)));
+    assert.ok(noEarlyWorld.population.lewyOnsetAge.every((v) => Number.isNaN(v)));
+    assert.ok(noEarlyWorld.population.earlyNonAdOnsetAge.every((v) => Number.isNaN(v)));
+    assert.ok(noEarlyWorld.snapshot.strokeFlag.every((v) => v === 0));
+    assert.ok(noEarlyWorld.snapshot.lewyFlag.every((v) => v === 0));
+    assert.ok(noEarlyWorld.snapshot.earlyNonAdFlag.every((v) => v === 0));
+
+    // 1c. Cardiovascular intervention (`kind: "cv"`) attenuates post-intervention stroke cognitive loss
+    let strokePersonId = -1;
+    for (let i = 0; i < baseWorld.count; i++) {
+      const sOn = baseWorld.population.strokeOnsetAge[i] ?? Number.NaN;
+      const dAge = baseWorld.population.deathAge[i] ?? 0;
+      if (Number.isFinite(sOn) && sOn >= 55 && sOn <= 72 && dAge > sOn + 5) {
+        strokePersonId = i;
+        break;
+      }
+    }
+    assert.ok(
+      strokePersonId >= 0,
+      "Expected at least one simulated individual with midlife stroke",
+    );
+    const stOn = Math.floor(baseWorld.population.strokeOnsetAge[strokePersonId] ?? 65);
+    const stUntreated = evaluateLife(baseWorld, strokePersonId, [stOn - 2, stOn + 2]);
+    const stCvTreated = evaluateLife(baseWorld, strokePersonId, [stOn - 2, stOn + 2], {
+      intervention: { a0: stOn - 2, kind: "cv", x: 0.5 },
+    });
+    assert.ok(
+      (stCvTreated.executive[1] ?? -99) > (stUntreated.executive[1] ?? 99),
+      "Expected cv intervention to attenuate post-stroke executive decline",
+    );
+
     // 2. Expanded AD (`adx = true, ad = false`) at default weights matches basic AD identically
     const adxCfg = createDefaultWorldConfig();
     adxCfg.p.N = 4_000;
