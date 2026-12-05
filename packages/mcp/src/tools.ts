@@ -5,7 +5,8 @@
  * Zero external dependencies; never mutates baseline files on disk.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,26 +14,34 @@ import {
   AGE_MAX,
   AGE_MIN,
   type AnalysisVarId,
+  type BcasPatch,
   type ChainRegistry,
   ClinicalStageCode,
   compareWorlds,
+  createBuiltinCorePatches,
   createDefaultInsightsDocument,
   createDefaultRealityCheckRegistry,
   createDefaultSettings,
   DEFAULT_CHAIN_REGISTRY,
   describeWorldEquations,
+  diffPatches,
   diffScorecards,
   evaluateRealityChecks,
   LONGITUDINAL_VAR_IDS,
   type LongitudinalVarId,
+  type PatchRegistryDocument,
   PHENOTYPE_IDS,
   type PhenotypeId,
   parseSettingsJson,
+  patchIdToFilename,
   type RealityCheckRegistry,
+  resolvePatchStack,
   runWorld,
   type SettingsDocument,
   T_POS_SUVR,
   type ValidationIssue,
+  validatePatch,
+  validatePatchRegistry,
   validateWorldConfig,
   WORLD_PARAM_MAP,
   type WorldParams,
@@ -70,6 +79,7 @@ import {
 
 const DEFAULT_BASELINE_URL = new URL("../../../configs/v105-default.json", import.meta.url);
 const DEFAULT_INSIGHTS_URL = new URL("../../../configs/insights.json", import.meta.url);
+const DEFAULT_PATCH_DIR_URL = new URL("../../../configs/patches", import.meta.url);
 
 const INTERVENTION_TARGET_IDS = ["aging", "ad", "amy", "tau", "cv", "sleep", "eng"] as const;
 const INTERVENTION_TARGET_ALIASES: Readonly<
@@ -159,7 +169,65 @@ function roundNum(value: number | null | undefined, digits = 4): number | null {
   return Math.round(value * factor) / factor;
 }
 
+function resolveMcpPatchDir(overrideDir?: string): string {
+  if (overrideDir && overrideDir.trim().length > 0) return resolve(overrideDir);
+  const envDir = process.env.BCAS_PATCH_DIR;
+  if (envDir && envDir.trim().length > 0) return resolve(envDir);
+  return fileURLToPath(DEFAULT_PATCH_DIR_URL);
+}
+
+function loadMcpPatchStore(overrideDir?: string): {
+  readonly dir: string;
+  readonly regPath: string;
+  readonly registry: PatchRegistryDocument;
+  readonly patchMap: Map<string, BcasPatch>;
+} {
+  const dir = resolveMcpPatchDir(overrideDir);
+  const regPath = join(dir, "registry.json");
+  if (!existsSync(regPath)) {
+    mkdirSync(dir, { recursive: true });
+    const { patches, registry } = createBuiltinCorePatches();
+    for (const p of patches) {
+      writeFileSync(join(dir, patchIdToFilename(p.id)), `${JSON.stringify(p, null, 2)}\n`, "utf8");
+    }
+    writeFileSync(regPath, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
+  }
+  const rawReg = JSON.parse(readFileSync(regPath, "utf8")) as unknown;
+  const regVal = validatePatchRegistry(rawReg);
+  if (!regVal.valid) {
+    throw new Error(`Invalid patch registry (${regPath}): ${regVal.issues[0]?.message ?? ""}`);
+  }
+  const registry = rawReg as PatchRegistryDocument;
+  const patchMap = new Map<string, BcasPatch>();
+  for (const entry of registry.patches) {
+    const rawPatch = JSON.parse(readFileSync(join(dir, entry.file), "utf8")) as unknown;
+    const pv = validatePatch(rawPatch);
+    if (!pv.valid) {
+      throw new Error(`Invalid patch "${entry.id}": ${pv.issues[0]?.message ?? ""}`);
+    }
+    patchMap.set(entry.id, rawPatch as BcasPatch);
+  }
+  return { dir, regPath, registry, patchMap };
+}
+
 function loadBaselineSettingsClone(): SettingsDocument {
+  const patchDir = resolveMcpPatchDir();
+  if (existsSync(join(patchDir, "registry.json"))) {
+    try {
+      const store = loadMcpPatchStore(patchDir);
+      const res = resolvePatchStack(
+        createDefaultSettings(),
+        store.patchMap,
+        store.registry.activePatchId,
+        store.registry.attachedLabs,
+      );
+      if (res.validation.valid) {
+        return structuredClone(res.settings);
+      }
+    } catch {
+      // Fall back to baseline JSON file below
+    }
+  }
   const baselineFile = fileURLToPath(DEFAULT_BASELINE_URL);
   if (!existsSync(baselineFile)) {
     return createDefaultSettings();
@@ -2014,6 +2082,207 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     },
   };
 
+  // ============================================================================
+  // Tool 8: manage_patches
+  // ============================================================================
+
+  const managePatchesTool: McpToolRegistration = {
+    definition: {
+      name: "manage_patches",
+      description:
+        "Inspect, diff, switch, revert to stable, or detach/remove BCAS patch versions and attached lab-version extensions.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["action"],
+        properties: {
+          action: {
+            type: "string",
+            enum: ["status", "list", "inspect", "diff", "use", "revert", "detach", "remove"],
+            description: "Patch lifecycle action to execute.",
+          },
+          patch_id: {
+            type: "string",
+            description:
+              "Target patch ID (required for inspect, diff, use, detach, remove; optional for revert).",
+          },
+          compare_to_id: {
+            type: "string",
+            description: "Second patch ID for action='diff'.",
+          },
+          detach_labs: {
+            type: "boolean",
+            description: "Optional for action='revert': also detach all attached lab patches.",
+          },
+          patch_dir: {
+            type: "string",
+            description:
+              "Optional patch registry directory override (defaults to configs/patches).",
+          },
+        },
+      },
+    },
+    execute(args): McpCallToolResult {
+      const issues = validateAllowedKeys(
+        args,
+        new Set(["action", "patch_id", "compare_to_id", "detach_labs", "patch_dir"]),
+      );
+      const action = typeof args.action === "string" ? args.action : "";
+      const patchId = typeof args.patch_id === "string" ? args.patch_id : undefined;
+      const compareToId = typeof args.compare_to_id === "string" ? args.compare_to_id : undefined;
+      const detachLabs = checkOptionalBoolean(args, "detach_labs", issues) ?? false;
+      const patchDir = typeof args.patch_dir === "string" ? args.patch_dir : undefined;
+      if (issues.length > 0) {
+        return makeToolError({ ok: false, error: issues[0]?.message ?? "Invalid args", issues });
+      }
+
+      try {
+        const store = loadMcpPatchStore(patchDir);
+        const root = createDefaultSettings();
+
+        switch (action) {
+          case "status": {
+            const res = resolvePatchStack(
+              root,
+              store.patchMap,
+              store.registry.activePatchId,
+              store.registry.attachedLabs,
+            );
+            return makeToolSuccess({
+              ok: true,
+              activePatchId: store.registry.activePatchId,
+              stablePatchId: store.registry.stablePatchId,
+              lineage: res.lineage,
+              attachedLabs: res.attachedLabs,
+              conflicts: res.conflicts,
+              totalPatches: store.registry.patches.length,
+            });
+          }
+
+          case "list":
+            return makeToolSuccess({
+              ok: true,
+              activePatchId: store.registry.activePatchId,
+              stablePatchId: store.registry.stablePatchId,
+              attachedLabs: store.registry.attachedLabs,
+              patches: store.registry.patches,
+            });
+
+          case "inspect": {
+            if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
+            const patch = store.patchMap.get(patchId);
+            if (!patch) return makeToolError({ ok: false, error: `Patch "${patchId}" not found.` });
+            return makeToolSuccess({ ok: true, patch });
+          }
+
+          case "diff": {
+            if (!patchId || !compareToId) {
+              return makeToolError({
+                ok: false,
+                error: "Both patch_id and compare_to_id are required for diff.",
+              });
+            }
+            const diff = diffPatches(patchId, compareToId, store.patchMap, root);
+            return makeToolSuccess({ ok: true, diff });
+          }
+
+          case "use": {
+            if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
+            const target = store.patchMap.get(patchId);
+            if (target?.patchKind !== "core") {
+              return makeToolError({
+                ok: false,
+                error: `Core patch "${patchId}" not found (use CLI bcas patch attach for lab patches).`,
+              });
+            }
+            resolvePatchStack(root, store.patchMap, patchId, store.registry.attachedLabs);
+            const nextReg: PatchRegistryDocument = { ...store.registry, activePatchId: patchId };
+            writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
+            return makeToolSuccess({
+              ok: true,
+              previousActivePatchId: store.registry.activePatchId,
+              activePatchId: patchId,
+            });
+          }
+
+          case "revert": {
+            const targetId = patchId ?? store.registry.stablePatchId;
+            const target = store.patchMap.get(targetId);
+            if (target?.patchKind !== "core" || target.status !== "stable") {
+              return makeToolError({
+                ok: false,
+                error: `Target "${targetId}" is not a registered stable core patch.`,
+              });
+            }
+            const nextAttached = detachLabs ? [] : [...store.registry.attachedLabs];
+            resolvePatchStack(root, store.patchMap, targetId, nextAttached);
+            const nextReg: PatchRegistryDocument = {
+              ...store.registry,
+              activePatchId: targetId,
+              attachedLabs: nextAttached,
+            };
+            writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
+            return makeToolSuccess({
+              ok: true,
+              previousActivePatchId: store.registry.activePatchId,
+              activePatchId: targetId,
+              stablePatchId: store.registry.stablePatchId,
+              detachedLabs: detachLabs ? store.registry.attachedLabs : [],
+            });
+          }
+
+          case "detach": {
+            if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
+            const nextAttached = store.registry.attachedLabs.filter((id) => id !== patchId);
+            const nextReg: PatchRegistryDocument = {
+              ...store.registry,
+              attachedLabs: nextAttached,
+            };
+            writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
+            return makeToolSuccess({ ok: true, detachedId: patchId, attachedLabs: nextAttached });
+          }
+
+          case "remove": {
+            if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
+            const target = store.patchMap.get(patchId);
+            if (!target)
+              return makeToolError({ ok: false, error: `Patch "${patchId}" not found.` });
+            if (
+              target.protected ||
+              patchId === store.registry.activePatchId ||
+              patchId === store.registry.stablePatchId
+            ) {
+              return makeToolError({
+                ok: false,
+                error: `Patch "${patchId}" is protected, active, or current stable target.`,
+              });
+            }
+            const entry = store.registry.patches.find((p) => p.id === patchId);
+            const nextReg: PatchRegistryDocument = {
+              ...store.registry,
+              attachedLabs: store.registry.attachedLabs.filter((id) => id !== patchId),
+              patches: store.registry.patches.filter((p) => p.id !== patchId),
+            };
+            writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
+            if (entry) {
+              const pFile = join(store.dir, entry.file);
+              if (existsSync(pFile)) unlinkSync(pFile);
+            }
+            return makeToolSuccess({ ok: true, removedId: patchId });
+          }
+
+          default:
+            return makeToolError({ ok: false, error: `Unsupported action "${action}".` });
+        }
+      } catch (err) {
+        return makeToolError({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  };
+
   return [
     getInvariantsTool,
     runSimulationTool,
@@ -2022,6 +2291,7 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     mutateCausalChainTool,
     getEquationsTool,
     compareWorldsTool,
+    managePatchesTool,
   ];
 }
 
