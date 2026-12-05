@@ -13,6 +13,7 @@ export * from "./dev-server.ts";
 export * from "./inspect.ts";
 export * from "./ledger.ts";
 export * from "./mockup.ts";
+export * from "./onboarding.ts";
 export * from "./scaffold.ts";
 export * from "./skill-gen.ts";
 export * from "./svg.ts";
