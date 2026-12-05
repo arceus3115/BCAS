@@ -1,0 +1,31 @@
+{
+  "kind": "bcas-patch-registry",
+  "formatVersion": 1,
+  "activePatchId": "v105",
+  "stablePatchId": "v105",
+  "attachedLabs": [],
+  "patches": [
+    {
+      "id": "v104",
+      "patchKind": "core",
+      "status": "stable",
+      "basePatchId": null,
+      "title": "Buckner Lab v104 Locked Baseline",
+      "createdAt": "2026-11-15T00:00:00.000Z",
+      "file": "v104.patch.json",
+      "protected": true,
+      "verified": true
+    },
+    {
+      "id": "v105",
+      "patchKind": "core",
+      "status": "stable",
+      "basePatchId": "v104",
+      "title": "Early-Onset & Non-AD Dementia Chains (12/12 Checks)",
+      "createdAt": "2026-12-05T00:00:00.000Z",
+      "file": "v105.patch.json",
+      "protected": true,
+      "verified": true
+    }
+  ]
+}

@@ -25,6 +25,7 @@ import {
   type StageWrapperOptions,
 } from "@bcas/stages";
 import { CliConfigError, isPlainObject } from "./config.ts";
+import { getAttachedLabWorkspaceDirs } from "./patch-store.ts";
 
 export type AgentInterfaceMode = "cli" | "mcp";
 export type AgentVerbosityMode = "compact" | "verbose";
@@ -67,6 +68,12 @@ export interface LoadedWorkspace {
   readonly customCheckIds: readonly string[];
   readonly pluginFiles: readonly string[];
   readonly pluginHashes: Readonly<Record<string, string>>;
+  readonly attachedLabIds?: readonly string[] | undefined;
+}
+
+export interface LoadWorkspaceOptions {
+  readonly includeAttachedLabs?: boolean | undefined;
+  readonly patchRegistryDir?: string | undefined;
 }
 
 export const DEFAULT_WORKSPACE_CONFIG: BcasWorkspaceConfig = {
@@ -262,7 +269,10 @@ function validateChainGrounding(chain: CausalChainPlugin<WorldParams>, filePath:
  * Load a lab workspace (if `bcas.config.json` exists or `workspaceDir` is passed),
  * dynamically importing custom chains, stages/wrappers, and reality checks.
  */
-export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorkspace> {
+export async function loadWorkspace(
+  workspaceDir?: string,
+  options?: LoadWorkspaceOptions,
+): Promise<LoadedWorkspace> {
   const explicitDir = workspaceDir ? resolve(workspaceDir) : undefined;
   if (explicitDir && !existsSync(explicitDir)) {
     throw new CliConfigError(`Workspace directory not found: ${explicitDir}`, 1);
@@ -282,12 +292,36 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
   const customCheckIds: string[] = [];
   const pluginFiles: string[] = [];
   const pluginHashes: Record<string, string> = {};
+  const attachedLabIds: string[] = [];
 
   const importedStages: StagePlugin<unknown, unknown>[] = [];
   const importedWrappers: StageWrapperPlugin[] = [];
 
-  if (rootDir) {
-    const chainFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.chains));
+  const pluginRoots: { readonly dir: string; readonly dirs: BcasWorkspaceConfig["pluginDirs"] }[] =
+    [];
+  const seenRoots = new Set<string>();
+
+  if (options?.includeAttachedLabs !== false) {
+    const attached = getAttachedLabWorkspaceDirs(options?.patchRegistryDir);
+    for (const item of attached) {
+      if (!existsSync(item.workspaceDir) || seenRoots.has(item.workspaceDir)) continue;
+      seenRoots.add(item.workspaceDir);
+      attachedLabIds.push(item.patchId);
+      const labCfgPath = join(item.workspaceDir, "bcas.config.json");
+      const labCfg = existsSync(labCfgPath)
+        ? parseWorkspaceConfigFile(labCfgPath)
+        : createDefaultWorkspaceConfig();
+      pluginRoots.push({ dir: item.workspaceDir, dirs: labCfg.pluginDirs });
+    }
+  }
+
+  if (rootDir && !seenRoots.has(rootDir)) {
+    seenRoots.add(rootDir);
+    pluginRoots.push({ dir: rootDir, dirs: config.pluginDirs });
+  }
+
+  for (const source of pluginRoots) {
+    const chainFiles = collectPluginFiles(resolve(source.dir, source.dirs.chains));
     for (const filePath of chainFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -310,7 +344,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
       }
     }
 
-    const stageFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.stages));
+    const stageFiles = collectPluginFiles(resolve(source.dir, source.dirs.stages));
     for (const filePath of stageFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -332,7 +366,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
       }
     }
 
-    const checkFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.checks));
+    const checkFiles = collectPluginFiles(resolve(source.dir, source.dirs.checks));
     for (const filePath of checkFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -382,6 +416,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
     customCheckIds,
     pluginFiles,
     pluginHashes,
+    attachedLabIds,
   };
 }
 
