@@ -6,6 +6,7 @@
 
 import type { ParamDef, ValidationIssue } from "@bcas/core";
 import {
+  type MockupEvidenceBlock,
   type StageContext,
   type StagePlugin,
   type StageRegistry,
@@ -51,6 +52,9 @@ export interface DefineImagineStageOptions<TConfig, TOutput> {
   readonly paramsSchema?: readonly ParamDef[];
   readonly validateConfig?: (config: unknown) => ValidationIssue[];
   readonly execute: (ctx: StageContext, config: TConfig) => TOutput;
+  readonly renderMockupEvidence?: (
+    output: TOutput,
+  ) => MockupEvidenceBlock | readonly MockupEvidenceBlock[] | null;
 }
 
 /**
@@ -73,6 +77,7 @@ export function defineImagineStage<TConfig, TOutput>(
       ((config: unknown): ValidationIssue[] =>
         validateObjectAgainstSchema(config, paramsSchema, spec.label)),
     execute: spec.execute,
+    ...(spec.renderMockupEvidence ? { renderMockupEvidence: spec.renderMockupEvidence } : {}),
   };
 }
 

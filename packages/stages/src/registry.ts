@@ -19,6 +19,29 @@ export interface StageContext {
   getData<TData = unknown>(stageId: string): TData;
 }
 
+export interface MockupEvidenceKpi {
+  readonly label: string;
+  readonly baseline: string;
+  readonly candidate: string;
+  readonly delta: string;
+}
+
+export interface MockupEvidenceTable {
+  readonly headers: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+export interface MockupEvidenceBlock {
+  readonly id: string;
+  readonly title: string;
+  readonly headline: string;
+  readonly basis: "empirical" | "assumption" | "exploratory";
+  readonly svgMarkup?: string | undefined;
+  readonly kpis?: readonly MockupEvidenceKpi[] | undefined;
+  readonly table?: MockupEvidenceTable | undefined;
+  readonly falsifiablePrediction?: string | undefined;
+}
+
 export interface StagePlugin<TConfig = unknown, TOutput = unknown> {
   readonly id: string;
   readonly label: string;
@@ -27,6 +50,10 @@ export interface StagePlugin<TConfig = unknown, TOutput = unknown> {
   readonly paramsSchema: readonly ParamDef[];
   validateConfig(config: unknown): ValidationIssue[];
   execute(ctx: StageContext, config: TConfig): TOutput;
+  /** Optional hook emitting hypothesis-specific Hero Evidence blocks for `bcas mockup`. */
+  renderMockupEvidence?(
+    output: TOutput,
+  ): MockupEvidenceBlock | readonly MockupEvidenceBlock[] | null;
 }
 
 export interface StageRegisterOptions {

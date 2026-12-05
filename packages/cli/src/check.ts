@@ -36,12 +36,26 @@ export interface SnapshotReplayParityReport {
   readonly mismatch: string | null;
 }
 
+export interface SweepStepCheckFrame {
+  readonly id: string;
+  readonly simulated: number | null;
+  readonly status: "pass" | "warn" | "fail";
+}
+
 export interface SweepStepResult {
   readonly paramValue: number;
   readonly passCount: number;
   readonly totalCount: number;
   readonly failedIds: readonly string[];
   readonly warnIds: readonly string[];
+  /** Compact per-step reality check values for zero-server interactive mockup scrubbers. */
+  readonly checks?: readonly SweepStepCheckFrame[] | undefined;
+  /** Compact living-population metrics at this sweep step for live KPI scrubbing. */
+  readonly metrics?: {
+    readonly dementiaPct: number | null;
+    readonly vascularBy60Pct: number | null;
+    readonly meanEpisodic: number | null;
+  };
 }
 
 export interface SweepReport {
@@ -344,12 +358,49 @@ function runParameterSweep(
       firstBreakCheckIds = failedIds;
     }
 
+    let alive = 0;
+    let dem = 0;
+    let memSum = 0;
+    let memCnt = 0;
+    let alive60 = 0;
+    let cv60 = 0;
+    for (let i = 0; i < world.count; i++) {
+      const dAge = world.population.deathAge[i] ?? Number.NaN;
+      if (Number.isFinite(dAge) && dAge > 60) {
+        alive60++;
+        const cvOn = world.population.cvRiskOnsetAge[i] ?? Number.NaN;
+        if (Number.isFinite(cvOn) && cvOn <= 60) cv60++;
+      }
+      if (world.snapshot.aliveAtStudyYear[i] === 1) {
+        alive++;
+        if (world.snapshot.dementiaFlag[i] === 1) dem++;
+        const m = world.snapshot.episodic[i] ?? Number.NaN;
+        if (Number.isFinite(m)) {
+          memSum += m;
+          memCnt++;
+        }
+      }
+    }
+
     points.push({
       paramValue: Number(val.toFixed(6)),
       passCount: sc.passCount,
       totalCount: sc.totalCount,
       failedIds,
       warnIds,
+      checks: sc.checks.map((c) => ({
+        id: c.id,
+        simulated:
+          c.simulated !== null && Number.isFinite(c.simulated)
+            ? Number(c.simulated.toFixed(c.unit === "r" ? 3 : 2))
+            : null,
+        status: c.status,
+      })),
+      metrics: {
+        dementiaPct: alive > 0 ? Number(((100 * dem) / alive).toFixed(2)) : null,
+        vascularBy60Pct: alive60 > 0 ? Number(((100 * cv60) / alive60).toFixed(2)) : null,
+        meanEpisodic: memCnt > 0 ? Number((memSum / memCnt).toFixed(3)) : null,
+      },
     });
   }
 
