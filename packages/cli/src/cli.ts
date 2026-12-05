@@ -30,6 +30,7 @@ import { startWorkspaceDevServer } from "./dev-server.ts";
 import { runInspect } from "./inspect.ts";
 import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
 import { runMockupCommand, runMockupCompareCommand } from "./mockup.ts";
+import { openInBrowser, runExperimentCommand, runStartWorkspaceSetup } from "./onboarding.ts";
 import { formatScaffoldText, runScaffold } from "./scaffold.ts";
 import { runGenerateSkillDocsCommand, runInitAgentCommand } from "./skill-gen.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
@@ -603,6 +604,7 @@ export async function runCliAsync(
             compare: { type: "boolean" },
             strata: { type: "string" },
             falsifiable: { type: "string" },
+            open: { type: "boolean" },
             workspace: { type: "string", short: "w" },
             json: { type: "boolean" },
             help: { type: "boolean", short: "h" },
@@ -630,7 +632,7 @@ export async function runCliAsync(
           const [runRefA, runRefB] = parsed.positionals;
           if (!runRefA || !runRefB) {
             throw new CliConfigError(
-              "Usage: bcas mockup --compare <runA> <runB> [--strata <cohorts|sex|apoe|age_bands>] [--out <dir>]",
+              "Usage: bcas mockup --compare <runA> <runB> [--strata <cohorts|sex|apoe|age_bands>] [--out <dir>] [--open]",
               2,
             );
           }
@@ -641,12 +643,13 @@ export async function runCliAsync(
             strataPreset: strataRaw as WorldStratumPreset | undefined,
             workspace: ws,
           });
+          if (parsed.values.open) openInBrowser(out.data.htmlPath);
           return emitOutcome(out, Boolean(parsed.values.json), io);
         }
         const runRef = parsed.positionals[0];
         if (!runRef) {
           throw new CliConfigError(
-            "Usage: bcas mockup <runId-or-slug> [--strata <cohorts|sex|apoe|age_bands>] [--falsifiable <text>] [--out <dir>]",
+            "Usage: bcas mockup <runId-or-slug> [--strata <cohorts|sex|apoe|age_bands>] [--falsifiable <text>] [--out <dir>] [--open]",
             2,
           );
         }
@@ -657,6 +660,7 @@ export async function runCliAsync(
           falsifiablePrediction: parsed.values.falsifiable,
           workspace: ws,
         });
+        if (parsed.values.open) openInBrowser(out.data.htmlPath);
         return emitOutcome(out, Boolean(parsed.values.json), io);
       }
 
@@ -764,6 +768,127 @@ export async function runCliAsync(
         return emitOutcome(out, Boolean(parsed.values.json), io);
       }
 
+      case "start": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            name: { type: "string", short: "n" },
+            port: { type: "string", short: "p" },
+            "web-dist": { type: "string" },
+            "no-open": { type: "boolean" },
+            "dry-run": { type: "boolean" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const port = parseStrictIntFlag("--port", parsed.values.port) ?? 4173;
+        if (port < 0 || port > 65535) {
+          throw new CliConfigError(`Invalid --port "${port}": expected integer in [0, 65535].`, 2);
+        }
+        const res = await runStartWorkspaceSetup({
+          dir: parsed.positionals[0],
+          name: parsed.values.name,
+          port,
+          webDistDir: parsed.values["web-dist"],
+          open: !parsed.values["no-open"],
+          dryRun: Boolean(parsed.values["dry-run"]),
+        });
+        if (res.dryRun) {
+          const text =
+            `BCAS Start (dry-run)\n` +
+            `Workspace : ${res.summary.workspaceDir}${res.summary.initializedNow ? " (initialized)" : " (existing)"}\n` +
+            `URL       : ${res.summary.url}\n`;
+          return emitOutcome(
+            { exitCode: 0, text, data: res.summary },
+            Boolean(parsed.values.json),
+            io,
+          );
+        }
+        io.stdout(
+          `BCAS Lab Cockpit Ready at ${res.running.url}${res.openedInBrowser ? " (opened in browser)" : ""}\n` +
+            `Workspace : ${res.running.workspaceDir}${res.summary.initializedNow ? " (newly initialized)" : ""}\n` +
+            `Manifest  : ${new URL("/workspace/manifest.json", res.running.url).href}\n` +
+            `Press Ctrl+C to stop.\n`,
+        );
+        await new Promise<void>((resolveWait) => {
+          const shutdown = () => {
+            void res.running.close().finally(resolveWait);
+          };
+          process.once("SIGINT", shutdown);
+          process.once("SIGTERM", shutdown);
+        });
+        return 0;
+      }
+
+      case "experiment": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            set: { type: "string", short: "s", multiple: true },
+            slug: { type: "string" },
+            full: { type: "boolean" },
+            N: { type: "string" },
+            sweep: { type: "string" },
+            sensitivity: { type: "string" },
+            strata: { type: "string" },
+            falsifiable: { type: "string" },
+            out: { type: "string", short: "o" },
+            open: { type: "boolean" },
+            workspace: { type: "string", short: "w" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const hypothesis = parsed.positionals.join(" ").trim();
+        if (!hypothesis) {
+          throw new CliConfigError(
+            'Usage: bcas experiment "<hypothesis>" [--set key=val ...] [--sweep ...] [--strata ...] [--full] [--open]',
+            2,
+          );
+        }
+        const strataRaw = parsed.values.strata;
+        if (
+          strataRaw !== undefined &&
+          strataRaw !== "cohorts" &&
+          strataRaw !== "sex" &&
+          strataRaw !== "apoe" &&
+          strataRaw !== "age_bands"
+        ) {
+          throw new CliConfigError(
+            `Invalid --strata "${strataRaw}". Expected one of: cohorts, sex, apoe, age_bands.`,
+            2,
+          );
+        }
+        const ws = await loadWorkspace(parsed.values.workspace);
+        const out = runExperimentCommand({
+          hypothesis,
+          sets: parsed.values.set,
+          slug: parsed.values.slug,
+          full: Boolean(parsed.values.full),
+          populationN: parseStrictIntFlag("--N", parsed.values.N),
+          sweep: parsed.values.sweep,
+          sensitivity: parsed.values.sensitivity,
+          strataPreset: strataRaw as WorldStratumPreset | undefined,
+          falsifiablePrediction: parsed.values.falsifiable,
+          outDir: parsed.values.out,
+          open: Boolean(parsed.values.open),
+          workspace: ws,
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
       case "dev": {
         const parsed = parseArgs({
           args: [...subArgs],
@@ -773,6 +898,7 @@ export async function runCliAsync(
             workspace: { type: "string", short: "w" },
             port: { type: "string", short: "p" },
             "web-dist": { type: "string" },
+            open: { type: "boolean" },
             help: { type: "boolean", short: "h" },
           },
         });
@@ -790,8 +916,9 @@ export async function runCliAsync(
           port,
           webDistDir: parsed.values["web-dist"],
         });
+        const opened = parsed.values.open ? openInBrowser(running.url) : false;
         io.stdout(
-          `BCAS Workspace Dev Server running at ${running.url}\n` +
+          `BCAS Workspace Dev Server running at ${running.url}${opened ? " (opened in browser)" : ""}\n` +
             `Workspace: ${running.workspaceDir}\n` +
             `Manifest : ${new URL("/workspace/manifest.json", running.url).href}\n` +
             `Press Ctrl+C to stop.\n`,
