@@ -1,10 +1,19 @@
 {
   "kind": "bcas-patch",
-  "formatVersion": 1,
-  "id": "v105",
+  "formatVersion": 2,
+  "id": "bcas.core/world@105.0.0",
+  "identity": {
+    "field": "bcas",
+    "namespace": "core",
+    "name": "world",
+    "version": "105.0.0",
+    "author": "BCAS"
+  },
+  "contentDigest": "sha256:4365ffd64ef4eea534380f8bcd0f30b6c3ecc9fed013dceee68b3dde30ceedf6",
   "patchKind": "core",
   "status": "stable",
-  "basePatchId": "v104",
+  "basePatchId": "bcas.core/world@104.0.0",
+  "aliases": ["v105"],
   "title": "Early-Onset & Non-AD Dementia Chains (12/12 Checks)",
   "description": "Adds clinical stroke, Lewy body (alpha-synuclein), and FTLD/early-onset non-AD chains, lifting dem6569 from 0.72% to 1.71% (12/12 PASS).",
   "createdAt": "2026-12-05T00:00:00.000Z",

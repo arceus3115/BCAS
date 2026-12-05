@@ -616,7 +616,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       ]);
       assert.ok(eqFiltered.text.length < 1_500);
 
-      // 8) Tool 8: manage_patches (status, list, diff, use, revert on isolated temp patch_dir)
+      // 8) Tool 8: manage_patches (federated IDs, v104/v105 aliases, #digest pin, diff, use, revert)
       const patchTmp = mkdtempSync(join(tmpdir(), "bcas-mcp-patch-"));
       try {
         const st = extractToolPayload(
@@ -626,8 +626,28 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           }),
         );
         assert.equal(st.isError, false);
-        assert.equal(st.payload.activePatchId, "v105");
-        assert.equal(st.payload.stablePatchId, "v105");
+        assert.equal(st.payload.activePatchId, "bcas.core/world@105.0.0");
+        assert.equal(st.payload.stablePatchId, "bcas.core/world@105.0.0");
+
+        const insp = extractToolPayload(
+          await client.request(1504, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "inspect", patch_id: "v105", patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(insp.isError, false);
+        const inspPatch = insp.payload.patch as { id: string; contentDigest: string };
+        assert.equal(inspPatch.id, "bcas.core/world@105.0.0");
+        assert.match(inspPatch.contentDigest, /^sha256:[a-f0-9]{64}$/);
+        const pinRef = `${inspPatch.id}#${inspPatch.contentDigest.slice(7, 15)}`;
+        const inspPin = extractToolPayload(
+          await client.request(1505, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "inspect", patch_id: pinRef, patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(inspPin.isError, false);
+        assert.equal(inspPin.payload.matchedBy, "digest_pin");
 
         const df = extractToolPayload(
           await client.request(1501, "tools/call", {
@@ -650,7 +670,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           }),
         );
         assert.equal(use104.isError, false);
-        assert.equal(use104.payload.activePatchId, "v104");
+        assert.equal(use104.payload.activePatchId, "bcas.core/world@104.0.0");
 
         const rev = extractToolPayload(
           await client.request(1503, "tools/call", {
@@ -659,7 +679,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           }),
         );
         assert.equal(rev.isError, false);
-        assert.equal(rev.payload.activePatchId, "v105");
+        assert.equal(rev.payload.activePatchId, "bcas.core/world@105.0.0");
       } finally {
         rmSync(patchTmp, { recursive: true, force: true });
       }

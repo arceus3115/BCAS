@@ -6,7 +6,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
@@ -35,6 +35,7 @@ import {
   parseSettingsJson,
   patchIdToFilename,
   type RealityCheckRegistry,
+  resolvePatchRef,
   resolvePatchStack,
   runWorld,
   type SettingsDocument,
@@ -188,7 +189,9 @@ function loadMcpPatchStore(overrideDir?: string): {
     mkdirSync(dir, { recursive: true });
     const { patches, registry } = createBuiltinCorePatches();
     for (const p of patches) {
-      writeFileSync(join(dir, patchIdToFilename(p.id)), `${JSON.stringify(p, null, 2)}\n`, "utf8");
+      const pPath = join(dir, patchIdToFilename(p.id));
+      mkdirSync(dirname(pPath), { recursive: true });
+      writeFileSync(pPath, `${JSON.stringify(p, null, 2)}\n`, "utf8");
     }
     writeFileSync(regPath, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
   }
@@ -2170,9 +2173,12 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
 
           case "inspect": {
             if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
-            const patch = store.patchMap.get(patchId);
-            if (!patch) return makeToolError({ ok: false, error: `Patch "${patchId}" not found.` });
-            return makeToolSuccess({ ok: true, patch });
+            const resolved = resolvePatchRef(patchId, store.registry, store.patchMap);
+            return makeToolSuccess({
+              ok: true,
+              matchedBy: resolved.matchedBy,
+              patch: resolved.patch,
+            });
           }
 
           case "diff": {
@@ -2182,38 +2188,43 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
                 error: "Both patch_id and compare_to_id are required for diff.",
               });
             }
-            const diff = diffPatches(patchId, compareToId, store.patchMap, root);
+            const fromRes = resolvePatchRef(patchId, store.registry, store.patchMap);
+            const toRes = resolvePatchRef(compareToId, store.registry, store.patchMap);
+            const diff = diffPatches(fromRes.canonicalId, toRes.canonicalId, store.patchMap, root);
             return makeToolSuccess({ ok: true, diff });
           }
 
           case "use": {
             if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
-            const target = store.patchMap.get(patchId);
-            if (target?.patchKind !== "core") {
+            const resolved = resolvePatchRef(patchId, store.registry, store.patchMap);
+            const target = resolved.patch;
+            if (target.patchKind !== "core") {
               return makeToolError({
                 ok: false,
-                error: `Core patch "${patchId}" not found (use CLI bcas patch attach for lab patches).`,
+                error: `Core patch "${target.id}" not found (use CLI bcas patch attach for lab patches).`,
               });
             }
-            resolvePatchStack(root, store.patchMap, patchId, store.registry.attachedLabs);
-            const nextReg: PatchRegistryDocument = { ...store.registry, activePatchId: patchId };
+            resolvePatchStack(root, store.patchMap, target.id, store.registry.attachedLabs);
+            const nextReg: PatchRegistryDocument = { ...store.registry, activePatchId: target.id };
             writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
             return makeToolSuccess({
               ok: true,
               previousActivePatchId: store.registry.activePatchId,
-              activePatchId: patchId,
+              activePatchId: target.id,
             });
           }
 
           case "revert": {
-            const targetId = patchId ?? store.registry.stablePatchId;
-            const target = store.patchMap.get(targetId);
+            const target = patchId
+              ? resolvePatchRef(patchId, store.registry, store.patchMap).patch
+              : store.patchMap.get(store.registry.stablePatchId);
             if (target?.patchKind !== "core" || target.status !== "stable") {
               return makeToolError({
                 ok: false,
-                error: `Target "${targetId}" is not a registered stable core patch.`,
+                error: `Target "${patchId ?? store.registry.stablePatchId}" is not a registered stable core patch.`,
               });
             }
+            const targetId = target.id;
             const nextAttached = detachLabs ? [] : [...store.registry.attachedLabs];
             resolvePatchStack(root, store.patchMap, targetId, nextAttached);
             const nextReg: PatchRegistryDocument = {
@@ -2233,42 +2244,42 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
 
           case "detach": {
             if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
-            const nextAttached = store.registry.attachedLabs.filter((id) => id !== patchId);
+            const targetId = resolvePatchRef(patchId, store.registry, store.patchMap).canonicalId;
+            const nextAttached = store.registry.attachedLabs.filter((id) => id !== targetId);
             const nextReg: PatchRegistryDocument = {
               ...store.registry,
               attachedLabs: nextAttached,
             };
             writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
-            return makeToolSuccess({ ok: true, detachedId: patchId, attachedLabs: nextAttached });
+            return makeToolSuccess({ ok: true, detachedId: targetId, attachedLabs: nextAttached });
           }
 
           case "remove": {
             if (!patchId) return makeToolError({ ok: false, error: "patch_id is required." });
-            const target = store.patchMap.get(patchId);
-            if (!target)
-              return makeToolError({ ok: false, error: `Patch "${patchId}" not found.` });
+            const target = resolvePatchRef(patchId, store.registry, store.patchMap).patch;
+            const targetId = target.id;
             if (
               target.protected ||
-              patchId === store.registry.activePatchId ||
-              patchId === store.registry.stablePatchId
+              targetId === store.registry.activePatchId ||
+              targetId === store.registry.stablePatchId
             ) {
               return makeToolError({
                 ok: false,
-                error: `Patch "${patchId}" is protected, active, or current stable target.`,
+                error: `Patch "${targetId}" is protected, active, or current stable target.`,
               });
             }
-            const entry = store.registry.patches.find((p) => p.id === patchId);
+            const entry = store.registry.patches.find((p) => p.id === targetId);
             const nextReg: PatchRegistryDocument = {
               ...store.registry,
-              attachedLabs: store.registry.attachedLabs.filter((id) => id !== patchId),
-              patches: store.registry.patches.filter((p) => p.id !== patchId),
+              attachedLabs: store.registry.attachedLabs.filter((id) => id !== targetId),
+              patches: store.registry.patches.filter((p) => p.id !== targetId),
             };
             writeFileSync(store.regPath, `${JSON.stringify(nextReg, null, 2)}\n`, "utf8");
             if (entry) {
               const pFile = join(store.dir, entry.file);
               if (existsSync(pFile)) unlinkSync(pFile);
             }
-            return makeToolSuccess({ ok: true, removedId: patchId });
+            return makeToolSuccess({ ok: true, removedId: targetId });
           }
 
           default:

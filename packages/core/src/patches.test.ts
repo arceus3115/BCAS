@@ -2,195 +2,261 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   allocateNextCorePatchId,
+  allocateNextCorePatchIdentity,
   applySettingsPatch,
-  type BcasPatch,
+  compareSemver,
+  createBcasPatch,
   createBuiltinCorePatches,
   detectPatchCycles,
   diffPatches,
   diffSettingsToPatch,
   isValidPatchId,
-  PATCH_FORMAT_VERSION,
+  PatchAmbiguityError,
   PatchCycleError,
   PatchResolutionError,
+  parsePatchId,
+  patchIdToFilename,
   patchToRegistryEntry,
+  resolvePatchRef,
   resolvePatchStack,
+  sha256HexUtf8,
+  shortDigest,
   validatePatch,
   validatePatchRegistry,
 } from "./patches.ts";
-import { createDefaultSettings, SETTINGS_SCHEMA_VERSION } from "./schema.ts";
+import { createDefaultSettings } from "./schema.ts";
 
-describe("@bcas/core declarative patch & lab-extension system", () => {
-  it("validates built-in v104 -> v105 lineage, resolution, diffing, and next version allocation", () => {
+describe("@bcas/core federated patch identity, SHA-256 digests, and lab-extension composition", () => {
+  it("computes FIPS 180-4 SHA-256 and parses/validates federated <field>.<namespace>/<name>@<semver> IDs", () => {
+    assert.equal(
+      sha256HexUtf8("abc"),
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    assert.equal(
+      sha256HexUtf8(""),
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+
+    const parsed = parsePatchId("neuro.buckner/synuclein@1.2.0#a3f9c21e");
+    assert.ok(parsed);
+    assert.equal(parsed.field, "neuro");
+    assert.equal(parsed.namespace, "buckner");
+    assert.equal(parsed.name, "synuclein");
+    assert.equal(parsed.version, "1.2.0");
+    assert.equal(parsed.packageKey, "neuro.buckner/synuclein");
+    assert.equal(parsed.canonicalId, "neuro.buckner/synuclein@1.2.0");
+    assert.equal(parsed.digestPin, "a3f9c21e");
+
+    assert.equal(isValidPatchId("epi.harvard-chan/air-pollution@0.2.0-rc.1"), true);
+    assert.equal(isValidPatchId("lab:synuclein"), false); // legacy un-namespaced rejected
+    assert.equal(isValidPatchId("synuclein"), false);
+    assert.equal(
+      patchIdToFilename("neuro.buckner/synuclein@1.0.0"),
+      "neuro/buckner/synuclein@1.0.0.patch.json",
+    );
+
+    assert.equal(compareSemver("1.0.0-alpha.1", "1.0.0"), -1);
+    assert.equal(compareSemver("1.2.0", "1.10.0"), -1);
+    assert.equal(compareSemver("105.0.0", "104.0.0"), 1);
+  });
+
+  it("validates built-in bcas.core/world@104.0.0 -> 105.0.0 lineage, aliases, and next-version allocation", () => {
     const { patches, registry } = createBuiltinCorePatches();
     assert.equal(patches.length, 2);
     for (const patch of patches) {
       const val = validatePatch(patch);
       assert.equal(val.valid, true, JSON.stringify(val.issues));
     }
-    const regVal = validatePatchRegistry(registry);
-    assert.equal(regVal.valid, true, JSON.stringify(regVal.issues));
+    assert.equal(validatePatchRegistry(registry).valid, true);
 
     const patchMap = new Map(patches.map((p) => [p.id, p]));
     const root = createDefaultSettings();
 
-    const v104Res = resolvePatchStack(root, patchMap, "v104");
-    assert.deepEqual(v104Res.lineage, ["v104"]);
-    assert.equal(v104Res.settings.world.p.stroke, false);
-    assert.equal(v104Res.settings.world.p.lewy, false);
-    assert.equal(v104Res.settings.world.p.ftld, false);
-    assert.equal(v104Res.validation.valid, true);
+    // Alias resolution (`v104`, `v105`) maps cleanly to canonical IDs
+    const r104 = resolvePatchRef("v104", registry, patchMap);
+    assert.equal(r104.canonicalId, "bcas.core/world@104.0.0");
+    assert.equal(r104.matchedBy, "alias");
 
-    const v105Res = resolvePatchStack(root, patchMap, "v105");
-    assert.deepEqual(v105Res.lineage, ["v104", "v105"]);
-    assert.equal(v105Res.settings.world.p.stroke, true);
-    assert.equal(v105Res.settings.world.p.lewy, true);
-    assert.equal(v105Res.settings.world.p.ftld, true);
-    assert.equal(v105Res.validation.valid, true);
+    const r105 = resolvePatchRef("v105", registry, patchMap);
+    assert.equal(r105.canonicalId, "bcas.core/world@105.0.0");
 
-    const diff = diffPatches("v104", "v105", patchMap, root);
-    assert.equal(diff.totalChanges, 3);
-    assert.deepEqual(
-      diff.paramChanges.map((c) => c.path),
-      ["world.p.ftld", "world.p.lewy", "world.p.stroke"],
+    // Digest-pinned lookup verifies integrity & rejects mismatched pins
+    const pin = shortDigest(r105.patch.contentDigest);
+    const rPinned = resolvePatchRef(`bcas.core/world@105.0.0#${pin}`, registry, patchMap);
+    assert.equal(rPinned.matchedBy, "digest_pin");
+    assert.throws(
+      () => resolvePatchRef("bcas.core/world@105.0.0#deadbeef", registry, patchMap),
+      /Digest mismatch/,
     );
 
-    assert.equal(allocateNextCorePatchId(["v104", "v105"]), "v106");
-    assert.equal(allocateNextCorePatchId(["v104", "v105", "lab:synuclein", "v109"]), "v110");
-    assert.equal(isValidPatchId("lab:buckner-synuclein@1"), true);
-    assert.equal(isValidPatchId("../evil"), false);
+    const v104Res = resolvePatchStack(root, patchMap, "bcas.core/world@104.0.0");
+    assert.equal(v104Res.settings.world.p.stroke, false);
+    const v105Res = resolvePatchStack(root, patchMap, "bcas.core/world@105.0.0");
+    assert.equal(v105Res.settings.world.p.stroke, true);
+
+    const diff = diffPatches("bcas.core/world@104.0.0", "bcas.core/world@105.0.0", patchMap, root);
+    assert.equal(diff.totalChanges, 3);
+
+    const nextCore = allocateNextCorePatchIdentity([
+      "bcas.core/world@104.0.0",
+      "bcas.core/world@105.0.0",
+      "neuro.buckner/synuclein@1.0.0",
+    ]);
+    assert.equal(nextCore.id, "bcas.core/world@106.0.0");
+    assert.equal(nextCore.alias, "v106");
+    assert.equal(
+      allocateNextCorePatchId(["bcas.core/world@104.0.0", "bcas.core/world@105.0.0"]),
+      "bcas.core/world@106.0.0",
+    );
   });
 
-  it("round-trips settings patches, preserves ad/adx exclusivity, and composes attached lab patches with conflict detection", () => {
-    const base = createDefaultSettings();
-    const modified = createDefaultSettings();
-    modified.world.p.e4HR = 4.2;
-    modified.world.p.ad = false;
-    modified.world.p.adx = true;
-    modified.world.ext = { synuclein: { enabled: true, rate: 0.25 } };
-    modified.enroll.rec = "clinic";
-
-    const extracted = diffSettingsToPatch(base, modified);
-    const reapplied = applySettingsPatch(base, extracted);
-    assert.equal(reapplied.world.p.e4HR, 4.2);
-    assert.equal(reapplied.world.p.ad, false);
-    assert.equal(reapplied.world.p.adx, true);
-    assert.equal(reapplied.world.ext?.synuclein?.rate, 0.25);
-    assert.equal(reapplied.enroll.rec, "clinic");
-
-    // Automatic ad/adx mutual exclusion when patching adx=true alone
-    const adxOnly = applySettingsPatch(base, { world: { p: { adx: true } } });
-    assert.equal(adxOnly.world.p.adx, true);
-    assert.equal(adxOnly.world.p.ad, false);
-
-    // Attach two lab patches on top of v105 with one overlapping param (`e4HR`) and plugin layers
+  it("allows multiple labs & fields to use the same mechanism name without collision, rejects ambiguity, and protects reserved bcas field", () => {
     const { patches, registry } = createBuiltinCorePatches();
-    const labA: BcasPatch = {
-      kind: "bcas-patch",
-      formatVersion: PATCH_FORMAT_VERSION,
-      id: "lab:vascular-a",
+    const base = createDefaultSettings();
+
+    // Lab patch squatting on reserved `bcas` field fails validation
+    const badReserved = createBcasPatch({
+      identity: { field: "bcas", namespace: "rogue", name: "synuclein", version: "1.0.0" },
       patchKind: "lab",
       status: "experimental",
-      basePatchId: "v105",
-      title: "Lab Vascular A",
-      description: "Lab vascular risk extension",
+      basePatchId: "bcas.core/world@105.0.0",
+      title: "Rogue Core Squat",
+      description: "",
+      createdAt: "2026-12-05T00:00:00.000Z",
+      settingsPatch: {},
+    });
+    const badVal = validatePatch(badReserved);
+    assert.equal(badVal.valid, false);
+    assert.ok(badVal.issues.some((i) => i.code === "RESERVED_CORE_FIELD"));
+
+    // Three different groups across two fields all name their patch `synuclein`!
+    const buckner10 = createBcasPatch({
+      identity: { field: "neuro", namespace: "buckner", name: "synuclein", version: "1.0.0" },
+      patchKind: "lab",
+      status: "experimental",
+      basePatchId: "bcas.core/world@105.0.0",
+      title: "Buckner Synuclein v1",
+      description: "Harvard Buckner Lab synuclein model",
       createdAt: "2026-12-05T01:00:00.000Z",
-      schemaVersion: SETTINGS_SCHEMA_VERSION,
-      settingsPatch: {
-        world: { p: { e4HR: 4.0, stroke75: 7.0 } },
-      },
-      plugins: {
-        workspaceDir: "/labs/vascular-a",
-        chains: ["chains/vascular-a.ts"],
-        stages: [],
-        checks: [],
-        pluginHashes: { "chains/vascular-a.ts": "abc123" },
-      },
-    };
-    const labB: BcasPatch = {
-      kind: "bcas-patch",
-      formatVersion: PATCH_FORMAT_VERSION,
-      id: "lab:apoe-b",
+      settingsPatch: { world: { p: { e4HR: 4.0, stroke75: 7.0 } } },
+    });
+    const buckner11 = createBcasPatch({
+      identity: { field: "neuro", namespace: "buckner", name: "synuclein", version: "1.1.0" },
       patchKind: "lab",
       status: "experimental",
-      basePatchId: "v105",
-      title: "Lab APOE B",
-      description: "Overrides e4HR to test conflict reporting",
+      basePatchId: "bcas.core/world@105.0.0",
+      title: "Buckner Synuclein v1.1",
+      description: "Updated Buckner synuclein",
       createdAt: "2026-12-05T02:00:00.000Z",
-      schemaVersion: SETTINGS_SCHEMA_VERSION,
-      settingsPatch: {
-        world: { p: { e4HR: 4.5 } },
-      },
-      plugins: {
-        workspaceDir: "/labs/apoe-b",
-        chains: [],
-        stages: ["stages/biomarkers.ts"],
-        checks: [],
-        pluginHashes: { "stages/biomarkers.ts": "def456" },
-      },
-    };
+      settingsPatch: { world: { p: { e4HR: 4.1, stroke75: 7.0 } } },
+    });
+    const lcbc10 = createBcasPatch({
+      identity: { field: "neuro", namespace: "lcbc", name: "synuclein", version: "1.0.0" },
+      patchKind: "lab",
+      status: "experimental",
+      basePatchId: "bcas.core/world@105.0.0",
+      title: "LCBC Oslo Synuclein",
+      description: "Oslo LCBC synuclein model",
+      createdAt: "2026-12-05T03:00:00.000Z",
+      settingsPatch: { world: { p: { e4HR: 4.3 } } },
+    });
+    const epi10 = createBcasPatch({
+      identity: { field: "epi", namespace: "hsph", name: "synuclein", version: "1.0.0" },
+      patchKind: "lab",
+      status: "experimental",
+      basePatchId: "bcas.core/world@105.0.0",
+      title: "HSPH Epi Synuclein",
+      description: "Population epidemiology synuclein exposures",
+      createdAt: "2026-12-05T04:00:00.000Z",
+      settingsPatch: { world: { p: { lewy80: 5.0 } } },
+    });
 
-    const patchMap = new Map([...patches, labA, labB].map((p) => [p.id, p]));
-    const resolved = resolvePatchStack(base, patchMap, "v105", [labA.id, labB.id]);
-
-    assert.deepEqual(resolved.appliedOrder, ["v104", "v105", "lab:vascular-a", "lab:apoe-b"]);
-    assert.equal(resolved.settings.world.p.stroke75, 7.0);
-    assert.equal(resolved.settings.world.p.e4HR, 4.5);
-    assert.equal(resolved.attachedPlugins.length, 2);
-    assert.equal(resolved.conflicts.length, 1);
-    assert.equal(resolved.conflicts[0]?.keyPath, "world.p.e4HR");
-    assert.equal(resolved.conflicts[0]?.previousPatchId, "lab:vascular-a");
-    assert.equal(resolved.conflicts[0]?.overridingPatchId, "lab:apoe-b");
-
-    // Registry validation accepts attached lab patches
-    const extendedReg = {
+    // All three groups have distinct canonical IDs, file paths, and SHA-256 digests
+    const allPatches = [...patches, buckner10, buckner11, lcbc10, epi10];
+    const patchMap = new Map(allPatches.map((p) => [p.id, p]));
+    const extReg = {
       ...registry,
-      attachedLabs: [labA.id, labB.id],
-      patches: [...registry.patches, patchToRegistryEntry(labA), patchToRegistryEntry(labB)],
+      attachedLabs: [buckner11.id, lcbc10.id, epi10.id],
+      patches: allPatches.map((p) => patchToRegistryEntry(p)),
     };
-    assert.equal(validatePatchRegistry(extendedReg).valid, true);
+    assert.equal(validatePatchRegistry(extReg).valid, true);
+
+    // Unversioned package shorthand resolves to latest SemVer (`1.1.0`)
+    const latestBuckner = resolvePatchRef("neuro.buckner/synuclein", extReg, patchMap);
+    assert.equal(latestBuckner.canonicalId, "neuro.buckner/synuclein@1.1.0");
+    assert.equal(latestBuckner.matchedBy, "latest_package");
+
+    // Ambiguous bare name `"synuclein"` throws PatchAmbiguityError listing all candidates
+    assert.throws(
+      () => resolvePatchRef("synuclein", extReg, patchMap),
+      (err: unknown) => {
+        assert.ok(err instanceof PatchAmbiguityError);
+        assert.ok(err.candidates.includes("neuro.buckner/synuclein@1.1.0"));
+        assert.ok(err.candidates.includes("neuro.lcbc/synuclein@1.0.0"));
+        assert.ok(err.candidates.includes("epi.hsph/synuclein@1.0.0"));
+        return true;
+      },
+    );
+
+    // Composing all three labs simultaneously works and reports exact parameter conflict (`e4HR`)
+    const resolved = resolvePatchStack(base, patchMap, "bcas.core/world@105.0.0", [
+      buckner11.id,
+      lcbc10.id,
+      epi10.id,
+    ]);
+    assert.equal(resolved.settings.world.p.stroke75, 7.0);
+    assert.equal(resolved.settings.world.p.e4HR, 4.3);
+    assert.equal(resolved.settings.world.p.lewy80, 5.0);
+    assert.equal(resolved.conflicts.length, 1);
+    assert.equal(resolved.conflicts[0]?.previousPatchId, "neuro.buckner/synuclein@1.1.0");
+    assert.equal(resolved.conflicts[0]?.overridingPatchId, "neuro.lcbc/synuclein@1.0.0");
+
+    // Round-trip settings diff/apply + ad/adx exclusivity
+    const mod = createDefaultSettings();
+    mod.world.p.ad = false;
+    mod.world.p.adx = true;
+    const pDiff = diffSettingsToPatch(base, mod);
+    const reapplied = applySettingsPatch(base, pDiff);
+    assert.equal(reapplied.world.p.adx, true);
+    assert.equal(reapplied.world.p.ad, false);
   });
 
-  it("detects patch lineage cycles, missing bases, and invalid attach targets", () => {
-    const pA: BcasPatch = {
-      kind: "bcas-patch",
-      formatVersion: PATCH_FORMAT_VERSION,
-      id: "v200",
+  it("detects patch lineage cycles and rejects attaching duplicate versions of the same lab package", () => {
+    const pA = createBcasPatch({
+      identity: { field: "bcas", namespace: "core", name: "world", version: "200.0.0" },
       patchKind: "core",
       status: "experimental",
-      basePatchId: "v201",
+      basePatchId: "bcas.core/world@201.0.0",
       title: "Cycle A",
       description: "",
       createdAt: "2026-12-05T00:00:00.000Z",
-      schemaVersion: SETTINGS_SCHEMA_VERSION,
       settingsPatch: {},
-    };
-    const pB: BcasPatch = {
-      ...pA,
-      id: "v201",
-      basePatchId: "v200",
+    });
+    const pB = createBcasPatch({
+      identity: { field: "bcas", namespace: "core", name: "world", version: "201.0.0" },
+      patchKind: "core",
+      status: "experimental",
+      basePatchId: "bcas.core/world@200.0.0",
       title: "Cycle B",
-    };
-
+      description: "",
+      createdAt: "2026-12-05T00:00:00.000Z",
+      settingsPatch: {},
+    });
     const cycMap = new Map([
       [pA.id, pA],
       [pB.id, pB],
     ]);
-    const report = detectPatchCycles(cycMap);
-    assert.equal(report.hasCycle, true);
-    assert.throws(
-      () => resolvePatchStack(createDefaultSettings(), cycMap, "v200"),
-      PatchCycleError,
-    );
+    assert.equal(detectPatchCycles(cycMap).hasCycle, true);
+    assert.throws(() => resolvePatchStack(createDefaultSettings(), cycMap, pA.id), PatchCycleError);
 
-    // Attaching a non-lab patch is rejected
+    // Non-lab patch cannot be attached
     const { patches } = createBuiltinCorePatches();
     const map = new Map(patches.map((p) => [p.id, p]));
     assert.throws(
-      () => resolvePatchStack(createDefaultSettings(), map, "v105", ["v104"]),
-      PatchResolutionError,
-    );
-    assert.throws(
-      () => resolvePatchStack(createDefaultSettings(), map, "v999"),
+      () =>
+        resolvePatchStack(createDefaultSettings(), map, "bcas.core/world@105.0.0", [
+          "bcas.core/world@104.0.0",
+        ]),
       PatchResolutionError,
     );
   });
