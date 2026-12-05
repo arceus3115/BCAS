@@ -1,12 +1,15 @@
 # Causal Chains & Runtime Hook Contract
 
-Registered built-in chains (9, topological order):
+Registered built-in chains (12, topological order):
 - `aging` (Aging & personal cognitive drift) — dependsOn: [none], params: 34
 - `falling_resilience` (Resistance, resilience & falling resilience) — dependsOn: [none], params: 6
 - `ad_cascade_basic` (AD cascade (basic)) — dependsOn: [aging, falling_resilience], params: 47
 - `ad_cascade_expanded` (AD cascade (expanded)) — dependsOn: [aging, falling_resilience], params: 51
 - `late` (LATE (TDP-43)) — dependsOn: [falling_resilience], params: 10
 - `cardiovascular` (Cardiovascular & WMH) — dependsOn: [aging, falling_resilience], params: 20
+- `stroke` (Clinical stroke) — dependsOn: [cardiovascular, falling_resilience], params: 11
+- `lewy_body` (Lewy body (α-synuclein)) — dependsOn: [falling_resilience], params: 10
+- `early_non_ad` (FTLD & early-onset non-AD) — dependsOn: [falling_resilience], params: 10
 - `sleep` (Sleep disruption) — dependsOn: [aging, cardiovascular], params: 10
 - `engagement` (Cognitive & social engagement) — dependsOn: [aging, cardiovascular], params: 12
 - `terminal_decline` (Terminal decline) — dependsOn: [cardiovascular], params: 5

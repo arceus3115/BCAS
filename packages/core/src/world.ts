@@ -25,9 +25,16 @@ import {
   evaluatePartTau,
 } from "./chains/aging.ts";
 import { evaluateWmhLesion } from "./chains/cardiovascular.ts";
+import {
+  evaluateEarlyNonAdFraction,
+  FTLD_CTX_PCT_YR,
+  FTLD_HIPP_PCT_YR,
+  FTLD_WB_PCT_YR,
+} from "./chains/early-non-ad.ts";
 import { evaluateEngagementBase } from "./chains/engagement.ts";
 import { evaluateFallingResilienceMultiplier } from "./chains/falling-resilience.ts";
 import { evaluateLateFraction } from "./chains/late.ts";
+import { evaluateLewyFraction, LEWY_HIPP_RATIO, LEWY_WB_RATIO } from "./chains/lewy-body.ts";
 import {
   type CausalChainPlugin,
   type ChainAnnualState,
@@ -36,6 +43,12 @@ import {
   resolveCustomChainParams,
 } from "./chains/registry.ts";
 import { evaluateSleepDisruption } from "./chains/sleep.ts";
+import {
+  evaluateStrokeFraction,
+  STROKE_ACUTE_CTX_PCT,
+  STROKE_ACUTE_HIPP_PCT,
+  STROKE_ACUTE_WB_PCT,
+} from "./chains/stroke.ts";
 import {
   applyBehavioralFloor,
   computeCdrSbScalar,
@@ -532,6 +545,10 @@ function simulatePersonLife(
   const lOn = store.lateOnsetAge[i] ?? Number.NaN;
   const msOn = store.cvRiskOnsetAge[i] ?? Number.NaN;
   const wOn = store.wmhOnsetAge[i] ?? Number.NaN;
+  const sOn = store.strokeOnsetAge[i] ?? Number.NaN;
+  const sSev = store.strokeSeverity[i] ?? 1;
+  const lewyOn = store.lewyOnsetAge[i] ?? Number.NaN;
+  const ftldOn = store.earlyNonAdOnsetAge[i] ?? Number.NaN;
   const wGrow = store.wmhGrowthRate[i] ?? 0;
   const wTop = store.wmhTopMl[i] ?? 70;
   const wRat = wTop / p.wmhSeed - 1;
@@ -578,6 +595,9 @@ function simulatePersonLife(
   const adOn = p.adOnsets !== false;
 
   const lateActive = p.late && Number.isFinite(lOn);
+  const strokeActive = p.stroke && Number.isFinite(sOn);
+  const lewyActive = p.lewy && Number.isFinite(lewyOn);
+  const ftldActive = p.ftld && Number.isFinite(ftldOn);
   const metsActive = p.mets;
   const slOn = k.slOn;
   const enOn = k.enOn;
@@ -1231,9 +1251,15 @@ function simulatePersonLife(
       tPrev = tau;
     }
 
-    // 2. LATE
+    // 2. LATE, Stroke, Lewy Body, and Early-Onset Non-AD (FTLD)
     const lf = evaluateLateFraction(lateActive, lOn, a);
     const lateFlagVal = lateActive && a >= lOn ? 1 : 0;
+    const sf = evaluateStrokeFraction(strokeActive, sOn, a, ivCV, ivA0, ivS);
+    const strokeFlagVal = strokeActive && a >= sOn ? 1 : 0;
+    const lbf = evaluateLewyFraction(lewyActive, lewyOn, a);
+    const lewyFlagVal = lewyActive && a >= lewyOn ? 1 : 0;
+    const ftf = evaluateEarlyNonAdFraction(ftldActive, ftldOn, a);
+    const ftldFlagVal = ftldActive && a >= ftldOn ? 1 : 0;
 
     // 3. Cardiovascular & WMH
     const ms = metsActive && Number.isFinite(msOn) && a >= msOn;
@@ -1380,6 +1406,25 @@ function simulatePersonLife(
     const ltS = bC * p.lateSpd * fxL * lf;
     const ltE = bC * p.lateExe * fxL * lf;
 
+    const stScale = sf > 0 ? bC * sSev * sf : 0;
+    const stM = stScale * p.strokeMem;
+    const stS = stScale * p.strokeSpd;
+    const stE = stScale * p.strokeExe;
+    const stO = stScale * p.strokeMot;
+
+    const lbScale = lbf > 0 ? bC * lbf : 0;
+    const lbM = lbScale * p.lewyMem;
+    const lbS = lbScale * p.lewySpd;
+    const lbE = lbScale * p.lewyExe;
+    const lbO = lbScale * p.lewyMot;
+
+    const ftScale = ftf > 0 ? bC * ftf : 0;
+    const ftM = ftScale * p.ftldMem;
+    const ftS = ftScale * p.ftldSpd;
+    const ftE = ftScale * p.ftldExe;
+    const ftO = ftScale * p.ftldMot;
+    const ftSem = ftScale * p.ftldSem;
+
     const cvM = p.wmhMem * fxC * lsp * vm;
     const wkM = p.wmhMem * fxC * lbp * vm;
     const cvS = p.wmhSpd * fxC * lsp * vm;
@@ -1401,6 +1446,9 @@ function simulatePersonLife(
       eMem -
       adM -
       ltM -
+      stM -
+      lbM -
+      ftM -
       cvM -
       p.sleepMem * fxS * sleepVal +
       brainMem -
@@ -1415,6 +1463,9 @@ function simulatePersonLife(
       eSpd -
       adS -
       ltS -
+      stS -
+      lbS -
+      ftS -
       cvS -
       p.sleepSpd * fxS * sleepVal -
       tq +
@@ -1428,6 +1479,9 @@ function simulatePersonLife(
       eExe -
       adE -
       ltE -
+      stE -
+      lbE -
+      ftE -
       cvE -
       p.sleepExe * fxS * sleepVal -
       tq +
@@ -1439,6 +1493,9 @@ function simulatePersonLife(
       eMot +
       p.engMot * fxE * engDisplay -
       adO -
+      stO -
+      lbO -
+      ftO -
       cvO -
       p.sleepMot * fxS * sleepVal +
       cumHookMot;
@@ -1449,6 +1506,7 @@ function simulatePersonLife(
         semAgeRate * (aAG - ADULT_ANCHOR_AGE) +
         oSm -
         bC * p.tauSem * fxD * cSem -
+        ftSem -
         tq +
         cumHookSem
       : 0;
@@ -1541,6 +1599,9 @@ function simulatePersonLife(
         snapshot.dementiaFlag[i] = dem ? 1 : 0;
         snapshot.vascularRiskFlag[i] = ms ? 1 : 0;
         snapshot.lateFlag[i] = lateFlagVal;
+        snapshot.strokeFlag[i] = strokeFlagVal;
+        snapshot.lewyFlag[i] = lewyFlagVal;
+        snapshot.earlyNonAdFlag[i] = ftldFlagVal;
         snapshot.globalCog[i] = g;
         snapshot.amyloidCl[i] = cl;
         snapshot.ptau217[i] = ptau;
@@ -1593,8 +1654,19 @@ function simulatePersonLife(
       );
       tmOn = mortStep.terminalOnsetAge;
       ht = mortStep.nextTerminalCumulativeHazard;
-      if (yearHookMortMult !== 1) {
-        mortStep.hazard *= yearHookMortMult;
+      let extraMortMult = yearHookMortMult;
+      if (strokeFlagVal === 1 && p.strokeMortHR > 1) {
+        const strokeHrEff = ivCV && sOn >= ivA0 ? 1 + (p.strokeMortHR - 1) * ivS : p.strokeMortHR;
+        extraMortMult *= strokeHrEff;
+      }
+      if (lbf >= 0.25 && p.lewyMortHR > 1) {
+        extraMortMult *= p.lewyMortHR;
+      }
+      if (ftldFlagVal === 1 && p.ftldMortHR > 1) {
+        extraMortMult *= p.ftldMortHR;
+      }
+      if (extraMortMult !== 1) {
+        mortStep.hazard *= extraMortMult;
       }
 
       if (hAdult + mortStep.hazard >= eDeath) {
@@ -1652,6 +1724,20 @@ function simulatePersonLife(
       if (mDrG > 0) oG += mDrG * scale * normal01FromBase(driftBase, 900 + a);
     }
 
+    const stAcute =
+      strokeActive && a <= sOn && sOn < a + 1 ? bBrain * sSev * (ivCV && sOn >= ivA0 ? ivS : 1) : 0;
+    const hSt = stAcute * STROKE_ACUTE_HIPP_PCT;
+    const cSt = stAcute * STROKE_ACUTE_CTX_PCT;
+    const wSt = stAcute * STROKE_ACUTE_WB_PCT;
+
+    const cLb = lbf > 0 ? bBrain * p.lewyCtx * lbf : 0;
+    const hLb = cLb * LEWY_HIPP_RATIO;
+    const wLb = cLb * LEWY_WB_RATIO;
+
+    const hFt = ftf > 0 ? bBrain * FTLD_HIPP_PCT_YR * ftf : 0;
+    const cFt = ftf > 0 ? bBrain * FTLD_CTX_PCT_YR * ftf : 0;
+    const wFt = ftf > 0 ? bBrain * FTLD_WB_PCT_YR * ftf : 0;
+
     const hA = evaluateHippocampalAgingRatePct(a, knee, hPre, hipSlope, hipAcc, hipAt40, hip, agF);
     const hE = hA * (fB - 1);
     const hD =
@@ -1659,7 +1745,10 @@ function simulatePersonLife(
       bBrain * gNn * p.tauHipp * fxD * tadX;
     const hL = bBrain * p.lateHipp * fxL * lf;
     const hM = ms ? p.metsAtrophy * fxC * cvF : 0;
-    const rH = Math.min(50, Math.max(0, hA + hE + hD + hL + hM + yearHookHippPct));
+    const rH = Math.min(
+      50,
+      Math.max(0, hA + hE + hD + hL + hM + hSt + hLb + hFt + yearHookHippPct),
+    );
 
     const cA = rCtx * (accelRate[a] ?? 0) * agF;
     const cE = cA * (fB - 1);
@@ -1668,7 +1757,7 @@ function simulatePersonLife(
       bBrain * gNn * p.tauCtx * fxD * tadX;
     const cL = bBrain * p.lateCtx * fxL * lf;
     const cM = ms ? p.metsCtx * fxC * cvF : 0;
-    const rC = Math.min(50, Math.max(0, cA + cE + cD + cL + cM + yearHookCtxPct));
+    const rC = Math.min(50, Math.max(0, cA + cE + cD + cL + cM + cSt + cLb + cFt + yearHookCtxPct));
 
     const wAgePct = (wbAbs / bpf) * agF;
     const wEng = wAgePct * (fB - 1);
@@ -1677,7 +1766,10 @@ function simulatePersonLife(
       bBrain * gNn * p.tauWB * fxD * tadX;
     const wLate = bBrain * p.lateWB * fxL * lf;
     const wCv = ms ? p.cvWB * fxC * cvF : 0;
-    const rW = Math.min(50, Math.max(0, wAgePct + wEng + wAd + wLate + wCv + yearHookWbPct));
+    const rW = Math.min(
+      50,
+      Math.max(0, wAgePct + wEng + wAd + wLate + wCv + wSt + wLb + wFt + yearHookWbPct),
+    );
 
     hip *= 1 - rH / 100;
     ctx *= 1 - rC / 100;

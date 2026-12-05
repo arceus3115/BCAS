@@ -341,6 +341,37 @@ export interface WorldParams {
   sexSleep: number;
   sexEng: number;
   sexLate: number;
+  stroke: boolean;
+  stroke75: number;
+  strokeDbl: number;
+  strokeMetsHR: number;
+  strokeSevSD: number;
+  strokeMem: number;
+  strokeSpd: number;
+  strokeExe: number;
+  strokeMot: number;
+  strokeMortHR: number;
+  sexStroke: number;
+  lewy: boolean;
+  lewy80: number;
+  lewyAD: number;
+  lewyMem: number;
+  lewySpd: number;
+  lewyExe: number;
+  lewyMot: number;
+  lewyCtx: number;
+  lewyMortHR: number;
+  sexLewy: number;
+  ftld: boolean;
+  ftldRisk: number;
+  ftldPeakAge: number;
+  ftldPeakSD: number;
+  ftldMem: number;
+  ftldSpd: number;
+  ftldExe: number;
+  ftldSem: number;
+  ftldMot: number;
+  ftldMortHR: number;
 }
 
 export type CustomChainParamValues = Readonly<Record<string, number | boolean | string>>;

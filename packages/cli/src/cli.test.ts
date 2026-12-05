@@ -393,7 +393,7 @@ describe("@bcas/cli (`aging-check`) unit & end-to-end suite", () => {
     assert.equal(defEq.status, 0, defEq.stderr);
     const defOut = JSON.parse(defEq.stdout) as EquationsCommandOutput;
     assert.equal(defOut.ok, true);
-    assert.equal(defOut.chains.length, 9);
+    assert.equal(defOut.chains.length, 12);
     assert.match(defOut.text, /AD cascade \(basic\) \(ACTIVE\)/);
     assert.match(defOut.text, /AD cascade \(expanded\) \(INACTIVE\)/);
 

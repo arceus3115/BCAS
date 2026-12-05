@@ -4,6 +4,12 @@
  * Uses SoA TypedArray buffers and stateless keyed PRNG streams with zero per-person allocations.
  */
 
+import { FTLD_MAX_ONSET_AGE, FTLD_MIN_ONSET_AGE } from "./chains/early-non-ad.ts";
+import {
+  LEWY_HAZARD_DOUBLING_YRS,
+  LEWY_HAZARD_PLATEAU_AGE,
+  LEWY_ONSET_MIN_AGE,
+} from "./chains/lewy-body.ts";
 import {
   type CausalChainPlugin,
   type ChainBaselineContext,
@@ -84,6 +90,10 @@ export interface WorldDerivatives {
   readonly alphaW: number;
   readonly expW0: number;
   readonly hW85: number;
+  readonly alphaStroke: number;
+  readonly hStroke75: number;
+  readonly alphaLewy: number;
+  readonly hLewy78: number;
   readonly aC: number;
   readonly sC: number;
   readonly sdS: number;
@@ -189,6 +199,22 @@ export function prepareWorldDerivatives(
   const alphaW = Math.LN2 / params.wmhDbl;
   const expW0 = Math.exp(-(85 - ADULT_ANCHOR_AGE) * alphaW);
   const hW85 = (-Math.log(1 - clamp(params.wmh85, 0, 99.9) / 100) * alphaW) / (1 - expW0);
+
+  const alphaStroke = Math.LN2 / Math.max(0.5, params.strokeDbl);
+  const expStroke0 = Math.exp(-(75 - ADULT_ANCHOR_AGE) * alphaStroke);
+  const hStroke75 =
+    params.stroke75 > 0 && expStroke0 < 1
+      ? (-Math.log(1 - clamp(params.stroke75, 0, 99.9) / 100) * alphaStroke) / (1 - expStroke0)
+      : 0;
+
+  const alphaLewy = Math.LN2 / LEWY_HAZARD_DOUBLING_YRS;
+  const lewyUnitIntegral50To80 =
+    (1 - Math.exp(-(LEWY_HAZARD_PLATEAU_AGE - LEWY_ONSET_MIN_AGE) * alphaLewy)) / alphaLewy +
+    Math.max(0, 80 - LEWY_HAZARD_PLATEAU_AGE);
+  const hLewy78 =
+    params.lewy80 > 0 && lewyUnitIntegral50To80 > 0
+      ? -Math.log(1 - clamp(params.lewy80, 0, 99.9) / 100) / lewyUnitIntegral50To80
+      : 0;
 
   // Reserve & schooling variance reconciliation
   const rr = params.rSesAbility;
@@ -314,6 +340,10 @@ export function prepareWorldDerivatives(
     alphaW,
     expW0,
     hW85,
+    alphaStroke,
+    hStroke75,
+    alphaLewy,
+    hLewy78,
     aC,
     sC,
     sdS,
@@ -435,6 +465,109 @@ function computeWmhOnsetAge(
     (Number.isFinite(msOn) && a0 >= msOn ? fWv : 1) * (Number.isFinite(aOn) && a0 >= aOn ? fWa : 1);
   const eFinal = Math.exp(alphaW * (a0 - 85));
   return 85 + Math.log(((wE - hCum) * alphaW) / (mFinal * hW85) + eFinal) / alphaW;
+}
+
+/**
+ * Allocation-free piecewise hazard integration for acute clinical stroke onset (`>= 40`).
+ */
+function computeStrokeOnsetAge(
+  msOn: number,
+  sexMult: number,
+  metsHR: number,
+  alphaS: number,
+  hS75: number,
+  eStroke: number,
+): number {
+  const baseH = hS75 * sexMult;
+  if (baseH <= 0) return Number.NaN;
+  const hasMs = Number.isFinite(msOn) && msOn < 200;
+  let a0 = ADULT_ANCHOR_AGE;
+  let hCum = 0;
+
+  if (hasMs && msOn > ADULT_ANCHOR_AGE) {
+    const e0 = Math.exp(alphaS * (a0 - 75));
+    const dH = (baseH / alphaS) * (Math.exp(alphaS * (msOn - 75)) - e0);
+    if (hCum + dH >= eStroke) {
+      return 75 + Math.log(((eStroke - hCum) * alphaS) / baseH + e0) / alphaS;
+    }
+    hCum += dH;
+    a0 = msOn;
+  }
+
+  const mFinal = hasMs && a0 >= msOn ? baseH * metsHR : baseH;
+  const eFinal = Math.exp(alphaS * (a0 - 75));
+  return 75 + Math.log(((eStroke - hCum) * alphaS) / mFinal + eFinal) / alphaS;
+}
+
+/**
+ * Allocation-free piecewise hazard integration for Lewy body onset (`>= 50`),
+ * with exponential growth until `LEWY_HAZARD_PLATEAU_AGE` (78) and constant hazard thereafter,
+ * plus co-pathology multiplier `lewyAD` after amyloid onset `aOn`.
+ */
+function computeLewyOnsetAge(
+  aOn: number,
+  sexMult: number,
+  lewyAD: number,
+  alphaL: number,
+  h78: number,
+  eLewy: number,
+): number {
+  const baseH = h78 * sexMult;
+  if (baseH <= 0) return Number.NaN;
+  const pAge = LEWY_HAZARD_PLATEAU_AGE;
+  const hasAmy = Number.isFinite(aOn) && aOn < 200;
+
+  let cut0 = Number.NaN;
+  let cut1 = Number.NaN;
+  if (hasAmy && aOn > LEWY_ONSET_MIN_AGE) {
+    if (aOn < pAge) {
+      cut0 = aOn;
+      cut1 = pAge;
+    } else if (aOn > pAge) {
+      cut0 = pAge;
+      cut1 = aOn;
+    } else {
+      cut0 = pAge;
+    }
+  } else {
+    cut0 = pAge;
+  }
+
+  let a0 = LEWY_ONSET_MIN_AGE;
+  let hCum = 0;
+
+  const trySegment = (segEnd: number): number => {
+    const m = hasAmy && a0 >= aOn ? baseH * lewyAD : baseH;
+    if (segEnd <= pAge) {
+      const e0 = Math.exp(alphaL * (a0 - pAge));
+      const dH = (m / alphaL) * (Math.exp(alphaL * (segEnd - pAge)) - e0);
+      if (hCum + dH >= eLewy) {
+        return pAge + Math.log(((eLewy - hCum) * alphaL) / m + e0) / alphaL;
+      }
+      hCum += dH;
+      a0 = segEnd;
+      return Number.NaN;
+    }
+    const dH = m * (segEnd - a0);
+    if (hCum + dH >= eLewy) {
+      return a0 + (eLewy - hCum) / m;
+    }
+    hCum += dH;
+    a0 = segEnd;
+    return Number.NaN;
+  };
+
+  if (Number.isFinite(cut0) && cut0 > a0) {
+    const hit = trySegment(cut0);
+    if (Number.isFinite(hit)) return hit;
+  }
+  if (Number.isFinite(cut1) && cut1 > a0) {
+    const hit = trySegment(cut1);
+    if (Number.isFinite(hit)) return hit;
+  }
+
+  const mFinal = hasAmy && a0 >= aOn ? baseH * lewyAD : baseH;
+  return a0 + (eLewy - hCum) / mFinal;
 }
 
 /**
@@ -832,7 +965,52 @@ export function initializeBaselinePopulation(
       store.wmhOnsetAge[i] = computeWmhOnsetAge(msOn, aOn, fWv, fWa, k.alphaW, hW85Eff, wE);
     }
 
-    // 13. Terminal decline pace & fixed mortality hazard multiplier
+    // 14. Acute Clinical Stroke onset & severity (v20)
+    if (p.stroke && k.hStroke75 > 0) {
+      const strokeSexMult = female === 1 ? p.sexStroke : 1;
+      const eStroke = exponential(1, seed, StreamId.STROKE_ONSET, i, 0);
+      store.strokeOnsetAge[i] = computeStrokeOnsetAge(
+        msOn,
+        strokeSexMult,
+        p.strokeMetsHR,
+        k.alphaStroke,
+        k.hStroke75,
+        eStroke,
+      );
+      store.strokeSeverity[i] = meanOneLogNormal(
+        p.strokeSevSD,
+        normal01(seed, StreamId.STROKE_SEVERITY, i, 0),
+      );
+    }
+
+    // 15. Lewy Body / Alpha-Synuclein onset (v20)
+    if (p.lewy && k.hLewy78 > 0) {
+      const lewySexMult = female === 1 ? p.sexLewy : 1;
+      const eLewy = exponential(1, seed, StreamId.LEWY_ONSET, i, 0);
+      store.lewyOnsetAge[i] = computeLewyOnsetAge(
+        aOn,
+        lewySexMult,
+        p.lewyAD,
+        k.alphaLewy,
+        k.hLewy78,
+        eLewy,
+      );
+    }
+
+    // 16. Frontotemporal & Early-Onset Non-AD Dementia onset (v20)
+    if (p.ftld && p.ftldRisk > 0) {
+      const uFtld = uniform01(seed, StreamId.EARLY_NON_AD_ONSET, i, 0);
+      if (uFtld < p.ftldRisk / 100) {
+        const zFtld = normal01(seed, StreamId.EARLY_NON_AD_TRAJECTORY, i, 0);
+        store.earlyNonAdOnsetAge[i] = clamp(
+          p.ftldPeakAge + p.ftldPeakSD * zFtld,
+          FTLD_MIN_ONSET_AGE,
+          FTLD_MAX_ONSET_AGE,
+        );
+      }
+    }
+
+    // 17. Terminal decline pace & fixed mortality hazard multiplier
     const tPace = meanOneLogNormal(tsd, normal01(seed, StreamId.TERMINAL_DECLINE, i, 0));
     store.terminalPace[i] = (p.termRate || 0) * tPace;
     store.mortalityFixHr[i] = computeFixedAdultMortalityMultiplier(female, ses, birthYear, p);

@@ -51,6 +51,12 @@ function isChainEnabled(
       return params.late;
     case "cardiovascular":
       return params.mets;
+    case "stroke":
+      return params.stroke;
+    case "lewy_body":
+      return params.lewy;
+    case "early_non_ad":
+      return params.ftld;
     case "sleep":
       return params.sleep;
     case "engagement":

@@ -86,6 +86,10 @@ export interface PopulationStore {
   readonly lateOnsetAge: Float32Array;
   readonly cvRiskOnsetAge: Float32Array;
   readonly wmhOnsetAge: Float32Array;
+  readonly strokeOnsetAge: Float32Array;
+  readonly strokeSeverity: Float32Array;
+  readonly lewyOnsetAge: Float32Array;
+  readonly earlyNonAdOnsetAge: Float32Array;
   readonly mciOnsetAge: Float32Array;
   readonly dementiaOnsetAge: Float32Array;
 
@@ -103,6 +107,9 @@ export interface StudyYearSnapshot {
   readonly dementiaFlag: Uint8Array;
   readonly vascularRiskFlag: Uint8Array;
   readonly lateFlag: Uint8Array;
+  readonly strokeFlag: Uint8Array;
+  readonly lewyFlag: Uint8Array;
+  readonly earlyNonAdFlag: Uint8Array;
   readonly globalCog: Float32Array;
   readonly amyloidCl: Float32Array;
   readonly ptau217: Float32Array;
@@ -223,6 +230,10 @@ export function createPopulationStore(
     lateOnsetAge: nanFloat32(count),
     cvRiskOnsetAge: nanFloat32(count),
     wmhOnsetAge: nanFloat32(count),
+    strokeOnsetAge: nanFloat32(count),
+    strokeSeverity: new Float32Array(count),
+    lewyOnsetAge: nanFloat32(count),
+    earlyNonAdOnsetAge: nanFloat32(count),
     mciOnsetAge: nanFloat32(count),
     dementiaOnsetAge: nanFloat32(count),
     extraChannels: createExtraChannelBuffers(count, extraChannelIds),
@@ -262,6 +273,9 @@ export function createStudyYearSnapshot(
     dementiaFlag: new Uint8Array(count),
     vascularRiskFlag: new Uint8Array(count),
     lateFlag: new Uint8Array(count),
+    strokeFlag: new Uint8Array(count),
+    lewyFlag: new Uint8Array(count),
+    earlyNonAdFlag: new Uint8Array(count),
     globalCog: nanFloat32(count),
     amyloidCl,
     ptau217,
