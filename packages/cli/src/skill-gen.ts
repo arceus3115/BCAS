@@ -98,6 +98,10 @@ export function generateSkillBundle(): SkillBundleFiles {
     "## Snapshot-Replay Parity Invariant",
     "Never hold hidden mutable closures between years inside `stepYear` unless strictly derived from `state` and `extraChannels`—`bcas check` enforces bit-identical `runWorld()` snapshot vs. `evaluateLife()` replay.",
     "",
+    "## Running Worlds & Paired Counterfactuals",
+    "- Preferred signature: `runWorld(config, { chainRegistry, cohort, mortality })` (legacy positional form remains supported).",
+    "- Paired same-life counterfactuals across subgroups & strata (`cohorts | sex | apoe | age_bands`): `compareWorlds(baseWorldOrConfig, candWorldOrConfig, { subgroup, strataPreset, chainRegistry })` (or CLI `bcas compare-worlds` / MCP `compare_worlds`).",
+    "",
   ].join("\n");
 
   const stagesDoc = [
@@ -114,8 +118,9 @@ export function generateSkillBundle(): SkillBundleFiles {
     '2. **Wrap an Upstream Stage**: `defineStageWrapper({ stageId: "measurement", id: "...", execute(ctx, cfg, next) { ... } })`.',
     "   - Preserves upstream stage ID & output contract so all downstream stages (`analysis`, `followup`, `intervention`, `export`) inherit your behavior automatically.",
     "",
-    "## Open `extraChannels` Flow",
+    "## Open `extraChannels` & Extensible Stage Config Flow",
     "- Any channel declared on a `CausalChainPlugin` is automatically allocated in `PopulationStore`/`StudyYearSnapshot`, included in `AnalysisStageOutput.extraChannelSummaries`, and exported in `studyyear.csv`, `visits.csv`, and `dictionary.csv`.",
+    "- Custom stage settings serialize cleanly under optional `SettingsDocument.stages[stageId]` (automatically forwarded by `settingsToStageConfigs()`, linted by `bcas lint`, and tracked by Web UI diff/revert).",
     "",
   ].join("\n");
 

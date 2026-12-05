@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createDefaultChainRegistry } from "./chains/index.ts";
 import {
   applyBehavioralFloor,
   CdrStageCode,
@@ -335,5 +336,15 @@ describe("@bcas/core clinical staging, causal chains, world engine & replay", ()
     assert.ok(termShare > 0.25 && termShare < 0.36, `termShare=${termShare}`);
     assert.ok(amyPosLiving > 5_000 && tauPosLiving > 1_000 && demLiving > 1_000);
     assert.ok(mciLiving > 1_000 && lateLiving > 500);
+  });
+
+  it("accepts runWorld(config, options?) identically to legacy positional signature", () => {
+    const cfg = createDefaultWorldConfig();
+    cfg.p.N = 1_000;
+    const reg = createDefaultChainRegistry();
+    const wNew = runWorld(cfg, { chainRegistry: reg });
+    const wLegacy = runWorld(cfg, cfg.cohort, cfg.mortality, { chainRegistry: reg });
+    assert.deepEqual(wNew.snapshot.episodic, wLegacy.snapshot.episodic);
+    assert.deepEqual(wNew.population.deathAge, wLegacy.population.deathAge);
   });
 });

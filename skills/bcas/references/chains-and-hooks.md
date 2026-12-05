@@ -21,3 +21,7 @@ Use `defineCausalChain` from `@bcas/core`:
 
 ## Snapshot-Replay Parity Invariant
 Never hold hidden mutable closures between years inside `stepYear` unless strictly derived from `state` and `extraChannels`—`bcas check` enforces bit-identical `runWorld()` snapshot vs. `evaluateLife()` replay.
+
+## Running Worlds & Paired Counterfactuals
+- Preferred signature: `runWorld(config, { chainRegistry, cohort, mortality })` (legacy positional form remains supported).
+- Paired same-life counterfactuals across subgroups & strata (`cohorts | sex | apoe | age_bands`): `compareWorlds(baseWorldOrConfig, candWorldOrConfig, { subgroup, strataPreset, chainRegistry })` (or CLI `bcas compare-worlds` / MCP `compare_worlds`).

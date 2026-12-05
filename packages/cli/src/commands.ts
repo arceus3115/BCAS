@@ -8,17 +8,24 @@ import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   type AnalysisVarId,
+  type ChainRegistry,
+  type CompareWorldsResult,
+  compareWorlds,
   createDefaultSettings,
   describeWorldEquations,
   evaluateRealityChecks,
   PHENOTYPE_IDS,
   type PhenotypeId,
+  type RealityCheckRegistry,
   type RealityCheckScorecard,
   runWorld,
   type ScorecardDiff,
   type SettingsDocument,
   validateWorldConfig,
   type WorldEquationsSummary,
+  type WorldParams,
+  type WorldStratumPreset,
+  type WorldSubgroupFilter,
 } from "@bcas/core";
 import {
   type AnalysisStageOutput,
@@ -374,6 +381,14 @@ export function formatHelpText(): string {
     "  preview --out <dir> [--config <path>] [--N <n>] [--json]",
     "      Generate headless pure-SVG diagnostic plots (reality-checks.svg and",
     "      trajectories.svg) into <dir> using zero external charting libraries.",
+    "",
+    "  compare-worlds --candidate-patch <json> [--baseline-patch <json>]",
+    "                 [--config <path>] [--workspace <dir>] [--N <n>] [--seed <int>]",
+    "                 [--age-min <y>] [--age-max <y>] [--birth-min <y>] [--birth-max <y>]",
+    "                 [--sex <women|men>] [--all-lives] [--strata <cohorts|sex|apoe|age_bands>]",
+    "                 [--no-checks] [--json]",
+    "      Run a paired same-life counterfactual comparison between baseline and candidate",
+    "      world patches across a target subgroup and optional strata.",
     "",
     "  --help, -h",
     "      Show this usage summary.",
@@ -962,6 +977,137 @@ export function runPreviewCommand(
     exitCode: 0,
     text: `${lines.join("\n")}\n`,
     data,
+  };
+}
+
+export interface CompareWorldsCommandOptions {
+  readonly configPath?: string | undefined;
+  readonly baselinePatch?: Record<string, unknown> | undefined;
+  readonly candidatePatch: Record<string, unknown>;
+  readonly populationN?: number | undefined;
+  readonly seed?: number | undefined;
+  readonly subgroup?: WorldSubgroupFilter | undefined;
+  readonly strataPreset?: WorldStratumPreset | undefined;
+  readonly includeScorecard?: boolean | undefined;
+  readonly chainRegistry?: ChainRegistry<WorldParams> | undefined;
+  readonly realityCheckRegistry?: RealityCheckRegistry | undefined;
+}
+
+export interface CompareWorldsCommandOutput {
+  readonly ok: boolean;
+  readonly configPath: string;
+  readonly comparison: CompareWorldsResult;
+  readonly elapsedMs: number;
+}
+
+function applyJsonWorldPatch(
+  settings: SettingsDocument,
+  patch: Record<string, unknown> | undefined,
+  label: string,
+  chainRegistry?: ChainRegistry<WorldParams>,
+): void {
+  if (!patch) return;
+  const targetP = settings.world.p as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "ext") {
+      if (typeof v !== "object" || v === null || Array.isArray(v)) {
+        throw new CliConfigError(`${label}.ext must be a plain object.`, 2);
+      }
+      const nextExt = { ...(settings.world.ext ?? {}) };
+      for (const [cid, cvals] of Object.entries(v as Record<string, unknown>)) {
+        if (typeof cvals !== "object" || cvals === null || Array.isArray(cvals)) {
+          throw new CliConfigError(`${label}.ext.${cid} must be a plain object.`, 2);
+        }
+        nextExt[cid] = {
+          ...(nextExt[cid] ?? {}),
+          ...(cvals as Record<string, number | boolean | string>),
+        };
+      }
+      settings.world.ext = nextExt;
+      continue;
+    }
+    if (!Object.hasOwn(targetP, k)) {
+      throw new CliConfigError(`Unknown WorldParams key "${k}" in ${label}.`, 2);
+    }
+    targetP[k] = v;
+  }
+  const val = validateWorldConfig(settings.world, chainRegistry);
+  if (!val.valid) {
+    const first = val.issues.find((i) => i.severity === "error");
+    throw new CliConfigError(
+      `Invalid ${label}: ${first?.path ?? ""} ${first?.message ?? "validation failed"}`.trim(),
+      2,
+      val.issues,
+    );
+  }
+}
+
+/** Run `bcas compare-worlds` paired counterfactual comparison. */
+export function runCompareWorldsCommand(
+  options: CompareWorldsCommandOptions,
+): CommandOutcome<CompareWorldsCommandOutput> {
+  const t0 = performance.now();
+  const baseLoaded = loadValidatedSettings(
+    options.configPath,
+    options.chainRegistry ? { chainRegistry: options.chainRegistry } : undefined,
+  );
+  const baseSettings = structuredClone(baseLoaded.settings);
+  const candSettings = structuredClone(baseLoaded.settings);
+
+  applyPopulationOverride(baseSettings, options.populationN);
+  applyPopulationOverride(candSettings, options.populationN);
+  if (options.seed !== undefined) {
+    baseSettings.world.p.seed = options.seed;
+    candSettings.world.p.seed = options.seed;
+  }
+
+  applyJsonWorldPatch(baseSettings, options.baselinePatch, "baseline-patch", options.chainRegistry);
+  applyJsonWorldPatch(
+    candSettings,
+    options.candidatePatch,
+    "candidate-patch",
+    options.chainRegistry,
+  );
+
+  const comparison = compareWorlds(baseSettings.world, candSettings.world, {
+    subgroup: options.subgroup,
+    strataPreset: options.strataPreset,
+    includeScorecard: options.includeScorecard,
+    chainRegistry: options.chainRegistry,
+    realityCheckRegistry: options.realityCheckRegistry,
+  });
+
+  const elapsedMs = performance.now() - t0;
+  const fmt = (v: number | null, digits = 2, suffix = ""): string =>
+    v === null || !Number.isFinite(v) ? "n/a" : `${v.toFixed(digits)}${suffix}`;
+  const fmtDelta = (v: number | null, digits = 2, suffix = ""): string =>
+    v === null || !Number.isFinite(v) ? "n/a" : `${v >= 0 ? "+" : ""}${v.toFixed(digits)}${suffix}`;
+
+  const lines: string[] = [
+    `BCAS Paired-World Counterfactual Comparison (${baseLoaded.configPath})`,
+    `N=${comparison.populationSize.toLocaleString("en-US")}, seed=${comparison.seed}, studyYear=${comparison.studyYear}, elapsed=${elapsedMs.toFixed(1)} ms`,
+    "",
+  ];
+  const rows = [comparison.overall, ...comparison.strata];
+  for (const row of rows) {
+    lines.push(
+      `  ${row.label.padEnd(28)} baseN=${String(row.baseline.count).padStart(6)} candN=${String(row.candidate.count).padStart(6)} | Dem=${fmt(row.baseline.dementiaPct, 2, "%")} -> ${fmt(row.candidate.dementiaPct, 2, "%")} (${fmtDelta(row.deltas.dementiaPct, 2, "pp")}) | CV60=${fmt(row.baseline.vascularRiskBy60Pct, 2, "%")} -> ${fmt(row.candidate.vascularRiskBy60Pct, 2, "%")} (${fmtDelta(row.deltas.vascularRiskBy60Pct, 2, "pp")}) | Mem=${fmtDelta(row.deltas.meanEpisodic, 3)}`,
+    );
+  }
+  if (comparison.scorecardDiff) {
+    lines.push("");
+    lines.push(`Reality Checks: ${comparison.scorecardDiff.summary}`);
+  }
+
+  return {
+    exitCode: 0,
+    text: `${lines.join("\n")}\n`,
+    data: {
+      ok: true,
+      configPath: baseLoaded.configPath,
+      comparison,
+      elapsedMs,
+    },
   };
 }
 

@@ -44,7 +44,7 @@ export function createDefaultStageRegistry(options?: WorldStageOptions): StageRe
 
 /** Convert a v104-compatible `SettingsDocument` into a `stageConfigs` map for `runPipeline`. */
 export function settingsToStageConfigs(settings: SettingsDocument): Record<string, unknown> {
-  return {
+  const configs: Record<string, unknown> = {
     world: structuredClone(settings.world),
     enrollment: { ...settings.enroll },
     selection: structuredClone(settings.select),
@@ -55,6 +55,17 @@ export function settingsToStageConfigs(settings: SettingsDocument): Record<strin
     export: { ...exportStage.defaultConfig },
     imagine: { ...imagineStage.defaultConfig },
   };
+  if (settings.stages) {
+    for (const [stageId, stageCfg] of Object.entries(settings.stages)) {
+      const base = configs[stageId];
+      if (typeof base === "object" && base !== null && !Array.isArray(base)) {
+        configs[stageId] = { ...(base as Record<string, unknown>), ...structuredClone(stageCfg) };
+      } else {
+        configs[stageId] = structuredClone(stageCfg);
+      }
+    }
+  }
+  return configs;
 }
 
 /** Create default stage configurations across all canonical BCAS stages. */

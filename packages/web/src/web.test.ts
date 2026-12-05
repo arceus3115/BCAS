@@ -21,6 +21,7 @@ import {
   createWorkerSessionState,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
+  getCustomStageConfig,
   getMeasurementControlSections,
   getSelectionStrategySchema,
   getStageControlSections,
@@ -54,6 +55,7 @@ import {
   renderWorldSurvivalSvg,
   revertSettingsDiffEntry,
   setCohortCurveKnot,
+  setCustomStageParamValue,
   setSelectionCriteriaValue,
   setWorldParamValue,
   WEB_STAGE_DESCRIPTORS,
@@ -475,16 +477,24 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     setWorldParamValue(current, "seed", 42);
     setSelectionCriteriaValue(current, "a4_like", "n", 1200);
     setCohortCurveKnot(current, "edu", "both", 0, 50);
+    setCustomStageParamValue(current, "biomarker_timelines", "sampleSize", 45);
+    const mergedStage = getCustomStageConfig(current, "biomarker_timelines", {
+      sampleSize: 30,
+      windowYears: 20,
+    });
+    assert.equal(mergedStage.sampleSize, 45);
+    assert.equal(mergedStage.windowYears, 20);
 
     const diff = computeSettingsDiff(current, baseline);
-    assert.equal(diff.totalDiffCount, 3);
+    assert.equal(diff.totalDiffCount, 4);
     assert.equal(diff.worldDiffCount, 2);
-    assert.equal(diff.studyDiffCount, 1);
+    assert.equal(diff.studyDiffCount, 2);
 
     for (const entry of diff.entries) {
       revertSettingsDiffEntry(current, baseline, entry);
     }
     assert.equal(computeSettingsDiff(current, baseline).totalDiffCount, 0);
+    assert.equal(current.stages, undefined);
 
     // Ensure every static byId(...) selector in app.ts and app-notes.ts exists in index.html
     const html = readFileSync(join(TEST_DIR, "index.html"), "utf8");

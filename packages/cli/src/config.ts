@@ -170,6 +170,35 @@ function validateDownstreamStageBlocks(
       issues.push(prefixIssuePath(docKey, issue));
     }
   }
+
+  if ("stages" in raw && raw.stages !== undefined) {
+    if (!isPlainObject(raw.stages)) {
+      pushLintIssue(
+        issues,
+        "stages",
+        "INVALID_TYPE",
+        "`stages` must be a plain object keyed by stage ID.",
+      );
+    } else {
+      for (const [stageId, stageCfg] of Object.entries(raw.stages)) {
+        if (!isPlainObject(stageCfg)) {
+          pushLintIssue(
+            issues,
+            `stages.${stageId}`,
+            "INVALID_TYPE",
+            `Stage config "stages.${stageId}" must be a plain object.`,
+          );
+          continue;
+        }
+        const plugin = stageRegistry.get(stageId);
+        if (!plugin) continue;
+        const stageIssues = plugin.validateConfig(stageCfg);
+        for (const issue of stageIssues) {
+          issues.push(prefixIssuePath(`stages.${stageId}`, issue));
+        }
+      }
+    }
+  }
 }
 
 export interface LintOptions {

@@ -244,5 +244,18 @@ describe("@bcas/core parameter schemas and v104 settings", () => {
       () => parseSettingsJson(JSON.stringify({ kind: "other" })),
       /Invalid BCAS settings/,
     );
+
+    // Extensible SettingsDocument.stages bucket round-trips cleanly and omits when empty
+    const extSettings = createDefaultSettings();
+    assert.equal(extSettings.stages, undefined);
+    extSettings.stages = {
+      biomarker_timelines: { sampleSize: 30, windowYears: 20, minContributing: 5 },
+    };
+    const serializedExt = serializeSettingsJson(extSettings);
+    const parsedExt = parseSettingsJson(serializedExt);
+    assert.equal(parsedExt.validation.valid, true);
+    assert.deepEqual(parsedExt.settings.stages, {
+      biomarker_timelines: { sampleSize: 30, windowYears: 20, minContributing: 5 },
+    });
   });
 });

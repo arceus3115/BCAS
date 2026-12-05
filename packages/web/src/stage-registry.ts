@@ -5,6 +5,7 @@
  * rather than updating scattered routing maps across `app.ts` and tests.
  */
 
+import type { ParamDef } from "@bcas/core";
 import { PIPELINE_STAGES, type PipelineStageId, type PipelineStageMeta } from "./pipeline-icons.ts";
 
 export type WebInspectorScope = "world" | "study";
@@ -25,6 +26,10 @@ export interface WebStageDescriptor extends PipelineStageMeta {
   readonly studyCategory?: WebStudyCategory;
   /** Optional stage-scoped "Run" action button ID in the panel header. */
   readonly runButtonId?: string;
+  /** Optional parameter schema for extensible stage controls serialized under `settings.stages[canonicalStageId]`. */
+  readonly paramsSchema?: readonly ParamDef[];
+  /** Optional default config object when serialized under `settings.stages[canonicalStageId]`. */
+  readonly defaultConfig?: Readonly<Record<string, unknown>>;
   /** True for the reserved final extensibility slot (`imagine`). */
   readonly isExtensibilitySlot?: boolean;
 }

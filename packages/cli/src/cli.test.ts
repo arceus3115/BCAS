@@ -14,6 +14,7 @@ import {
 import { type StagePlugin, StageRegistry } from "@bcas/stages";
 import {
   type BenchCommandOutput,
+  type CompareWorldsCommandOutput,
   type EquationsCommandOutput,
   type EvaluateBiasCommandOutput,
   type ExportCommandOutput,
@@ -477,5 +478,29 @@ describe("@bcas/cli (`aging-check`) unit & end-to-end suite", () => {
     assert.match(rcSvg, /Amyloid\+ &amp; CU \(Ages 50–59\)/);
     assert.match(trajSvg, /Amyloid PET \(CL\) by APOE e4 Dosage/);
     assert.match(trajSvg, /Hippocampal Volume \(mL\) by Clinical Fate/);
+  });
+
+  it("runs paired same-life counterfactual comparisons via `compare-worlds`", () => {
+    const res = runCliSubprocess([
+      "compare-worlds",
+      "--candidate-patch",
+      '{"child":true}',
+      "--age-min",
+      "80",
+      "--age-max",
+      "90",
+      "--strata",
+      "sex",
+      "--N",
+      "6000",
+      "--json",
+    ]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout) as CompareWorldsCommandOutput;
+    assert.equal(out.ok, true);
+    assert.equal(out.comparison.populationSize, 6000);
+    assert.equal(out.comparison.strata.length, 2);
+    assert.ok(out.comparison.overall.sameLifeTransition.diedInChildhoodInCandidateCount > 0);
+    assert.ok(out.comparison.scorecardDiff !== null);
   });
 });

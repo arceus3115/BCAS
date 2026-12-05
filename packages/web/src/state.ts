@@ -469,7 +469,8 @@ export interface ParamDiffEntry {
     | "selectCriteria"
     | "analysis"
     | "followup"
-    | "intervention";
+    | "intervention"
+    | "customStage";
   readonly revertTarget: string;
 }
 
@@ -722,6 +723,34 @@ export function computeSettingsDiff(
     }
   }
 
+  // 9. Extensible stage configurations (`settings.stages[stageId]`)
+  const stageIds = new Set<string>([
+    ...Object.keys(current.stages ?? {}),
+    ...Object.keys(baseline.stages ?? {}),
+  ]);
+  for (const stageId of [...stageIds].sort()) {
+    const curStage = current.stages?.[stageId] ?? {};
+    const baseStage = baseline.stages?.[stageId] ?? {};
+    const paramKeys = new Set<string>([...Object.keys(curStage), ...Object.keys(baseStage)]);
+    for (const key of [...paramKeys].sort()) {
+      const curVal = curStage[key];
+      const baseVal = baseStage[key];
+      if (JSON.stringify(curVal) !== JSON.stringify(baseVal)) {
+        entries.push({
+          scope: "study",
+          section: "Custom Stage",
+          group: stageId,
+          key: `stages.${stageId}.${key}`,
+          label: `${stageId}.${key}`,
+          baselineValue: fmtDiffVal(baseVal),
+          currentValue: fmtDiffVal(curVal),
+          revertKind: "customStage",
+          revertTarget: `${stageId}:${key}`,
+        });
+      }
+    }
+  }
+
   const worldDiffCount = entries.filter((e) => e.scope === "world").length;
   const studyDiffCount = entries.length - worldDiffCount;
   return {
@@ -793,7 +822,54 @@ export function revertSettingsDiffEntry(
       cur[entry.revertTarget] = base[entry.revertTarget];
       break;
     }
+    case "customStage": {
+      const colonIdx = entry.revertTarget.indexOf(":");
+      if (colonIdx > 0) {
+        const stageId = entry.revertTarget.slice(0, colonIdx);
+        const paramKey = entry.revertTarget.slice(colonIdx + 1);
+        const baseStage = baseline.stages?.[stageId];
+        const hasBase = baseStage !== undefined && Object.hasOwn(baseStage, paramKey);
+        if (hasBase) {
+          if (!settings.stages) settings.stages = {};
+          if (!settings.stages[stageId]) settings.stages[stageId] = {};
+          settings.stages[stageId][paramKey] = structuredClone(baseStage[paramKey]);
+        } else if (settings.stages?.[stageId]) {
+          delete settings.stages[stageId][paramKey];
+          if (Object.keys(settings.stages[stageId]).length === 0) {
+            delete settings.stages[stageId];
+          }
+          if (Object.keys(settings.stages).length === 0) {
+            delete settings.stages;
+          }
+        }
+      }
+      break;
+    }
   }
+}
+
+/** Read a merged config object for an extensible stage from `settings.stages[stageId]`. */
+export function getCustomStageConfig<T extends Record<string, unknown>>(
+  settings: SettingsDocument,
+  stageId: string,
+  defaultConfig: T,
+): T {
+  const overrides = settings.stages?.[stageId];
+  return overrides
+    ? ({ ...structuredClone(defaultConfig), ...structuredClone(overrides) } as T)
+    : structuredClone(defaultConfig);
+}
+
+/** Update a single parameter inside `settings.stages[stageId]`, pruning empty buckets cleanly. */
+export function setCustomStageParamValue(
+  settings: SettingsDocument,
+  stageId: string,
+  key: string,
+  value: unknown,
+): void {
+  if (!settings.stages) settings.stages = {};
+  if (!settings.stages[stageId]) settings.stages[stageId] = {};
+  settings.stages[stageId][key] = structuredClone(value);
 }
 
 /** Serialize active BCAS settings to versioned v104-compatible JSON text. */
