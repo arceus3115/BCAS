@@ -548,6 +548,7 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
         join(tmpOut, "core", "index.js"),
         join(tmpOut, "stages", "index.js"),
         join(tmpOut, "configs", "v104-baseline.json"),
+        join(tmpOut, "configs", "v105-default.json"),
         join(tmpOut, "configs", "insights.json"),
       ];
       for (const f of requiredFiles) {

@@ -76,6 +76,9 @@ export type LifeEventKind =
   | "wmh"
   | "hippKnee"
   | "late"
+  | "stroke"
+  | "lewy"
+  | "ftld"
   | "cdr1"
   | "cdr2"
   | "cdr3"
@@ -715,9 +718,12 @@ export interface WorkspaceLoadedPayload {
 export type AggregateChainId =
   | "aging"
   | "mets"
+  | "stroke"
   | "ad"
   | "adx"
   | "late"
+  | "lewy"
+  | "ftld"
   | "part"
   | "sleep"
   | "engage";

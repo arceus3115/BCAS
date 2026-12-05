@@ -563,6 +563,21 @@ function buildLifePayload(
   if (Number.isFinite(lateOn) && lateOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
     pushMarker("late", "LATE", lateOn);
   }
+  const strokeOn = pop.strokeOnsetAge[personId] ?? Number.NaN;
+  if (
+    Number.isFinite(strokeOn) &&
+    strokeOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)
+  ) {
+    pushMarker("stroke", "Stroke", strokeOn);
+  }
+  const lewyOn = pop.lewyOnsetAge[personId] ?? Number.NaN;
+  if (Number.isFinite(lewyOn) && lewyOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
+    pushMarker("lewy", "Lewy", lewyOn);
+  }
+  const ftldOn = pop.earlyNonAdOnsetAge[personId] ?? Number.NaN;
+  if (Number.isFinite(ftldOn) && ftldOn < (Number.isFinite(traj.deathAge) ? traj.deathAge : 999)) {
+    pushMarker("ftld", "FTLD/EO", ftldOn);
+  }
   pushMarker("mci", "MCI", traj.mciOnsetAge);
   pushMarker("dementia", "Dementia", traj.dementiaOnsetAge);
 

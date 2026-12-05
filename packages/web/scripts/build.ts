@@ -280,6 +280,10 @@ export function buildWeb(options: WebBuildOptions = {}): WebBuildResult {
       destRel: join("configs", "v104-baseline.json"),
     },
     {
+      src: join(repoRoot, "configs", "v105-default.json"),
+      destRel: join("configs", "v105-default.json"),
+    },
+    {
       src: join(repoRoot, "configs", "insights.json"),
       destRel: join("configs", "insights.json"),
     },

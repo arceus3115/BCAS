@@ -207,8 +207,12 @@ function markerStrokeColor(kind: LifeEventMarker["kind"]): string {
     case "amyloid":
     case "late":
       return CB_CSS.amber;
+    case "stroke":
     case "tau":
       return CB_CSS.vermilion;
+    case "lewy":
+    case "ftld":
+      return CB_CSS.purple;
     case "hippKnee":
       return CB_CSS.teal;
     case "mci":
@@ -2078,9 +2082,12 @@ export const AGGREGATE_CHAIN_META: readonly {
 }[] = [
   { id: "aging", label: "Aging" },
   { id: "mets", label: "Vascular / WMH" },
+  { id: "stroke", label: "Clinical stroke" },
   { id: "ad", label: "AD cascade (basic)" },
   { id: "adx", label: "AD cascade (expanded)" },
   { id: "late", label: "LATE" },
+  { id: "lewy", label: "Lewy body" },
+  { id: "ftld", label: "FTLD / Early-onset" },
   { id: "part", label: "PART" },
   { id: "sleep", label: "Sleep" },
   { id: "engage", label: "Engagement" },

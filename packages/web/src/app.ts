@@ -1838,7 +1838,7 @@ class BcasWebApp {
 
   private async loadBaselineFromDist(): Promise<void> {
     try {
-      const resp = await fetch("../configs/v104-baseline.json");
+      const resp = await fetch("../configs/v105-default.json");
       if (!resp.ok) return;
       const text = await resp.text();
       const parsed = loadSettingsFromJsonText(text);
