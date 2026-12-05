@@ -26,8 +26,75 @@ Or launch a **personal lab workspace** (auto-initializes folders, builds the bro
 npx bcas start ./my-lab
 ```
 
-### Option B — Test a Hypothesis in One Command (Instant Evidence Card)
-No JSON files or boilerplate needed — change parameters with plain `--set key=value` flags and open a self-contained HTML/SVG **Science Mockup** card ready for lab meeting:
+### Option B — Work Through a Coding Agent (Plain English → Interactive Evidence)
+Most scientists do not need to memorize parameter names or CLI flags. Connect BCAS once to your coding agent (Claude Code, Codex, OpenCode, Antigravity, etc.) so it gets the BCAS skill, schema contracts, and MCP config:
+```bash
+# Initialize a workspace and configure your coding agent
+npx bcas init ./my-lab --name "My Lab Study"
+npx bcas init-agent --target all --dir ./my-lab --workspace ./my-lab
+```
+Then describe what you want to explore in plain English:
+- *"Test what happens if APOE4 risk were stronger (HR = 4.0), stratify by APOE genotype, and open an Evidence Card."*
+- *"Run a vascular risk sensitivity sweep and compare it side-by-side against the expanded AD cascade on the exact same 120,000 lives."*
+- *"Model an alpha-synuclein pathway from published rates, verify it against the 12 empirical reality checks, and preview it live in the browser."*
+
+Under the hood, the agent invokes deterministic BCAS primitives (`bcas experiment`, `bcas mockup --compare`, `bcas scaffold`, `bcas check`, `bcas dev`) and hands back shareable HTML/SVG **Evidence Cards**, side-by-side divergence reports, live browser sliders, and a reproducible run ledger.
+
+---
+
+## AI Coding Agents, MCP Server & Benchmarks
+
+BCAS is designed to pair seamlessly with AI coding agents at minimal token cost.
+
+### Portable Skill & 5-Stage Spec Cycle
+The portable skill lives in [`skills/bcas/SKILL.md`](./skills/bcas/SKILL.md) (kept byte-identical to live registries via `npm run sync:skills`). For larger custom-biology extensions, you can also author a structured science brief and run an isolated git-worktree build cycle:
+```bash
+npx bcas spec vascular-wmh --type chain \
+  --hypothesis "WMH burden reduces cognitive reserve independently of amyloid" \
+  --citation "DeCarli et al. 2019"
+npx bcas run-spec ledger/specs/vascular-wmh.md --worktree --harness claude
+```
+
+### Stdio MCP Server (`bcas-mcp`)
+```bash
+node packages/mcp/src/server.ts --workspace ./my-lab
+```
+Exposes **7 zero-dependency JSON-RPC 2.0 tools** (all supporting `detail: "compact" | "full"`):
+- `get_invariants` — Scientific invariants, v104 baseline metadata, and insights registry
+- `run_simulation` — Run `World` + empirical reality checks (with core overrides and custom `ext` chain patches)
+- `compare_worlds` — Paired same-life counterfactual comparison across subgroup filters and strata (`cohorts`, `sex`, `apoe`, `age_bands`)
+- `test_selection_filter` — Evaluate selection presets (`superager`, `maintainer`, `a4_like`, etc.) comparing `true` vs. `measured` bias and Jaccard overlap
+- `run_intervention_trial` — Counterfactual randomized trial comparison against untreated trajectories
+- `mutate_causal_chain` — Test causal toggle/parameter mutations against the full reality-check scorecard
+- `get_equations` — Live equations derived directly from active schemas and loaded plugins
+
+### Formalized Fresh-Agent Benchmarks (`benchmarks/`)
+See [`benchmarks/README.md`](./benchmarks/README.md) for the clean-room benchmark suite (`B1` Biomarker Timelines stage, `B2` Smoking → Vascular causal mutation, `B3` Childhood Mortality selection filter) with isolated prompts (`benchmarks/prompts/`) and an evaluator-only acceptance rubric (`benchmarks/rubric.json`).
+
+---
+
+## Direct CLI & Lab Workspace Workflows (Under the Hood / Computational Users)
+
+These are the deterministic commands your coding agent runs under the hood — and that computational researchers can invoke directly for reproducible scripts, sweeps, and custom lab plugins without modifying core BCAS.
+
+### 1. Lab Workspace Structure & Live Browser Preview (`bcas dev`)
+Running `npx bcas start ./my-lab` or `npx bcas init ./my-lab` creates a self-contained lab directory:
+- `bcas.config.json` — workspace settings and baseline patch
+- `chains/` — custom `CausalChainPlugin` hooks (`modifyOnsetHazards`, `initPerson`, `stepYear`, `extraChannels`)
+- `stages/` — custom `StagePlugin` analyses or `defineStageWrapper` modules (with optional `renderMockupEvidence()`)
+- `checks/` — custom empirical `RealityCheckPlugin` benchmarks
+- `ledger/` — append-only `runs.jsonl`, saved run artifacts, `specs/`, `insights.json`, and shareable HTML/SVG `mockups/`
+
+Preview custom lab plugins live in the browser:
+```bash
+npx bcas dev --workspace ./my-lab --open
+```
+- Compiles your TypeScript `chains/`, `stages/`, and `checks/` on-the-fly into browser-ready ESM (zero Vite/Webpack needed) and hydrates the Web Worker automatically.
+- Auto-renders sliders/toggles for custom `world.ext.<chainId>` parameters with grounding badges (`EMPIRICAL` / `ASSUMPTION` / `EXPLORATORY`), mounts custom stages before the final `Imagine` slot, updates live equations, and appends custom checks to the Reality Checks HUD.
+- Adding a full custom interactive Web UI stage requires only **2 files**: a `StagePlugin` in `stages/` and a `WebStagePlugin` registered via `registerWebStagePlugin()` (serialized automatically under `SettingsDocument.stages`).
+
+### 2. One-Shot Hypothesis Cards & Side-by-Side Comparisons
+Execute a single parameter hypothesis (with optional offline sweep slider) or compare two saved runs on the **exact same simulated lives** to produce a self-contained HTML/SVG Evidence Card:
 ```bash
 # Fast preview (N = 10,000, ~1s) with subgroup counterfactuals + browser preview
 npx bcas experiment "What if APOE4 risk were stronger?" \
@@ -45,39 +112,15 @@ npx bcas experiment "Vascular risk sensitivity" \
 
 # Publication-grade verification (N = 120,000 identical lives)
 npx bcas experiment "Expanded AD cascade" --set adx=true --full --open
-```
-> **Tip:** Typo a parameter name? BCAS automatically suggests close parameter names (or browse them with `npx bcas inspect params`). Setting `--set adx=true` automatically disables mutually exclusive `ad=true`.
 
-### Option C — Compare Two Competing Hypotheses Side-by-Side
-Pit two saved runs against each other on the **exact same simulated lives** to highlight where their predictions diverge most (and which subgroup experiment can discriminate them):
-```bash
+# Pit two saved hypotheses against each other on the exact same lives
 npx bcas mockup --compare what-if-apoe4-risk-were-stronger expanded-ad-cascade \
   --strata age_bands \
   --open
 ```
+> **Tip:** Typo a parameter name? BCAS automatically suggests close matches (or browse them with `npx bcas inspect params`). Setting `--set adx=true` automatically disables mutually exclusive `ad=true`.
 
----
-
-## Lab Workspace Workflow (Custom Biology + Live Browser Preview)
-
-When you want to model a **brand-new biological pathway** (e.g., alpha-synuclein, smoking, air pollution), a **custom clinical analysis stage** (e.g., biomarker timelines), or a **new cohort reality check**, keep your lab's extensions cleanly isolated from core BCAS:
-
-### 1. Start or Initialize a Lab Workspace
-```bash
-# One-command initialize + open live browser preview
-npx bcas start ./my-lab-study --name "My Lab Study"
-
-# Or initialize headlessly without starting the server
-npx bcas init ./my-lab-study --name "My Lab Study"
-```
-Creates a self-contained lab directory:
-- `bcas.config.json` — workspace settings and baseline patch
-- `chains/` — custom `CausalChainPlugin` hooks (`modifyOnsetHazards`, `initPerson`, `stepYear`, `extraChannels`)
-- `stages/` — custom `StagePlugin` analyses or `defineStageWrapper` modules (with optional `renderMockupEvidence()`)
-- `checks/` — custom empirical `RealityCheckPlugin` benchmarks
-- `ledger/` — append-only `runs.jsonl`, saved run artifacts, `specs/`, `insights.json`, and shareable HTML/SVG `mockups/`
-
-### 2. Inspect Contracts & Scaffold Typed Plugins
+### 3. Inspect Contracts & Scaffold Typed Plugins
 Discover available hooks, parameters, units, and downstream impacts without reading core source files:
 ```bash
 npx bcas inspect chains
@@ -87,31 +130,23 @@ npx bcas inspect impact ad
 ```
 Generate grounded boilerplate (declaring `basis`, `unit`, and `citation`) + unit test stubs:
 ```bash
-npx bcas scaffold chain synuclein --dir ./my-lab-study
-npx bcas scaffold stage plasma_ptau --wrap measurement --dir ./my-lab-study
-npx bcas scaffold check ukb_hipp_slope --dir ./my-lab-study
+npx bcas scaffold chain synuclein --dir ./my-lab
+npx bcas scaffold stage plasma_ptau --wrap measurement --dir ./my-lab
+npx bcas scaffold check ukb_hipp_slope --dir ./my-lab
 ```
 
-### 3. Preview Custom Lab Plugins Live in the Browser (`bcas dev`)
-```bash
-npx bcas dev --workspace ./my-lab-study --open
-```
-- Compiles your TypeScript `chains/`, `stages/`, and `checks/` on-the-fly into browser-ready ESM (zero Vite/Webpack needed) and hydrates the Web Worker automatically.
-- Auto-renders sliders/toggles for custom `world.ext.<chainId>` parameters with grounding badges (`EMPIRICAL` / `ASSUMPTION` / `EXPLORATORY`), mounts custom stages before the final `Imagine` slot, updates live equations, and appends custom checks to the Reality Checks HUD.
-- Adding a full custom interactive Web UI stage requires only **2 files**: a `StagePlugin` in `stages/` and a `WebStagePlugin` registered via `registerWebStagePlugin()` (serialized automatically under `SettingsDocument.stages`).
-
-### 4. Two-Speed Verification, Counterfactuals & Mockup Cards
+### 4. Two-Speed Verification, Counterfactuals & Insights
 ```bash
 # Fast iteration (N = 10,000, <1s) with Snapshot-Replay Parity & low-denominator tail-noise warnings
-npx bcas check --workspace ./my-lab-study --fast --compact
+npx bcas check --workspace ./my-lab --fast --compact
 
 # Direct same-life counterfactual comparison across strata (cohorts, sex, apoe, age_bands)
 npx bcas compare-worlds --candidate-patch '{"p":{"ad":false}}' --strata age_bands
 
 # Full verification (N = 120,000) + save to ledger + open interactive Evidence Mockup
-npx bcas check --workspace ./my-lab-study --save synuclein-v1 \
+npx bcas check --workspace ./my-lab --save synuclein-v1 \
   --hypothesis "Alpha-synuclein accelerates decline independently of tau"
-npx bcas mockup synuclein-v1 --workspace ./my-lab-study --strata age_bands --open
+npx bcas mockup synuclein-v1 --workspace ./my-lab --strata age_bands --open
 
 # Log calibration trade-offs or puzzles honestly in ledger/insights.json
 npx bcas promote-insight synuclein-v1 \
@@ -133,41 +168,6 @@ BCAS enforces six domain invariants derived from the Buckner Lab reference paper
 4. **Empirical Grounding & Cohort-Matched Checks** — Every parameter, custom channel, and reality check declares its scientific basis (`empirical`, `assumption`, or `exploratory`), canonical unit, and citation (when empirical).
 5. **Deterministic Reproducibility** — PRNG draws are keyed by `(worldSeed, stageSeed, personId, variableId, visitIndex)` with isolated plugin namespaces (`streamIdFor`), enabling bit-identical same-life counterfactual comparisons across 120,000 lives.
 6. **Institutionalized Memory** — Calibration trade-offs and conflicts (e.g., known puzzle `dem6569`) are logged as dated entries in `insights.json` rather than hidden by local parameter fudging.
-
----
-
-## AI Coding Agents, MCP Server & Benchmarks
-
-BCAS is built to pair seamlessly with AI coding agents (Claude Code, Codex, OpenCode, Antigravity, or custom harnesses) at minimal token cost.
-
-### Configure Your Agent (`init-agent`) & 5-Stage Spec Cycle
-```bash
-# Install portable SKILL.md + references, MCP config snippet, and/or AGENTS.md pointer
-npx bcas init-agent --target all --dir ./my-lab-study --workspace ./my-lab-study
-
-# Author a structured science brief and execute in an isolated git worktree
-npx bcas spec vascular-wmh --type chain \
-  --hypothesis "WMH burden reduces cognitive reserve independently of amyloid" \
-  --citation "DeCarli et al. 2019"
-npx bcas run-spec ledger/specs/vascular-wmh.md --worktree --harness claude
-```
-The portable skill lives in [`skills/bcas/SKILL.md`](./skills/bcas/SKILL.md) and is kept byte-identical to live registries via `npm run sync:skills`.
-
-### Stdio MCP Server (`bcas-mcp`)
-```bash
-node packages/mcp/src/server.ts --workspace ./my-lab-study
-```
-Exposes **7 zero-dependency JSON-RPC 2.0 tools** (all supporting `detail: "compact" | "full"`):
-- `get_invariants` — Scientific invariants, v104 baseline metadata, and insights registry
-- `run_simulation` — Run `World` + empirical reality checks (with core overrides and custom `ext` chain patches)
-- `compare_worlds` — Paired same-life counterfactual comparison across subgroup filters and strata (`cohorts`, `sex`, `apoe`, `age_bands`)
-- `test_selection_filter` — Evaluate selection presets (`superager`, `maintainer`, `a4_like`, etc.) comparing `true` vs. `measured` bias and Jaccard overlap
-- `run_intervention_trial` — Counterfactual randomized trial comparison against untreated trajectories
-- `mutate_causal_chain` — Test causal toggle/parameter mutations against the full reality-check scorecard
-- `get_equations` — Live equations derived directly from active schemas and loaded plugins
-
-### Formalized Fresh-Agent Benchmarks (`benchmarks/`)
-See [`benchmarks/README.md`](./benchmarks/README.md) for the clean-room benchmark suite (`B1` Biomarker Timelines stage, `B2` Smoking → Vascular causal mutation, `B3` Childhood Mortality selection filter) with isolated prompts (`benchmarks/prompts/`) and an evaluator-only acceptance rubric (`benchmarks/rubric.json`).
 
 ---
 
