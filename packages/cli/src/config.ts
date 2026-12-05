@@ -34,7 +34,7 @@ import {
 } from "@bcas/stages";
 
 export const DEFAULT_BASELINE_CONFIG_PATH = fileURLToPath(
-  new URL("../../../configs/v104-baseline.json", import.meta.url),
+  new URL("../../../configs/v105-default.json", import.meta.url),
 );
 
 export type ConfigFormat = "settings" | "world" | "unknown";
@@ -459,7 +459,7 @@ export function loadValidatedSettings(
 ): LoadedSettingsResult {
   if (!configPath && !existsSync(DEFAULT_BASELINE_CONFIG_PATH)) {
     return {
-      configPath: "<embedded:v104-baseline>",
+      configPath: "<embedded:v105-default>",
       format: "settings",
       settings: createDefaultSettings(),
       notes: [],

@@ -259,7 +259,17 @@ describe("@bcas/cli (`aging-check`) unit & end-to-end suite", () => {
     assert.ok(cycleReport.issues.some((i) => i.code === "STAGE_CYCLE"));
   });
 
-  it("runs `test` with known-puzzle policy on v104 baseline and catches `--diff` & drift regressions", () => {
+  it("runs `test` with known-puzzle policy on v104 baseline, passes 12/12 strict on v105 default, and catches `--diff` & drift regressions", () => {
+    // Default v105 config passes ALL 12/12 checks even under --strict
+    const v105Test = runCliSubprocess(["test", "--strict", "--json"]);
+    assert.equal(v105Test.status, 0, v105Test.stderr || v105Test.stdout);
+    const v105Out = JSON.parse(v105Test.stdout) as TestCommandOutput;
+    assert.equal(v105Out.ok, true);
+    assert.equal(v105Out.passCount, 12);
+    assert.equal(v105Out.warnCount, 0);
+    assert.equal(v105Out.failCount, 0);
+    assert.deepEqual(v105Out.knownPuzzleWarnings, []);
+
     const scorecardPath = join(tmpDir, "v104-scorecard.json");
     const baseTest = runCliSubprocess([
       "test",
@@ -393,7 +403,7 @@ describe("@bcas/cli (`aging-check`) unit & end-to-end suite", () => {
     assert.equal(defEq.status, 0, defEq.stderr);
     const defOut = JSON.parse(defEq.stdout) as EquationsCommandOutput;
     assert.equal(defOut.ok, true);
-    assert.equal(defOut.chains.length, 9);
+    assert.equal(defOut.chains.length, 12);
     assert.match(defOut.text, /AD cascade \(basic\) \(ACTIVE\)/);
     assert.match(defOut.text, /AD cascade \(expanded\) \(INACTIVE\)/);
 

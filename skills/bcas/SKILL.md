@@ -11,7 +11,7 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
 1. **SPEC**: Before writing code for a new feature, create a brief via `bcas spec <slug> --type <chain|stage|check> --hypothesis "..."` (or read the user's spec).
 2. **INSPECT CONTRACTS (Do NOT read large core source files)**:
    - `bcas inspect chains` / `bcas inspect stages` / `bcas inspect checks`
-   - `bcas inspect params <group>` (groups: `pop, edu, gen, aging, dem, cv, sleep, engage, ad, adx, term, late, res, start, resil, surv, child, exc`)
+   - `bcas inspect params <group>` (groups: `pop, edu, gen, aging, dem, cv, sleep, engage, ad, adx, term, late, res, start, resil, surv, child, exc, stroke, lewy, ftld`)
    - `bcas inspect units` & `bcas inspect impact <id>`
 3. **SCAFFOLD**: Generate typed boilerplate instead of writing plumbing by hand:
    - `bcas scaffold chain <id>` (biological hooks in `chains/`)

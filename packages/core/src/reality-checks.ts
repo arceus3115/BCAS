@@ -104,7 +104,7 @@ export const REALITY_CHECK_SPECS: readonly RealityCheckSpec[] = [
     source: "Manly et al. (2022), HRS / HCAP",
     knownPuzzle: true,
     notes:
-      "Expected ~0.6%–0.7% under v104 defaults (no FTD/alcohol/early-onset causes; documented in Blueprint Table 1).",
+      "Underpredicted (~0.72%) under v104 defaults without clinical stroke, Lewy body, or early-onset non-AD chains; passes inside 1.0%–4.0% when those empirically anchored mechanisms are enabled in v105 (schema v20).",
   },
   {
     id: "dem90p",

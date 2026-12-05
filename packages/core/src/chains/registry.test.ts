@@ -36,10 +36,10 @@ function makeDummyChain(
 }
 
 describe("@bcas/core causal chain registry & DAG validation", () => {
-  it("registers all 8 v104 biological causal chains with zero cycles and valid topological order", () => {
+  it("registers all core biological causal chains with zero cycles and valid topological order", () => {
     const ordered = DEFAULT_CHAIN_REGISTRY.getOrdered();
     assert.equal(ordered.length, CORE_CAUSAL_CHAINS.length);
-    assert.equal(ordered.length, 9);
+    assert.equal(ordered.length, 12);
 
     const cycleReport = DEFAULT_CHAIN_REGISTRY.detectCycles();
     assert.equal(cycleReport.hasCycle, false);
@@ -56,6 +56,10 @@ describe("@bcas/core causal chain registry & DAG validation", () => {
     assert.ok((idx.get("cardiovascular") ?? 99) < (idx.get("sleep") ?? -1));
     assert.ok((idx.get("cardiovascular") ?? 99) < (idx.get("engagement") ?? -1));
     assert.ok((idx.get("cardiovascular") ?? 99) < (idx.get("terminal_decline") ?? -1));
+    assert.ok((idx.get("cardiovascular") ?? 99) < (idx.get("stroke") ?? -1));
+    assert.ok((idx.get("falling_resilience") ?? 99) < (idx.get("stroke") ?? -1));
+    assert.ok((idx.get("falling_resilience") ?? 99) < (idx.get("lewy_body") ?? -1));
+    assert.ok((idx.get("falling_resilience") ?? 99) < (idx.get("early_non_ad") ?? -1));
 
     // Variable-level separation keeps sleep.trait -> ad -> sleep.disruption strictly acyclic
     const sleepPlugin = DEFAULT_CHAIN_REGISTRY.get("sleep");

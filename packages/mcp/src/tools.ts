@@ -68,7 +68,7 @@ import {
   makeToolSuccess,
 } from "./jsonrpc.ts";
 
-const DEFAULT_BASELINE_URL = new URL("../../../configs/v104-baseline.json", import.meta.url);
+const DEFAULT_BASELINE_URL = new URL("../../../configs/v105-default.json", import.meta.url);
 const DEFAULT_INSIGHTS_URL = new URL("../../../configs/insights.json", import.meta.url);
 
 const INTERVENTION_TARGET_IDS = ["aging", "ad", "amy", "tau", "cv", "sleep", "eng"] as const;
@@ -684,7 +684,7 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
 
       const knownPuzzleIds = checkList.filter((s) => s.knownPuzzle).map((s) => s.id);
       const baselineInfo: Record<string, unknown> = {
-        configPath: "configs/v104-baseline.json",
+        configPath: "configs/v105-default.json",
         valid: worldVal.valid && !chainCycles.hasCycle,
         schemaVersion: settings.v,
         seed: settings.world.p.seed,
@@ -1757,13 +1757,17 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
       }
 
       if (detail === "compact") {
+        const compactChains: Record<string, readonly string[]> = {};
+        for (const [id, lines] of Object.entries(chains)) {
+          compactChains[id] = chainsFilterSet !== null ? lines : lines.slice(0, 1);
+        }
         return makeToolSuccess({
           ok: true,
           studyYear: eq.studyYear,
           populationSize: eq.populationSize,
           seed: eq.seed,
           activeChains,
-          chains,
+          chains: compactChains,
         });
       }
 

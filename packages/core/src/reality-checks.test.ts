@@ -7,10 +7,51 @@ import {
   REALITY_CHECK_SPECS,
   type RealityCheckScorecard,
 } from "./reality-checks.ts";
-import { createDefaultWorldConfig, parseSettingsJson } from "./schema.ts";
+import { createDefaultSettings, createDefaultWorldConfig, parseSettingsJson } from "./schema.ts";
 import { runWorld } from "./world.ts";
 
-describe("@bcas/core Milestone Gate: 12 Empirical Reality Checks (N = 120,000, v104 baseline)", () => {
+describe("@bcas/core Milestone Gate: 12 Empirical Reality Checks (N = 120,000, v104 & v105)", () => {
+  it("passes ALL 12/12 empirical Reality Checks in v105 default world (stroke + lewy + ftld) in < 10s", (t) => {
+    const settings = createDefaultSettings();
+    assert.equal(settings.world.p.N, 120_000);
+    assert.equal(settings.world.p.seed, 7);
+    assert.equal(settings.world.p.stroke, true);
+    assert.equal(settings.world.p.lewy, true);
+    assert.equal(settings.world.p.ftld, true);
+
+    const t0 = performance.now();
+    const world = runWorld(settings.world);
+    const tWorldMs = performance.now() - t0;
+
+    const scorecard = evaluateRealityChecks(world, settings.measure.ms);
+    const totalMs = tWorldMs + scorecard.elapsedMs;
+
+    t.diagnostic(
+      `v105 N=120,000 benchmark: runWorld=${tWorldMs.toFixed(1)} ms, checks=${scorecard.elapsedMs.toFixed(1)} ms, total=${totalMs.toFixed(1)} ms, pass=${scorecard.passCount}/${scorecard.totalCount}`,
+    );
+    assert.equal(scorecard.totalCount, 12);
+    assert.equal(scorecard.passCount, 12);
+    assert.ok(
+      totalMs < 10_000,
+      `Expected v105 runWorld + evaluateRealityChecks < 10,000 ms, took ${totalMs.toFixed(1)} ms`,
+    );
+
+    for (const check of scorecard.checks) {
+      assert.ok(check.simulated !== null && Number.isFinite(check.simulated), `${check.id} null`);
+      assert.equal(
+        check.inRange,
+        true,
+        `v105 check ${check.id} failed: sim=${check.simulated}, target=${check.target}`,
+      );
+      assert.equal(check.status, "pass");
+    }
+    const dem6569 = scorecard.byId.dem6569;
+    assert.ok(
+      dem6569.simulated !== null && dem6569.simulated >= 1.0 && dem6569.simulated <= 4.0,
+      `Expected v105 dem6569 inside [1.0%, 4.0%], got ${dem6569.simulated}`,
+    );
+  });
+
   it("passes 11/12 v104 Reality Checks in < 10s, reproduces dem6569 puzzle, and audits regressions", (t) => {
     const rawJson = readFileSync(
       new URL("../../../configs/v104-baseline.json", import.meta.url),
