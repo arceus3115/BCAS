@@ -394,4 +394,74 @@ describe("@bcas/stages emergent study phenomena (Buckner Lab empirical mechanics
     );
     assert.ok(Math.abs((directCheck.tStat ?? 0) - (activeTrial.welchTest.tStat ?? 0)) < 1e-12);
   });
+
+  it("6. Non-AD early-dementia pathways create genuine biomarker-negative impairment and respond to cv but not amy trials", (t) => {
+    const registry = createDefaultStageRegistry();
+    const baseConfigs = createDefaultStageConfigs();
+    const worldCfg = createDefaultWorldConfig();
+    worldCfg.p.N = 15_000;
+    baseConfigs.world = worldCfg;
+    baseConfigs.selection = createSelectionPresetConfig("biomarker_negative", {
+      criterionBasis: "true",
+      criteria: { lo: 60, hi: 85, n: 600 },
+    });
+
+    const cvTrial = runPipeline(
+      registry,
+      {
+        ...baseConfigs,
+        intervention: {
+          kind: "cv",
+          x: 60,
+          share: 50,
+          seed: 1,
+          y: "exe",
+          yrs: 8,
+          step: 12,
+          view: "traj",
+          meas: true,
+          prac: false,
+          cf: true,
+        },
+      },
+      ["intervention"],
+    ).getData<InterventionStageOutput>("intervention");
+
+    const amyTrial = runPipeline(
+      registry,
+      {
+        ...baseConfigs,
+        intervention: {
+          kind: "amy",
+          x: 100,
+          share: 50,
+          seed: 1,
+          y: "exe",
+          yrs: 8,
+          step: 12,
+          view: "traj",
+          meas: true,
+          prac: false,
+          cf: true,
+        },
+      },
+      ["intervention"],
+    ).getData<InterventionStageOutput>("intervention");
+
+    t.diagnostic(
+      `Biomarker-negative cohort (N=${cvTrial.totalParticipants}, 8y): cv cfDiffTrue=${cvTrial.counterfactualEffect.meanDiffTrue.toFixed(5)} SD/y vs amy cfDiffTrue=${amyTrial.counterfactualEffect.meanDiffTrue.toFixed(5)} SD/y`,
+    );
+
+    assert.ok(cvTrial.totalParticipants >= 400);
+    // Vascular intervention benefits biomarker-negative adults via WMH + acute stroke prevention
+    assert.ok(
+      cvTrial.counterfactualEffect.meanDiffTrue > 0.002,
+      `Expected positive cv counterfactual benefit on executive function, got ${cvTrial.counterfactualEffect.meanDiffTrue}`,
+    );
+    // Anti-amyloid intervention has near-zero effect in biomarker-negative adults
+    assert.ok(
+      cvTrial.counterfactualEffect.meanDiffTrue > amyTrial.counterfactualEffect.meanDiffTrue * 3,
+      "Expected cv intervention to outperform anti-amyloid in biomarker-negative adults",
+    );
+  });
 });

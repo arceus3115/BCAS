@@ -269,6 +269,29 @@ export const RAW_V104_INSIGHTS: InsightsDocument = {
         },
       ],
     },
+    {
+      id: "ins-earlydem",
+      title: "Closing the 65–69 dementia gap: stroke, Lewy bodies, and early-onset non-AD",
+      capturedDate: "261205",
+      paragraphs: [
+        {
+          updateDate: null,
+          text: "In v104, eleven of twelve reality checks pass; the lone miss is dementia prevalence at ages 65–69 in 2016 (0.72% against Manly et al. 2022 HRS/HCAP 3.0%, 95% CI 1.0–4.0%). Raising amyloid risk or shortening the 16-year amyloid-to-tau lag would violate Mayo Clinic Study of Aging amyloid checks (ab5059 already sits at 4.71% against a 5.0% ceiling) and empirical biomarker clocks. As the Buckner Lab paper notes, v104 omits acute post-stroke vascular dementia (cardiovascular only models gradual WMH volume), Lewy body / alpha-synuclein pathology, and frontotemporal or other midlife-peaking non-AD dementias.",
+        },
+        {
+          updateDate: null,
+          text: "Version 105 (schema v20; legacy v19 configs keep all three off for bit-exact v104 parity) adds three independently toggleable, empirically anchored causal chains: (1) Clinical stroke (6.0% baseline by 75 in vascular-risk-free men, doubling every 8.5y, 2.4x after vascular risk onset, 0.80x women, log-normal severity, executive/speed-predominant step-drop, 1.45x incremental mortality alongside metsHR; AHA/NHANES 2015–2023; Pendlebury & Rothwell 2009, 2019), (2) Lewy body / alpha-synuclein pathology (4.5% by 80 in amyloid-free men, hazard peaking in the 70s and plateauing at 78, 2.0x after amyloid onset, 0.55x women, hippocampal-sparing executive/speed/apathy toll; Savica et al. 2013; McKeith et al. 2017; Nedelska et al. 2015), and (3) Frontotemporal and other early-onset non-AD dementias (0.95% cumulative midlife-peaking risk centered at age 61 +/- 6.5y, 4-year executive/semantic/apathy ramp, 2.0x incremental mortality; Hendriks et al. 2021; Hogan et al. 2016; Knopman & Roberts 2011; Roberson et al. 2005).",
+        },
+        {
+          updateDate: null,
+          text: "Single-chain ablations at N=120,000 (seed 7) show that no single neurodegenerative chain closes the 65–69 gap alone (+lewy only: 0.82%; +ftld only: 0.92%), while acute clinical stroke is the largest single missing driver (+stroke only: 1.43%). Together, all three lift dem6569 to 1.71% and pass all 12/12 checks (ab5059 4.68%, ab8089 33.42%, dem90p 37.08%, inc9094 10.09% closer to Corrada et al.'s 11.9%, med23 81.90y, hmE4p 0.165, hmE4n 0.059). Across seeds 1–7, dem6569 passes 7/7 times (1.36–1.71%). Downstream, biomarker-negative cohorts now contain realistic non-AD impairment, cardiovascular interventions attenuate post-stroke injury, and anti-amyloid trials remain sharp in A4-like amyloid-selected cohorts while non-AD etiologies dilute unselected population trials.",
+        },
+        {
+          updateDate: null,
+          text: "Open puzzles remain: early_non_ad bundles FTLD with alcohol-related, TBI, and secondary early-onset dementias rather than modeling each separately; clinical stroke models a single severity-weighted event rather than recurrent multi-stroke transitions; and added vascular/LBD impairment narrows ab8089 toward its 33.0% lower edge (33.42%), underscoring the tight joint constraint between non-AD dementia incidence and cognitively unimpaired amyloid prevalence in octogenarians.",
+        },
+      ],
+    },
   ],
 };
 
