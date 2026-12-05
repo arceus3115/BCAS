@@ -640,9 +640,12 @@ const AGG_PHENO_KEYS: readonly AggregatePhenoKey[] = [
 const AGG_CHAIN_ORDER: readonly AggregateChainId[] = [
   "aging",
   "mets",
+  "stroke",
   "ad",
   "adx",
   "late",
+  "lewy",
+  "ftld",
   "part",
   "sleep",
   "engage",
@@ -667,9 +670,12 @@ export function evaluateReferenceWomanCurves(
     cLagSD: 0,
     aging: disabledChains.has("aging") ? false : baseP.aging,
     mets: disabledChains.has("mets") ? false : baseP.mets,
+    stroke: disabledChains.has("stroke") ? false : baseP.stroke,
     ad: disabledChains.has("ad") ? false : baseP.ad,
     adx: disabledChains.has("adx") ? false : baseP.adx,
     late: disabledChains.has("late") ? false : baseP.late,
+    lewy: disabledChains.has("lewy") ? false : baseP.lewy,
+    ftld: disabledChains.has("ftld") ? false : baseP.ftld,
     partRate: disabledChains.has("part") ? 0 : baseP.partRate,
     sleep: disabledChains.has("sleep") ? false : baseP.sleep,
     engage: disabledChains.has("engage") ? false : baseP.engage,
@@ -747,7 +753,11 @@ export function evaluateReferenceWomanCurves(
 
   store.cvRiskOnsetAge[0] = p.mets ? 55 : Number.NaN;
   store.wmhOnsetAge[0] = p.mets ? 55 : Number.NaN;
+  store.strokeOnsetAge[0] = p.stroke ? 68 : Number.NaN;
+  store.strokeSeverity[0] = 1;
   store.lateOnsetAge[0] = p.late ? 80 : Number.NaN;
+  store.lewyOnsetAge[0] = p.lewy ? 72 : Number.NaN;
+  store.earlyNonAdOnsetAge[0] = p.ftld ? 62 : Number.NaN;
 
   if (p.ad || p.adx) {
     const aOn = 65;
@@ -793,12 +803,18 @@ export function executeEvaluateAggregateChains(
         return p.aging;
       case "mets":
         return p.mets;
+      case "stroke":
+        return p.stroke;
       case "ad":
         return p.ad;
       case "adx":
         return p.adx && !p.ad;
       case "late":
         return p.late;
+      case "lewy":
+        return p.lewy;
+      case "ftld":
+        return p.ftld;
       case "part":
         return p.partRate > 0;
       case "sleep":

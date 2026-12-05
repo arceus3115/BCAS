@@ -357,7 +357,10 @@ export function mountAggregateCausalDial(
 
   const onsets: string[] = [];
   if (liveSet.has("mets")) onsets.push("vascular risk at 55");
+  if (liveSet.has("ftld")) onsets.push("FTLD/early-onset at 62");
   if (liveSet.has("ad") || liveSet.has("adx")) onsets.push("amyloid at 65");
+  if (liveSet.has("stroke")) onsets.push("stroke at 68");
+  if (liveSet.has("lewy")) onsets.push("Lewy body at 72");
   if (liveSet.has("late")) onsets.push("LATE at 80");
   const onsetStr =
     onsets.length > 2
