@@ -3,11 +3,15 @@ import {
   AGE_MAX,
   AGE_MIN,
   type AnalysisConfig,
+  type CausalChainPlugin,
   CdrStageCode,
+  type ChainRegistry,
   ClinicalStageCode,
   classifySuperAgersNwRule,
   computePracticeExposure,
   computePracticeGain,
+  createDefaultChainRegistry,
+  createDefaultRealityCheckRegistry,
   describeWorldEquations,
   evaluateLife,
   evaluateRealityChecks,
@@ -16,6 +20,8 @@ import {
   PHENOTYPE_IDS,
   type PhenotypeId,
   RARE_VARIANT_GENES,
+  type RealityCheckPlugin,
+  type RealityCheckRegistry,
   type RealityCheckScorecard,
   runWorld,
   type SettingsDocument,
@@ -26,6 +32,7 @@ import {
   WORLD_PARAM_DEFS,
   type WorldConfig,
   type WorldEquationsSummary,
+  type WorldParams,
   type WorldState,
 } from "@bcas/core";
 import {
@@ -34,6 +41,7 @@ import {
   computePearsonCorrelation,
   createDefaultStageRegistry,
   createSelectionPresetConfig,
+  createWorldStage,
   type EnrollmentStageOutput,
   type ExportStageOutput,
   type FollowupStageOutput,
@@ -46,6 +54,7 @@ import {
   type SelectionStageOutput,
   type StageContext,
   type StagePlugin,
+  StageRegistry,
   selectionStage,
   settingsToStageConfigs,
   studentTTwoSidedPValue,
@@ -87,6 +96,11 @@ import type {
   SelectionThresholdLine,
   WorkerRequest,
   WorkerResponse,
+  WorkspaceCustomChainInfo,
+  WorkspaceCustomCheckInfo,
+  WorkspaceCustomStageInfo,
+  WorkspaceLoadedPayload,
+  WorkspaceManifest,
   WorldOverviewSummary,
 } from "./protocol.ts";
 import {
@@ -110,7 +124,22 @@ export interface WorkerSessionState {
   equations: WorldEquationsSummary | null;
   sdAt85: Readonly<Record<PhenotypeId, number>> | null;
   cachedStages: Partial<Record<PipelineCachedStageName, CachedStageEntry>>;
+  cachedExtraStages: Record<string, CachedStageEntry>;
   aggCache: Map<string, AggregateCausalPayload>;
+  chainRegistry: ChainRegistry<WorldParams>;
+  stageRegistry: StageRegistry;
+  realityCheckRegistry: RealityCheckRegistry;
+  customChainIds: string[];
+  customStageIds: string[];
+  customCheckIds: string[];
+}
+
+export interface LoadedWorkspacePlugins {
+  readonly manifest: WorkspaceManifest;
+  readonly chains: readonly CausalChainPlugin<WorldParams>[];
+  readonly stages: readonly StagePlugin<unknown, unknown>[];
+  readonly checks: readonly RealityCheckPlugin[];
+  readonly warnings?: readonly string[];
 }
 
 /** Create an empty mutable session state for the Web Worker or Node handler tests. */
@@ -122,7 +151,169 @@ export function createWorkerSessionState(): WorkerSessionState {
     equations: null,
     sdAt85: null,
     cachedStages: {},
+    cachedExtraStages: {},
     aggCache: new Map(),
+    chainRegistry: createDefaultChainRegistry(),
+    stageRegistry: createDefaultStageRegistry(),
+    realityCheckRegistry: createDefaultRealityCheckRegistry(),
+    customChainIds: [],
+    customStageIds: [],
+    customCheckIds: [],
+  };
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Extract custom chain, stage, or reality-check plugin exports from a dynamically imported ESM module. */
+export function extractWorkspacePluginsFromModule(
+  mod: Record<string, unknown>,
+  expectedKind: "chain" | "stage" | "check",
+): {
+  readonly chains: CausalChainPlugin<WorldParams>[];
+  readonly stages: StagePlugin<unknown, unknown>[];
+  readonly checks: RealityCheckPlugin[];
+} {
+  const chains: CausalChainPlugin<WorldParams>[] = [];
+  const stages: StagePlugin<unknown, unknown>[] = [];
+  const checks: RealityCheckPlugin[] = [];
+  const candidates: unknown[] = [];
+  if ("default" in mod) candidates.push(mod.default);
+  for (const [k, v] of Object.entries(mod)) {
+    if (k !== "default") candidates.push(v);
+  }
+  const seen = new Set<unknown>();
+  for (const cand of candidates) {
+    if (!isPlainRecord(cand) || seen.has(cand)) continue;
+    seen.add(cand);
+    if (
+      expectedKind === "chain" &&
+      typeof cand.id === "string" &&
+      typeof cand.label === "string" &&
+      Array.isArray(cand.dependsOn) &&
+      Array.isArray(cand.paramsSchema) &&
+      typeof cand.validate === "function" &&
+      typeof cand.describeEquations === "function"
+    ) {
+      chains.push(cand as unknown as CausalChainPlugin<WorldParams>);
+    } else if (
+      expectedKind === "stage" &&
+      typeof cand.id === "string" &&
+      typeof cand.label === "string" &&
+      Array.isArray(cand.dependsOn) &&
+      typeof cand.execute === "function" &&
+      typeof cand.validateConfig === "function"
+    ) {
+      stages.push(cand as unknown as StagePlugin<unknown, unknown>);
+    } else if (
+      expectedKind === "check" &&
+      typeof cand.id === "string" &&
+      typeof cand.label === "string" &&
+      typeof cand.target === "string" &&
+      typeof cand.evaluate === "function"
+    ) {
+      checks.push(cand as unknown as RealityCheckPlugin);
+    }
+  }
+  return { chains, stages, checks };
+}
+
+/**
+ * Hydrate a `WorkerSessionState` with dynamically loaded lab workspace plugins (chains,
+ * stages, checks). Pure and testable directly in Node.js as well as the browser Web Worker.
+ */
+export function applyLoadedWorkspaceToSession(
+  state: WorkerSessionState,
+  loaded: LoadedWorkspacePlugins,
+): WorkspaceLoadedPayload {
+  const chainRegistry = createDefaultChainRegistry();
+  const stageRegistry = createDefaultStageRegistry();
+  const realityCheckRegistry = createDefaultRealityCheckRegistry();
+  const customChainIds: string[] = [];
+  const customStageIds: string[] = [];
+  const customCheckIds: string[] = [];
+  const customChains: WorkspaceCustomChainInfo[] = [];
+  const customStages: WorkspaceCustomStageInfo[] = [];
+  const customChecks: WorkspaceCustomCheckInfo[] = [];
+
+  for (const chain of loaded.chains) {
+    chainRegistry.register(chain, { replace: true });
+    if (!customChainIds.includes(chain.id)) customChainIds.push(chain.id);
+    customChains.push({
+      id: chain.id,
+      label: chain.label,
+      paramsSchema: chain.paramsSchema,
+      extraChannels: (chain.extraChannels ?? []).map((ch) => ({
+        id: ch.id,
+        label: ch.label,
+        unit: ch.unit,
+        basis: ch.basis,
+        ...(ch.citation !== undefined ? { citation: ch.citation } : {}),
+      })),
+    });
+  }
+
+  for (const check of loaded.checks) {
+    realityCheckRegistry.register(check, { replace: true });
+    if (!customCheckIds.includes(check.id)) customCheckIds.push(check.id);
+    customChecks.push({
+      id: check.id,
+      label: check.label,
+      target: check.target,
+      unit: check.unit,
+      ...(check.basis !== undefined ? { basis: check.basis } : {}),
+      ...(check.source !== undefined ? { source: check.source } : {}),
+    });
+  }
+
+  stageRegistry.register(createWorldStage({ chainRegistry, realityCheckRegistry }), {
+    replace: true,
+  });
+
+  for (const stage of loaded.stages) {
+    stageRegistry.register(stage, { replace: true });
+    if (!customStageIds.includes(stage.id)) customStageIds.push(stage.id);
+    customStages.push({
+      id: stage.id,
+      label: stage.label,
+      dependsOn: stage.dependsOn,
+      paramsSchema: stage.paramsSchema,
+      defaultConfig: isPlainRecord(stage.defaultConfig) ? stage.defaultConfig : {},
+    });
+  }
+
+  state.chainRegistry = chainRegistry;
+  state.stageRegistry = stageRegistry;
+  state.realityCheckRegistry = realityCheckRegistry;
+  state.customChainIds = customChainIds;
+  state.customStageIds = customStageIds;
+  state.customCheckIds = customCheckIds;
+  state.worldConfigKey = null;
+  state.world = null;
+  state.scorecard = null;
+  state.equations = null;
+  state.sdAt85 = null;
+  state.cachedStages = {};
+  state.cachedExtraStages = {};
+  state.aggCache.clear();
+
+  const warnings = [...(loaded.manifest.warnings ?? []), ...(loaded.warnings ?? [])];
+
+  return {
+    name: loaded.manifest.name,
+    workspaceDir: loaded.manifest.workspaceDir,
+    manifestVersion: loaded.manifest.manifestVersion ?? 1,
+    ...(loaded.manifest.baselinePatch !== undefined
+      ? { baselinePatch: loaded.manifest.baselinePatch }
+      : {}),
+    ...(loaded.manifest.insightsUrl !== undefined
+      ? { insightsUrl: loaded.manifest.insightsUrl }
+      : {}),
+    customChains,
+    customStages,
+    customChecks,
+    warnings,
   };
 }
 
@@ -501,7 +692,7 @@ function ensureCachedWorld(
   readonly worldMs: number;
   readonly checksMs: number;
 } {
-  const validation = validateWorldConfig(worldConfig);
+  const validation = validateWorldConfig(worldConfig, state.chainRegistry);
   if (!validation.valid) {
     const first = validation.issues.find((i) => i.severity === "error");
     throw new Error(
@@ -526,10 +717,10 @@ function ensureCachedWorld(
   }
 
   const t0 = performance.now();
-  const world = runWorld(worldConfig);
+  const world = runWorld(worldConfig, { chainRegistry: state.chainRegistry });
   const worldMs = performance.now() - t0;
-  const scorecard = evaluateRealityChecks(world);
-  const equations = describeWorldEquations(worldConfig);
+  const scorecard = evaluateRealityChecks(world, { registry: state.realityCheckRegistry });
+  const equations = describeWorldEquations(worldConfig, state.chainRegistry);
 
   state.worldConfigKey = key;
   state.world = world;
@@ -537,6 +728,7 @@ function ensureCachedWorld(
   state.equations = equations;
   state.sdAt85 = null;
   state.cachedStages = {};
+  state.cachedExtraStages = {};
   state.aggCache.clear();
 
   return {
@@ -549,7 +741,10 @@ function ensureCachedWorld(
 }
 
 function createStageRegistryWithWorld(worldConfig: WorldConfig, state: WorkerSessionState) {
-  const registry = createDefaultStageRegistry();
+  const registry = new StageRegistry();
+  for (const plugin of state.stageRegistry.list()) {
+    registry.register(plugin);
+  }
   const key = JSON.stringify(worldConfig);
   if (
     state.world !== null &&
@@ -567,7 +762,7 @@ function createStageRegistryWithWorld(worldConfig: WorldConfig, state: WorkerSes
       defaultConfig: structuredClone(worldConfig),
       paramsSchema: WORLD_PARAM_DEFS,
       validateConfig(cfg: unknown) {
-        return validateWorldConfig(cfg).issues;
+        return validateWorldConfig(cfg, state.chainRegistry).issues;
       },
       execute(): WorldStageOutput {
         return {
@@ -627,7 +822,7 @@ function executeRunWorld(
   state: WorkerSessionState,
 ): RunWorldPayload {
   // Always run fresh when explicitly requested by user, updating cache cleanly
-  const validation = validateWorldConfig(settings.world);
+  const validation = validateWorldConfig(settings.world, state.chainRegistry);
   if (!validation.valid) {
     const first = validation.issues.find((i) => i.severity === "error");
     throw new Error(
@@ -636,10 +831,10 @@ function executeRunWorld(
   }
 
   const t0 = performance.now();
-  const world = runWorld(settings.world);
+  const world = runWorld(settings.world, { chainRegistry: state.chainRegistry });
   const worldMs = performance.now() - t0;
-  const scorecard = evaluateRealityChecks(world);
-  const equations = describeWorldEquations(settings.world);
+  const scorecard = evaluateRealityChecks(world, { registry: state.realityCheckRegistry });
+  const equations = describeWorldEquations(settings.world, state.chainRegistry);
   const populationCurves = computeWorldPopulationCurves(world);
   const { spaghetti, sdAt85 } = computeWorldSpaghettiAndSd85(world, spaghettiSampleSize);
 
@@ -649,6 +844,7 @@ function executeRunWorld(
   state.equations = equations;
   state.sdAt85 = sdAt85;
   state.cachedStages = {};
+  state.cachedExtraStages = {};
   state.aggCache.clear();
 
   const samplePersons = selectSamplePersons(world);
@@ -2548,7 +2744,7 @@ function executeRunPipeline(
     }
   }
 
-  const result = runPipeline(registry, stageConfigs, [
+  const builtinSet = new Set<string>([
     "world",
     "enrollment",
     "selection",
@@ -2556,7 +2752,44 @@ function executeRunPipeline(
     "analysis",
     "followup",
     "intervention",
+    "export",
   ]);
+  const extraStageIds = state.customStageIds.filter(
+    (sid) => !builtinSet.has(sid) && registry.has(sid),
+  );
+  const extraStageKeys: Record<string, string> = {};
+  for (const sid of extraStageIds) {
+    const plugin = registry.get(sid);
+    if (!plugin) continue;
+    const cfgVal = stageConfigs[sid] ?? plugin.defaultConfig;
+    const key = JSON.stringify([
+      worldKey,
+      enrollKey,
+      selectKey,
+      measureKey,
+      analysisKey,
+      followupKey,
+      intervKey,
+      cfgVal,
+    ]);
+    extraStageKeys[sid] = key;
+    const cached = state.cachedExtraStages[sid];
+    if (forceFromIdx < 0 && cached && cached.key === key) {
+      registry.register(wrapCachedStagePlugin(plugin, cached.output), { replace: true });
+    }
+  }
+
+  const targetStages: string[] = [
+    "world",
+    "enrollment",
+    "selection",
+    "measurement",
+    "analysis",
+    "followup",
+    "intervention",
+    ...extraStageIds,
+  ];
+  const result = runPipeline(registry, stageConfigs, targetStages);
 
   const enroll = result.getData<EnrollmentStageOutput>("enrollment");
   const select = result.getData<SelectionStageOutput>("selection");
@@ -2573,6 +2806,18 @@ function executeRunPipeline(
     followup: { key: followupKey, output: followup },
     intervention: { key: intervKey, output: interv },
   };
+
+  const extraStageOutputs: Record<string, unknown> = {};
+  const nextExtraCache: Record<string, CachedStageEntry> = {};
+  for (const sid of extraStageIds) {
+    const out = result.getData<unknown>(sid);
+    extraStageOutputs[sid] = out;
+    const key = extraStageKeys[sid];
+    if (key !== undefined) {
+      nextExtraCache[sid] = { key, output: out };
+    }
+  }
+  state.cachedExtraStages = nextExtraCache;
 
   let probSum = 0;
   for (let i = 0; i < enroll.probabilities.length; i++) {
@@ -2818,6 +3063,7 @@ function executeRunPipeline(
       treatmentEffect: intervDetails.treatmentEffect,
       plainEnglishSummary: intervDetails.plainEnglishSummary,
     },
+    ...(extraStageIds.length > 0 ? { extraStageOutputs } : {}),
   };
 }
 
@@ -2893,15 +3139,21 @@ export function handleWorkerRequest(req: WorkerRequest, state: WorkerSessionStat
       }
 
       case "getEquations": {
-        const validation = validateWorldConfig(req.world);
+        const validation = validateWorldConfig(req.world, state.chainRegistry);
         if (!validation.valid) {
           const first = validation.issues.find((i) => i.severity === "error");
           throw new Error(
             `Invalid WorldConfig: ${first?.path ?? ""} ${first?.message ?? "validation failed"}`.trim(),
           );
         }
-        const data = describeWorldEquations(req.world);
+        const data = describeWorldEquations(req.world, state.chainRegistry);
         return { id: req.id, type: "result", action: "getEquations", data };
+      }
+
+      case "loadWorkspace": {
+        throw new Error(
+          "loadWorkspace requires async dynamic module imports in worker.ts (use applyLoadedWorkspaceToSession in Node).",
+        );
       }
 
       case "evaluateAggregateChains": {

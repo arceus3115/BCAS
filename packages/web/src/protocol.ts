@@ -2,6 +2,7 @@ import type {
   AnalysisVarId,
   InterventionKind,
   LongitudinalVarId,
+  ParamDef,
   PhenotypeId,
   RealityCheckScorecard,
   SettingsDocument,
@@ -651,6 +652,64 @@ export interface RunPipelinePayload {
     readonly treatmentEffect: InterventionTreatmentEffect;
     readonly plainEnglishSummary: string;
   };
+  /** Outputs from registered custom / workspace stages (keyed by canonical stage ID). */
+  readonly extraStageOutputs?: Readonly<Record<string, unknown>>;
+}
+
+export interface WorkspaceManifest {
+  readonly name: string;
+  readonly workspaceDir: string;
+  readonly manifestVersion?: number;
+  readonly baselinePatch?: Readonly<Record<string, unknown>>;
+  readonly chains: readonly string[];
+  readonly stages: readonly string[];
+  readonly checks: readonly string[];
+  readonly insightsUrl?: string | null;
+  readonly warnings?: readonly string[];
+}
+
+export interface WorkspaceCustomChainInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly paramsSchema: readonly ParamDef[];
+  readonly extraChannels: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly unit: string;
+    readonly basis: string;
+    readonly citation?: string;
+  }[];
+}
+
+export interface WorkspaceCustomStageInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly dependsOn: readonly string[];
+  readonly paramsSchema: readonly ParamDef[];
+  readonly defaultConfig: Readonly<Record<string, unknown>>;
+}
+
+export interface WorkspaceCustomCheckInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly target: string;
+  readonly unit: string;
+  readonly basis?: string;
+  readonly source?: string;
+}
+
+export interface WorkspaceLoadedPayload {
+  readonly name: string;
+  readonly workspaceDir: string;
+  readonly manifestVersion: number;
+  readonly baselinePatch?: Readonly<Record<string, unknown>>;
+  readonly insightsUrl?: string | null;
+  readonly customChains: readonly WorkspaceCustomChainInfo[];
+  readonly customStages: readonly WorkspaceCustomStageInfo[];
+  readonly customChecks: readonly WorkspaceCustomCheckInfo[];
+  readonly warnings: readonly string[];
 }
 
 export type AggregateChainId =
@@ -727,10 +786,21 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: "evaluateAggregateChains";
       readonly chains: readonly AggregateChainId[];
+    }
+  | {
+      readonly id: number;
+      readonly type: "loadWorkspace";
+      readonly manifest: WorkspaceManifest;
     };
 
 export type WorkerResponse =
   | { readonly id: 0; readonly type: "ready" }
+  | {
+      readonly id: number;
+      readonly type: "result";
+      readonly action: "loadWorkspace";
+      readonly data: WorkspaceLoadedPayload;
+    }
   | {
       readonly id: number;
       readonly type: "result";

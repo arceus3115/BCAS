@@ -59,12 +59,21 @@ import type {
   RunWorldPayload,
   WorkerRequest,
   WorkerResponse,
+  WorkspaceLoadedPayload,
+  WorkspaceManifest,
 } from "./protocol.ts";
-import { getStageInspectorScopeMap, getStageStudyCategoryMap } from "./stage-registry.ts";
+import {
+  buildWebStagePluginDescriptor,
+  getRegisteredWebStagePlugins,
+  getStageInspectorScopeMap,
+  getStageStudyCategoryMap,
+  registerWebStagePlugin,
+} from "./stage-registry.ts";
 import {
   computeSettingsDiff,
   exportSettingsToJsonText,
   getCanonicalSelectionStrategyId,
+  getCustomStageConfig,
   getMeasurementControlSections,
   getMeasurementParamValue,
   getSelectionStrategySchema,
@@ -83,6 +92,7 @@ import {
   revertSettingsDiffEntry,
   setAnalysisParamValue,
   setCohortCurveKnot,
+  setCustomStageParamValue,
   setEnrollmentParamValue,
   setInterventionParamValue,
   setMeasurementParamValue,
@@ -131,7 +141,8 @@ type RequestWithoutId =
       readonly selectionPreset?: SelectionPresetId;
     }
   | { readonly type: "getEquations"; readonly world: SettingsDocument["world"] }
-  | { readonly type: "evaluateAggregateChains"; readonly chains: readonly AggregateChainId[] };
+  | { readonly type: "evaluateAggregateChains"; readonly chains: readonly AggregateChainId[] }
+  | { readonly type: "loadWorkspace"; readonly manifest: WorkspaceManifest };
 
 interface PendingRequest {
   readonly resolve: (res: WorkerResponse) => void;
@@ -223,6 +234,8 @@ class BcasWebApp {
   private latestLife: EvaluateLifePayload | null = null;
   private latestEquations: WorldEquationsSummary | null = null;
   private latestInsights: NormalizedInsightsDocument | null = null;
+  private workspaceLoaded: WorkspaceLoadedPayload | null = null;
+  private readonly mountedDynamicStageIds = new Set<string>();
   private eqCategory: "all" | "active" | "baseline" | "chains" | "clinical" | "mortality" = "all";
   private insightsCategory: "all" | "puzzle" | "calibration" | "mechanic" = "all";
   private insightsSort: "latest" | "chronological" = "latest";
@@ -306,9 +319,227 @@ class BcasWebApp {
     this.renderAllControls();
     this.syncHudBadges();
     await this.workerReadyPromise;
+    await this.tryLoadWorkspaceFromServer();
+    this.mountDynamicWebStages();
     await this.refreshEquations();
     await this.runWorldAction(true);
     await this.runPipelineAction();
+  }
+
+  private async tryLoadWorkspaceFromServer(): Promise<void> {
+    try {
+      const resp = await fetch("/workspace/manifest.json", { cache: "no-store" });
+      if (!resp.ok) return;
+      const manifest = (await resp.json()) as WorkspaceManifest;
+      if (!manifest || typeof manifest.name !== "string") return;
+
+      const res = await this.callWorker({ type: "loadWorkspace", manifest });
+      const ws = res.data;
+      this.workspaceLoaded = ws;
+
+      // Apply workspace baselinePatch (world.p & world.ext) onto baseline and active settings
+      const applyExtDefaults = (target: SettingsDocument): void => {
+        const extRoot: Record<string, Record<string, number | boolean | string>> = {};
+        if (target.world.ext) {
+          for (const [k, v] of Object.entries(target.world.ext)) {
+            extRoot[k] = { ...v };
+          }
+        }
+        for (const ch of ws.customChains) {
+          const bag: Record<string, number | boolean | string> = { ...(extRoot[ch.id] ?? {}) };
+          for (const def of ch.paramsSchema) {
+            if (!(def.key in bag)) {
+              bag[def.key] = def.default;
+            }
+          }
+          extRoot[ch.id] = bag;
+        }
+        if (
+          ws.baselinePatch &&
+          typeof ws.baselinePatch.world === "object" &&
+          ws.baselinePatch.world !== null
+        ) {
+          const wPatch = ws.baselinePatch.world as Record<string, unknown>;
+          if (typeof wPatch.p === "object" && wPatch.p !== null) {
+            Object.assign(target.world.p, wPatch.p);
+          }
+          if (typeof wPatch.ext === "object" && wPatch.ext !== null) {
+            for (const [cid, cvals] of Object.entries(wPatch.ext as Record<string, unknown>)) {
+              if (typeof cvals === "object" && cvals !== null) {
+                extRoot[cid] = {
+                  ...(extRoot[cid] ?? {}),
+                  ...(cvals as Record<string, number | boolean | string>),
+                };
+              }
+            }
+          }
+        }
+        if (Object.keys(extRoot).length > 0) {
+          target.world.ext = extRoot;
+        }
+      };
+
+      applyExtDefaults(this.baselineSettings);
+      applyExtDefaults(this.settings);
+
+      // Register fallback declarative WebStagePlugin for any custom workspace stage not already registered
+      const registeredIds = new Set(getRegisteredWebStagePlugins().map((p) => p.canonicalStageId));
+      for (const st of ws.customStages) {
+        if (registeredIds.has(st.id)) continue;
+        registerWebStagePlugin({
+          id: st.id,
+          canonicalStageId: st.id,
+          title: st.label,
+          subtitle: st.description ?? "Workspace custom stage",
+          paramsSchema: st.paramsSchema,
+          defaultConfig: { ...st.defaultConfig },
+          formatRailBadge: (output) => {
+            if (!output || typeof output !== "object") return "Custom stage";
+            const summary = (output as { summary?: Record<string, unknown> }).summary;
+            if (summary && typeof summary === "object") {
+              const firstEntry = Object.entries(summary)[0];
+              if (firstEntry) return `${firstEntry[0]}: ${String(firstEntry[1])}`;
+            }
+            return "Ready";
+          },
+          renderPanel: (host, ctx) => {
+            host.replaceChildren();
+            const heading = createEl("h3", undefined, st.label);
+            const desc = createEl(
+              "p",
+              "stage-subtitle",
+              st.description ?? `Custom workspace stage (${st.id})`,
+            );
+            const pre = createEl(
+              "pre",
+              "code-preview",
+              JSON.stringify(ctx.output ?? { status: "Run Study to compute output" }, null, 2),
+            );
+            (host as HTMLElement).append(heading, desc, pre);
+          },
+        });
+      }
+
+      if (ws.insightsUrl) {
+        try {
+          const insResp = await fetch(ws.insightsUrl, { cache: "no-store" });
+          if (insResp.ok) {
+            const insJson: unknown = await insResp.json();
+            this.renderInsights(normalizeInsightsDocument(insJson));
+          }
+        } catch {
+          // Keep core insights if workspace insights cannot be read
+        }
+      }
+
+      if (ws.warnings.length > 0) {
+        this.setError(`Workspace warnings (${ws.name}): ${ws.warnings.join(" | ")}`);
+      }
+      this.setStatus(
+        `Loaded workspace "${ws.name}" (${ws.customChains.length} chains, ${ws.customStages.length} stages, ${ws.customChecks.length} checks).`,
+        true,
+      );
+      this.renderAllControls();
+      this.syncHudBadges();
+    } catch {
+      // Static web build without `bcas dev --workspace` server — ignore cleanly
+    }
+  }
+
+  private mountDynamicWebStages(): void {
+    const stagesGroup = document.querySelector<HTMLElement>(".rail-group-stages");
+    const panelsStack = document.querySelector<HTMLElement>(".panels-stack");
+    const imagineTab = document.getElementById("tab-imagine");
+    const imaginePanel = document.getElementById("panel-imagine");
+    if (!stagesGroup || !panelsStack || !imagineTab || !imaginePanel) return;
+
+    for (const plugin of getRegisteredWebStagePlugins()) {
+      if (this.mountedDynamicStageIds.has(plugin.id)) continue;
+      const desc = buildWebStagePluginDescriptor(plugin);
+      const tabBtn = createEl("button", "rail-stage");
+      tabBtn.type = "button";
+      tabBtn.setAttribute("role", "tab");
+      tabBtn.id = desc.tabId;
+      tabBtn.setAttribute("aria-selected", "false");
+      tabBtn.setAttribute("aria-controls", desc.panelId);
+      tabBtn.tabIndex = -1;
+      tabBtn.dataset.stage = desc.id;
+      tabBtn.append(
+        createEl("span", "rail-title", desc.title),
+        Object.assign(createEl("span", "rail-badge", desc.subtitle), { id: desc.badgeId }),
+      );
+
+      const arrow = createEl("span", "rail-arrow", "→");
+      arrow.setAttribute("aria-hidden", "true");
+      stagesGroup.insertBefore(tabBtn, imagineTab);
+      stagesGroup.insertBefore(arrow, imagineTab);
+
+      const panel = createEl("section", "stage-panel");
+      panel.setAttribute("role", "tabpanel");
+      panel.id = desc.panelId;
+      panel.setAttribute("aria-labelledby", desc.tabId);
+      panel.setAttribute("hidden", "until-found");
+
+      const body = createEl("div", "panel-body");
+      body.dataset.dynamicStageBody = desc.id;
+      panel.appendChild(body);
+      panelsStack.insertBefore(panel, imaginePanel);
+
+      tabBtn.addEventListener("click", () => {
+        this.selectTab(tabBtn, false);
+      });
+      panel.addEventListener("beforematch", () => {
+        this.selectTab(tabBtn, false);
+      });
+
+      const tabImagineIdx = this.tabButtons.indexOf(imagineTab as HTMLButtonElement);
+      if (tabImagineIdx >= 0) {
+        this.tabButtons.splice(tabImagineIdx, 0, tabBtn);
+      } else {
+        this.tabButtons.push(tabBtn);
+      }
+      const panelImagineIdx = this.tabPanels.indexOf(imaginePanel);
+      if (panelImagineIdx >= 0) {
+        this.tabPanels.splice(panelImagineIdx, 0, panel);
+      } else {
+        this.tabPanels.push(panel);
+      }
+      this.mountedDynamicStageIds.add(plugin.id);
+    }
+  }
+
+  private renderDynamicWebStagePanels(pipeline: RunPipelinePayload): void {
+    for (const plugin of getRegisteredWebStagePlugins()) {
+      const desc = buildWebStagePluginDescriptor(plugin);
+      const output = pipeline.extraStageOutputs?.[plugin.canonicalStageId];
+      const badgeEl = document.getElementById(desc.badgeId);
+      if (badgeEl) {
+        badgeEl.textContent = plugin.formatRailBadge(output);
+      }
+      const panel = document.getElementById(desc.panelId);
+      const body = panel?.querySelector<HTMLElement>(`[data-dynamic-stage-body="${desc.id}"]`);
+      if (body) {
+        const cfg = getCustomStageConfig(
+          this.settings,
+          plugin.canonicalStageId,
+          plugin.defaultConfig,
+        );
+        plugin.renderPanel(body, {
+          config: cfg,
+          output,
+          settings: this.settings,
+          world: this.latestWorld,
+          pipeline,
+          onParamChange: (key, value) => {
+            setCustomStageParamValue(this.settings, plugin.canonicalStageId, key, value);
+            this.syncHudBadges();
+          },
+          onRunPipeline: () => {
+            void this.runPipelineAction();
+          },
+        });
+      }
+    }
   }
 
   private initWorker(): void {
@@ -2161,6 +2392,89 @@ class BcasWebApp {
         root.appendChild(secBlock);
       }
     }
+
+    // Auto-render custom workspace chain controls (`world.ext.<chainId>`) with grounding badges
+    if (
+      this.workspaceLoaded &&
+      this.workspaceLoaded.customChains.length > 0 &&
+      (isGlobal || this.worldCategory === "all" || this.worldCategory === "chains")
+    ) {
+      const wsBlock = createEl("div");
+      wsBlock.appendChild(
+        createEl(
+          "div",
+          "section-block-title",
+          `Lab Workspace Chains (${this.workspaceLoaded.name})`,
+        ),
+      );
+      let anyVisibleWs = false;
+      for (const ch of this.workspaceLoaded.customChains) {
+        const curBag = this.settings.world.ext?.[ch.id] ?? {};
+        const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
+        const matchingParams = ch.paramsSchema.filter((d) => {
+          const curVal = curBag[d.key] ?? d.default;
+          const baseVal = baseBag[d.key] ?? d.default;
+          if (this.editedOnly && curVal === baseVal) return false;
+          if (!filterText) return true;
+          const hay =
+            `${ch.id} ${ch.label} ${d.key} ${d.label} ${d.description} ${d.citation ?? ""}`.toLowerCase();
+          return hay.includes(filterText);
+        });
+        if (matchingParams.length === 0) continue;
+        anyVisibleWs = true;
+
+        const card = createEl("div", "group-card");
+        card.dataset.groupId = `ext-${ch.id}`;
+        const details = createEl("details", "group-details");
+        details.open = true;
+        const summary = createEl("summary");
+        summary.appendChild(createEl("span", undefined, `${ch.label} [ext.${ch.id}]`));
+        summary.appendChild(createEl("span", "summary-meta", `${matchingParams.length}`));
+        details.appendChild(summary);
+
+        const body = createEl("div", "group-body");
+        if (ch.description) {
+          body.appendChild(createEl("p", "control-hint", ch.description));
+        }
+        const grid = createEl("div", "controls-grid");
+        for (const def of matchingParams) {
+          const curVal = curBag[def.key] ?? def.default;
+          const baseVal = baseBag[def.key] ?? def.default;
+          const basisTag = (def.basis ?? "exploratory").toUpperCase();
+          const labeledDef: ParamDef = {
+            ...def,
+            label: `${def.label} [${basisTag}]`,
+          };
+          const node = this.buildControlNode(
+            `world-ext-${ch.id}`,
+            labeledDef,
+            curVal,
+            baseVal,
+            (nextVal) => {
+              const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: nextVal };
+              this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+            () => {
+              const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: baseVal };
+              this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+              this.renderWorldControls();
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+          );
+          grid.appendChild(node);
+        }
+        body.appendChild(grid);
+        details.appendChild(body);
+        card.appendChild(details);
+        wsBlock.appendChild(card);
+      }
+      if (anyVisibleWs) {
+        root.appendChild(wsBlock);
+      }
+    }
   }
 
   private syncWorldToggleInDom(key: keyof WorldParams, checked: boolean): void {
@@ -3947,6 +4261,8 @@ class BcasWebApp {
       );
       ivAttTbody.appendChild(tr);
     }
+
+    this.renderDynamicWebStagePanels(pipeline);
   }
 
   private renderCsvDownloads(payload: ExportCsvPayload): void {

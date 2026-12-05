@@ -26,6 +26,7 @@ import {
   runTestCommand,
 } from "./commands.ts";
 import { CliConfigError, lintConfigFile, loadValidatedSettings } from "./config.ts";
+import { startWorkspaceDevServer } from "./dev-server.ts";
 import { runInspect } from "./inspect.ts";
 import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
 import { runMockupCommand, runMockupCompareCommand } from "./mockup.ts";
@@ -761,6 +762,48 @@ export async function runCliAsync(
           workspaceDir: parsed.values.workspace,
         });
         return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "dev": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            workspace: { type: "string", short: "w" },
+            port: { type: "string", short: "p" },
+            "web-dist": { type: "string" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const workspaceDir = parsed.values.workspace ?? parsed.positionals[0] ?? process.cwd();
+        const port = parseStrictIntFlag("--port", parsed.values.port) ?? 4173;
+        if (port < 0 || port > 65535) {
+          throw new CliConfigError(`Invalid --port "${port}": expected integer in [0, 65535].`, 2);
+        }
+        const running = await startWorkspaceDevServer({
+          workspaceDir,
+          port,
+          webDistDir: parsed.values["web-dist"],
+        });
+        io.stdout(
+          `BCAS Workspace Dev Server running at ${running.url}\n` +
+            `Workspace: ${running.workspaceDir}\n` +
+            `Manifest : ${new URL("/workspace/manifest.json", running.url).href}\n` +
+            `Press Ctrl+C to stop.\n`,
+        );
+        await new Promise<void>((resolveWait) => {
+          const shutdown = () => {
+            void running.close().finally(resolveWait);
+          };
+          process.once("SIGINT", shutdown);
+          process.once("SIGTERM", shutdown);
+        });
+        return 0;
       }
 
       case "lint": {

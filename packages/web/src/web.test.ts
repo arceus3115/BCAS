@@ -7,20 +7,27 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createDefaultSettings,
   DROPOUT_PARAM_DEFS,
+  defineCausalChain,
+  defineRealityCheck,
   MEASUREMENT_PARAM_DEFS,
   RAW_V104_INSIGHTS,
   type RealityCheckScorecard,
   SELECTION_STRATEGY_SCHEMAS,
   WORLD_PARAM_DEFS,
+  type WorldParams,
 } from "@bcas/core";
+import { defineImagineStage } from "@bcas/stages";
 import ts from "typescript";
 import { buildWeb } from "../scripts/build.ts";
 import { handleStaticHttpRequest } from "../scripts/serve.ts";
 import {
+  applyLoadedWorkspaceToSession,
+  clearWebStagePlugins,
   computeSettingsDiff,
   createWorkerSessionState,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
+  getAllWebStageDescriptors,
   getCustomStageConfig,
   getMeasurementControlSections,
   getSelectionStrategySchema,
@@ -32,6 +39,7 @@ import {
   PIPELINE_STAGES,
   type RunPipelinePayload,
   type RunWorldPayload,
+  registerWebStagePlugin,
   renderAggregateCausalSvg,
   renderAnalysisScatterSvg,
   renderAnalysisSplitBarsSvg,
@@ -58,6 +66,7 @@ import {
   setCustomStageParamValue,
   setSelectionCriteriaValue,
   setWorldParamValue,
+  unregisterWebStagePlugin,
   WEB_STAGE_DESCRIPTORS,
 } from "./index.ts";
 
@@ -648,5 +657,204 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     } finally {
       rmSync(tmpOut, { recursive: true, force: true });
     }
+  });
+
+  it("supports 2-file WebStagePlugin registration before Imagine and live Worker workspace hydration with extraStageOutputs", () => {
+    clearWebStagePlugins();
+    try {
+      const desc = registerWebStagePlugin({
+        id: "timelines",
+        canonicalStageId: "biomarker_timelines",
+        title: "Biomarker Timelines",
+        subtitle: "Amyloid-centered curves",
+        paramsSchema: [
+          {
+            key: "sampleSize",
+            label: "Sample N",
+            type: "number",
+            group: "timelines",
+            default: 30,
+            min: 5,
+            max: 100,
+            description: "Number of amyloid+ lives to plot",
+          },
+        ],
+        defaultConfig: { sampleSize: 30 },
+        formatRailBadge: (out) => (out ? "30 lives" : "Pending"),
+        renderPanel: (host) => {
+          host.textContent = "Rendered Timelines";
+        },
+      });
+      assert.equal(desc.tabId, "tab-timelines");
+      assert.equal(desc.panelId, "panel-timelines");
+
+      const all = getAllWebStageDescriptors();
+      const timelinesIdx = all.findIndex((d) => d.id === "timelines");
+      const imagineIdx = all.findIndex((d) => d.id === "imagine");
+      assert.ok(timelinesIdx >= 0);
+      assert.equal(imagineIdx, all.length - 1, "Imagine must always remain final slot");
+      assert.equal(timelinesIdx, imagineIdx - 1, "Dynamic stage inserts before Imagine");
+      assert.equal(unregisterWebStagePlugin("timelines"), true);
+      assert.equal(getAllWebStageDescriptors().length, WEB_STAGE_DESCRIPTORS.length);
+    } finally {
+      clearWebStagePlugins();
+    }
+
+    // Hydrate WorkerSessionState with custom chain + custom reality check + custom stage
+    const state = createWorkerSessionState();
+    const customChain = defineCausalChain<WorldParams>({
+      id: "synuclein",
+      label: "Alpha-Synuclein",
+      dependsOn: ["aging"],
+      paramsSchema: [
+        {
+          key: "enabled",
+          label: "Enable synuclein",
+          type: "boolean",
+          group: "synuclein",
+          default: true,
+          basis: "assumption",
+          description: "Toggle alpha-synuclein pathway",
+        },
+        {
+          key: "memShift",
+          label: "Episodic memory shift",
+          type: "number",
+          group: "synuclein",
+          default: -0.05,
+          min: -1,
+          max: 0,
+          step: 0.01,
+          unit: "SD",
+          basis: "exploratory",
+          description: "Direct episodic shift",
+        },
+      ],
+      describeEquations: (_p, activeWorld) => [
+        `Alpha-synuclein shift = ${String(activeWorld.ext?.synuclein?.memShift ?? -0.05)} SD`,
+      ],
+      hooks: {
+        stepYear(st, delta) {
+          if (st.extParams.enabled === false) return;
+          const shift = Number(st.extParams.memShift ?? -0.05);
+          if (st.age >= 60) {
+            delta.dMem += shift * 0.05;
+          }
+        },
+      },
+    });
+    const customCheck = defineRealityCheck({
+      id: "synuclein_alive_check",
+      label: "Living population sanity check",
+      cohort: "All living at study year",
+      target: "100–5000",
+      min: 100,
+      max: 5000,
+      reference: 500,
+      unit: "count",
+      basis: "assumption",
+      source: "Unit test",
+      evaluate(world) {
+        let alive = 0;
+        for (let i = 0; i < world.count; i++) {
+          if (world.snapshot.aliveAtStudyYear[i] === 1) alive++;
+        }
+        return { value: alive, sampleSize: world.count };
+      },
+    });
+    let customStageExecCount = 0;
+    const customStage = defineImagineStage({
+      id: "biomarker_summary",
+      label: "Biomarker Summary",
+      dependsOn: ["world", "selection"],
+      defaultConfig: { windowYears: 20 },
+      paramsSchema: [
+        {
+          key: "windowYears",
+          label: "Window (+/- yrs)",
+          type: "number",
+          group: "biomarker_summary",
+          default: 20,
+          min: 5,
+          max: 30,
+          description: "Years around conversion",
+        },
+      ],
+      execute(ctx, cfg) {
+        customStageExecCount++;
+        const worldOut = ctx.getData<{ world: { count: number } }>("world");
+        return {
+          windowYears: cfg.windowYears,
+          worldCount: worldOut.world.count,
+          summary: { windowYears: cfg.windowYears },
+        };
+      },
+    });
+
+    const loaded = applyLoadedWorkspaceToSession(state, {
+      manifest: {
+        name: "Test Synuclein Lab",
+        workspaceDir: "/tmp/test-lab",
+        manifestVersion: 2,
+        chains: ["/workspace/plugins/chains/synuclein.js"],
+        stages: ["/workspace/plugins/stages/biomarker_summary.js"],
+        checks: ["/workspace/plugins/checks/synuclein_alive_check.js"],
+      },
+      chains: [customChain],
+      stages: [customStage],
+      checks: [customCheck],
+    });
+    assert.equal(loaded.customChains.length, 1);
+    assert.equal(loaded.customStages.length, 1);
+    assert.equal(loaded.customChecks.length, 1);
+
+    const settings = createDefaultSettings();
+    settings.world.p.N = 1200;
+    settings.world.ext = { synuclein: { enabled: true, memShift: -0.1 } };
+    settings.stages = { biomarker_summary: { windowYears: 15 } };
+
+    const eqRes = handleWorkerRequest(
+      { id: 1, type: "getEquations", world: settings.world },
+      state,
+    );
+    assert.equal(eqRes.type, "result");
+    if (eqRes.type === "result" && eqRes.action === "getEquations") {
+      assert.ok(eqRes.data.text.includes("Alpha-synuclein shift = -0.1 SD"));
+    }
+
+    const wRes = handleWorkerRequest({ id: 2, type: "runWorld", settings }, state);
+    assert.equal(wRes.type, "result");
+    if (wRes.type === "result" && wRes.action === "runWorld") {
+      assert.equal(wRes.data.scorecard.totalCount, 13);
+      assert.ok(wRes.data.scorecard.checks.some((c) => c.id === "synuclein_alive_check"));
+    }
+
+    const pRes1 = handleWorkerRequest(
+      { id: 3, type: "runPipeline", settings, selectionPreset: "random" },
+      state,
+    );
+    assert.equal(pRes1.type, "result");
+    if (pRes1.type === "result" && pRes1.action === "runPipeline") {
+      assert.ok(pRes1.data.extraStageOutputs);
+      const out = pRes1.data.extraStageOutputs.biomarker_summary as {
+        windowYears: number;
+        worldCount: number;
+      };
+      assert.equal(out.windowYears, 15);
+      assert.equal(out.worldCount, 1200);
+    }
+    assert.equal(customStageExecCount, 1);
+
+    // Second run with unchanged config reuses cached extra stage output
+    const pRes2 = handleWorkerRequest(
+      { id: 4, type: "runPipeline", settings, selectionPreset: "random" },
+      state,
+    );
+    assert.equal(pRes2.type, "result");
+    assert.equal(
+      customStageExecCount,
+      1,
+      "custom stage output should be cached across identical runs",
+    );
   });
 });
