@@ -1,0 +1,32 @@
+{
+  "kind": "bcas-patch",
+  "formatVersion": 1,
+  "id": "v104",
+  "patchKind": "core",
+  "status": "stable",
+  "basePatchId": null,
+  "title": "Buckner Lab v104 Locked Baseline",
+  "description": "Historical v104 baseline (AgingBrain_Simulator_v104_261115; 11/12 reality checks, dem6569 known puzzle 0.72%).",
+  "createdAt": "2026-11-15T00:00:00.000Z",
+  "schemaVersion": 20,
+  "protected": true,
+  "settingsPatch": {
+    "world": {
+      "p": {
+        "stroke": false,
+        "lewy": false,
+        "ftld": false
+      }
+    }
+  },
+  "verification": {
+    "verified": true,
+    "populationN": 120000,
+    "seed": 7,
+    "passCount": 11,
+    "warnCount": 1,
+    "failCount": 0,
+    "totalCount": 12,
+    "verifiedAt": "2026-11-15T00:00:00.000Z"
+  }
+}

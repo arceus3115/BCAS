@@ -4,7 +4,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type ChainRegistry,
@@ -32,6 +32,11 @@ import {
   StageDependencyError,
   type StageRegistry,
 } from "@bcas/stages";
+import {
+  PATCH_REGISTRY_FILENAME,
+  resolveActivePatchStack,
+  resolvePatchRegistryDir,
+} from "./patch-store.ts";
 
 export const DEFAULT_BASELINE_CONFIG_PATH = fileURLToPath(
   new URL("../../../configs/v105-default.json", import.meta.url),
@@ -455,15 +460,39 @@ export function loadValidatedSettings(
   options?: {
     readonly chainRegistry?: ChainRegistry<WorldParams>;
     readonly stageRegistry?: StageRegistry;
+    readonly patchRegistryDir?: string;
   },
 ): LoadedSettingsResult {
-  if (!configPath && !existsSync(DEFAULT_BASELINE_CONFIG_PATH)) {
-    return {
-      configPath: "<embedded:v105-default>",
-      format: "settings",
-      settings: createDefaultSettings(),
-      notes: [],
-    };
+  if (!configPath) {
+    const patchDir = resolvePatchRegistryDir(options?.patchRegistryDir);
+    const regFile = join(patchDir, PATCH_REGISTRY_FILENAME);
+    if (existsSync(regFile)) {
+      const { store, resolution } = resolveActivePatchStack(patchDir);
+      const label =
+        resolution.attachedLabs.length > 0
+          ? `<patch:${store.registry.activePatchId}+${resolution.attachedLabs.join(",")}>`
+          : `<patch:${store.registry.activePatchId}>`;
+      return {
+        configPath: label,
+        format: "settings",
+        settings: resolution.settings,
+        notes:
+          resolution.conflicts.length > 0
+            ? resolution.conflicts.map(
+                (c) =>
+                  `lab conflict on ${c.keyPath}: ${c.previousPatchId} -> ${c.overridingPatchId}`,
+              )
+            : [],
+      };
+    }
+    if (!existsSync(DEFAULT_BASELINE_CONFIG_PATH)) {
+      return {
+        configPath: "<embedded:v105-default>",
+        format: "settings",
+        settings: createDefaultSettings(),
+        notes: [],
+      };
+    }
   }
 
   const resolved = configPath ? resolve(configPath) : DEFAULT_BASELINE_CONFIG_PATH;

@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { builtinModules, stripTypeScriptTypes } from "node:module";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadPatchStore, PATCH_REGISTRY_FILENAME, resolvePatchRegistryDir } from "./patch-store.ts";
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -32,6 +33,8 @@ export interface DevWorkspaceManifest {
   readonly name: string;
   readonly workspaceDir: string;
   readonly manifestVersion: number;
+  readonly activePatchId?: string | undefined;
+  readonly attachedLabs?: readonly string[] | undefined;
   readonly baselinePatch?: Readonly<Record<string, unknown>>;
   readonly chains: readonly string[];
   readonly stages: readonly string[];
@@ -263,10 +266,25 @@ export function buildWorkspaceManifest(
   const insightsFile = join(absWs, "ledger", "insights.json");
   const insightsUrl = existsSync(insightsFile) ? "/workspace/ledger/insights.json" : null;
 
+  let activePatchId: string | undefined;
+  let attachedLabs: readonly string[] | undefined;
+  const patchDir = resolvePatchRegistryDir();
+  if (existsSync(join(patchDir, PATCH_REGISTRY_FILENAME))) {
+    try {
+      const store = loadPatchStore(patchDir);
+      activePatchId = store.registry.activePatchId;
+      attachedLabs = store.registry.attachedLabs;
+    } catch {
+      // Non-fatal in dev-server manifest
+    }
+  }
+
   return {
     name,
     workspaceDir: absWs,
     manifestVersion,
+    ...(activePatchId !== undefined ? { activePatchId } : {}),
+    ...(attachedLabs !== undefined ? { attachedLabs } : {}),
     ...(baselinePatch !== undefined ? { baselinePatch } : {}),
     chains: urlsByKind.chains,
     stages: urlsByKind.stages,
