@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PatchAmbiguityError, shortDigest } from "@bcas/core";
 import { loadValidatedSettings } from "./config.ts";
 import {
   runPatchAttachCommand,
@@ -35,7 +36,7 @@ function runBcasWithPatchDir(args: readonly string[], patchDir: string) {
   });
 }
 
-describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/detach/remove", () => {
+describe("@bcas/cli federated patch versioning, stable rollback, and cross-lab/inter-field extensions", () => {
   const tempDirs: string[] = [];
   const makeTmp = (prefix: string): string => {
     const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -49,24 +50,38 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
     }
   });
 
-  it("supports sequential patch creation (v106), switching, diffing, protection guardrails, and reverting to stable", async () => {
+  it("supports federated core patches (v104/v105/v106 aliases), #digest pins, protection guardrails, and stable rollback", async () => {
     const patchDir = makeTmp("bcas-patch-core-");
 
-    // 1. Default registry auto-initializes with v104 (stable) -> v105 (stable, active)
+    // 1. Default registry auto-initializes with bcas.core/world@104.0.0 (v104) -> @105.0.0 (v105)
     const status0 = runPatchStatusCommand({ registryDir: patchDir });
     assert.equal(status0.exitCode, 0);
-    assert.equal(status0.data.activePatchId, "v105");
-    assert.equal(status0.data.stablePatchId, "v105");
-    assert.deepEqual(status0.data.lineage, ["v104", "v105"]);
+    assert.equal(status0.data.activePatchId, "bcas.core/world@105.0.0");
+    assert.equal(status0.data.stablePatchId, "bcas.core/world@105.0.0");
+    assert.deepEqual(status0.data.lineage, ["bcas.core/world@104.0.0", "bcas.core/world@105.0.0"]);
+    assert.ok(existsSync(join(patchDir, "bcas", "core", "world@104.0.0.patch.json")));
+    assert.ok(existsSync(join(patchDir, "bcas", "core", "world@105.0.0.patch.json")));
 
     const list0 = runPatchListCommand({ registryDir: patchDir });
     assert.deepEqual(
       list0.data.patches.map((p) => p.id),
-      ["v104", "v105"],
+      ["bcas.core/world@104.0.0", "bcas.core/world@105.0.0"],
     );
 
+    // Ergonomic alias resolution for diff & inspect + SHA-256 #digest pin verification
     const diff0 = runPatchDiffCommand("v104", "v105", { registryDir: patchDir });
     assert.equal(diff0.data.diff.totalChanges, 3);
+
+    const insp105 = runPatchInspectCommand("v105", { registryDir: patchDir });
+    assert.equal(insp105.data.matchedBy, "alias");
+    const pin105 = `${insp105.data.patch.id}#${shortDigest(insp105.data.patch.contentDigest)}`;
+    const inspPin = runPatchInspectCommand(pin105, { registryDir: patchDir });
+    assert.equal(inspPin.data.matchedBy, "digest_pin");
+    assert.equal(inspPin.data.patch.id, "bcas.core/world@105.0.0");
+    assert.throws(
+      () => runPatchInspectCommand("bcas.core/world@105.0.0#deadbeef", { registryDir: patchDir }),
+      /Digest mismatch/,
+    );
 
     // 2. Rejects marking an unverified patch as stable without --allow-unverified
     await assert.rejects(
@@ -77,10 +92,10 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
           stable: true,
           registryDir: patchDir,
         }),
-      /Cannot mark patch "v106" as stable/,
+      /Cannot mark patch "bcas\.core\/world@106\.0\.0" as stable/,
     );
 
-    // 3. Create sequential core patch v106 and activate it
+    // 3. Create sequential core patch bcas.core/world@106.0.0 (alias v106) and activate it
     const created = await runPatchCreateCommand({
       sets: ["e4HR=4.1"],
       title: "Stronger APOE4 test iteration",
@@ -88,16 +103,17 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
       registryDir: patchDir,
     });
     assert.equal(created.exitCode, 0);
-    assert.equal(created.data.patch.id, "v106");
+    assert.equal(created.data.patch.id, "bcas.core/world@106.0.0");
+    assert.deepEqual(created.data.patch.aliases, ["v106"]);
     assert.equal(created.data.patch.status, "experimental");
-    assert.equal(created.data.patch.basePatchId, "v105");
+    assert.equal(created.data.patch.basePatchId, "bcas.core/world@105.0.0");
 
-    // Global settings loader automatically resolves v106
+    // Global settings loader automatically resolves bcas.core/world@106.0.0
     const loadedV106 = loadValidatedSettings(undefined, { patchRegistryDir: patchDir });
-    assert.equal(loadedV106.configPath, "<patch:v106>");
+    assert.equal(loadedV106.configPath, "<patch:bcas.core/world@106.0.0>");
     assert.equal(loadedV106.settings.world.p.e4HR, 4.1);
 
-    // Cannot delete active patch or protected built-in v104
+    // Cannot delete active patch (even via alias) or protected built-in v104
     assert.throws(
       () => runPatchRemoveCommand("v106", { registryDir: patchDir }),
       /Cannot remove active patch/,
@@ -107,43 +123,71 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
       /protected built-in stable patch/,
     );
 
-    // 4. Revert back to stable (v105), and also verify explicit revert to stable v104
+    // 4. Revert back to stable (v105), and also verify explicit revert to stable v104 via alias
     const revStable = runPatchRevertCommand({ registryDir: patchDir });
     assert.equal(revStable.exitCode, 0);
-    assert.equal(revStable.data.activePatchId, "v105");
+    assert.equal(revStable.data.activePatchId, "bcas.core/world@105.0.0");
     const loadedV105 = loadValidatedSettings(undefined, { patchRegistryDir: patchDir });
     assert.equal(loadedV105.settings.world.p.e4HR, 3.76);
     assert.equal(loadedV105.settings.world.p.stroke, true);
 
     const revV104 = runPatchRevertCommand({ targetId: "v104", registryDir: patchDir });
-    assert.equal(revV104.data.activePatchId, "v104");
+    assert.equal(revV104.data.activePatchId, "bcas.core/world@104.0.0");
     const loadedV104 = loadValidatedSettings(undefined, { patchRegistryDir: patchDir });
     assert.equal(loadedV104.settings.world.p.stroke, false);
     assert.equal(loadedV104.settings.world.p.lewy, false);
     assert.equal(loadedV104.settings.world.p.ftld, false);
 
-    // Switch back to v105 and delete experimental v106 cleanly
+    // Switch back to v105 and delete experimental v106 cleanly via alias
     runPatchUseCommand("v105", { registryDir: patchDir });
     const removed = runPatchRemoveCommand("v106", { registryDir: patchDir });
-    assert.equal(removed.data.removedId, "v106");
+    assert.equal(removed.data.removedId, "bcas.core/world@106.0.0");
     assert.equal(existsSync(removed.data.removedPatchFile), false);
     assert.throws(() => runPatchInspectCommand("v106", { registryDir: patchDir }), /not found/);
   });
 
-  it("attaches, composes, detaches, re-attaches, and removes/purges scientist lab versions cleanly", async () => {
-    const patchDir = makeTmp("bcas-patch-labs-");
-    const labADir = makeTmp("bcas-lab-a-");
-    const labBDir = makeTmp("bcas-lab-b-");
-    const labCollisionDir = makeTmp("bcas-lab-collision-");
+  it("enables collision-free multi-lab & inter-field coexistence, SemVer upgrades, ambiguity rejection, and full lifecycle", async () => {
+    const patchDir = makeTmp("bcas-patch-federated-");
+    const bucknerDir = makeTmp("bcas-lab-buckner-");
+    const lcbcDir = makeTmp("bcas-lab-lcbc-");
+    const hsphDir = makeTmp("bcas-lab-hsph-");
+    const unnamespacedDir = makeTmp("bcas-lab-bare-");
+    const pluginCollisionDir = makeTmp("bcas-lab-plugin-collision-");
 
-    runInitWorkspace({ dir: labADir, name: "Synuclein Lab" });
-    runInitWorkspace({ dir: labBDir, name: "Reserve Lab" });
-    runInitWorkspace({ dir: labCollisionDir, name: "Duplicate Chain Lab" });
+    // Same mechanism name ("synuclein") across TWO neuroscience labs AND an epidemiology lab!
+    runInitWorkspace({
+      dir: bucknerDir,
+      name: "synuclein",
+      field: "neuro",
+      namespace: "buckner",
+      author: "Buckner Lab",
+    });
+    runInitWorkspace({
+      dir: lcbcDir,
+      name: "synuclein",
+      field: "neuro",
+      namespace: "lcbc",
+      author: "LCBC Oslo",
+    });
+    runInitWorkspace({
+      dir: hsphDir,
+      name: "synuclein",
+      field: "epi",
+      namespace: "hsph",
+      author: "Harvard SPH",
+    });
+    runInitWorkspace({ dir: unnamespacedDir, name: "synuclein" });
+    runInitWorkspace({
+      dir: pluginCollisionDir,
+      name: "synuclein-dup",
+      field: "neuro",
+      namespace: "otherlab",
+    });
 
-    const chainASource = `
-      export const synucleinTestChain = {
-        id: "lab_synuclein_test",
-        label: "Lab Synuclein Test",
+    const chainSource = `
+      export const bucknerSynucleinChain = {
+        id: "neuro_buckner_synuclein",
+        label: "Buckner Lab Synuclein Extension",
         version: 1,
         dependsOn: ["aging"],
         isCustom: true,
@@ -152,7 +196,7 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
             key: "enabled",
             label: "Enabled",
             type: "boolean",
-            group: "lab_synuclein_test",
+            group: "neuro_buckner_synuclein",
             default: true,
             basis: "exploratory",
             unit: "flag",
@@ -160,28 +204,48 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
           }
         ],
         validate() { return []; },
-        describeEquations() { return ["Lab Synuclein Test chain active."]; }
+        describeEquations() { return ["Buckner Lab Synuclein Extension active."]; }
       };
     `;
-    writeFileSync(join(labADir, "chains", "synuclein.ts"), chainASource, "utf8");
-    writeFileSync(join(labCollisionDir, "chains", "synuclein-dup.ts"), chainASource, "utf8");
+    writeFileSync(join(bucknerDir, "chains", "synuclein.ts"), chainSource, "utf8");
+    writeFileSync(join(pluginCollisionDir, "chains", "synuclein-dup.ts"), chainSource, "utf8");
 
-    // 1. Attach Lab A (with custom chain + parameter override)
-    const attachA = await runPatchAttachCommand({
-      target: labADir,
+    // 1. Rejects attaching an un-namespaced workspace without --field/--namespace or --id
+    await assert.rejects(
+      () => runPatchAttachCommand({ target: unnamespacedDir, registryDir: patchDir }),
+      /require a federated research field and lab namespace/,
+    );
+
+    // Rejects reserved `bcas` field for lab patches
+    await assert.rejects(
+      () =>
+        runPatchAttachCommand({
+          target: unnamespacedDir,
+          field: "bcas",
+          namespace: "rogue",
+          registryDir: patchDir,
+        }),
+      /reserved for core BCAS patches/,
+    );
+
+    // 2. Attach Buckner Lab v1.0.0 (identity auto-read from bcas.config.json!)
+    const attachBuckner1 = await runPatchAttachCommand({
+      target: bucknerDir,
       sets: ["e4HR=4.2"],
       registryDir: patchDir,
     });
-    assert.equal(attachA.exitCode, 0);
-    assert.equal(attachA.data.patch.id, "lab:synuclein-lab");
-    assert.equal(attachA.data.patch.patchKind, "lab");
-    assert.equal(attachA.data.patch.plugins?.chains.length, 1);
-    assert.deepEqual(attachA.data.attachedLabs, ["lab:synuclein-lab"]);
+    assert.equal(attachBuckner1.exitCode, 0);
+    assert.equal(attachBuckner1.data.patch.id, "neuro.buckner/synuclein@1.0.0");
+    assert.equal(attachBuckner1.data.patch.identity.field, "neuro");
+    assert.equal(attachBuckner1.data.patch.identity.namespace, "buckner");
+    assert.equal(attachBuckner1.data.patch.identity.name, "synuclein");
+    assert.equal(attachBuckner1.data.patch.identity.version, "1.0.0");
+    assert.ok(existsSync(join(patchDir, "neuro", "buckner", "synuclein@1.0.0.patch.json")));
 
-    // Verify attached lab takes effect globally in loadWorkspace(), loadValidatedSettings(), and CLI `equations`!
+    // Verify attached lab takes effect globally in loadWorkspace(), loadValidatedSettings(), and CLI `equations`
     const globalWs = await loadWorkspace(undefined, { patchRegistryDir: patchDir });
-    assert.ok(globalWs.customChainIds.includes("lab_synuclein_test"));
-    assert.deepEqual(globalWs.attachedLabIds, ["lab:synuclein-lab"]);
+    assert.ok(globalWs.customChainIds.includes("neuro_buckner_synuclein"));
+    assert.deepEqual(globalWs.attachedLabIds, ["neuro.buckner/synuclein@1.0.0"]);
 
     const globalSettings = loadValidatedSettings(undefined, { patchRegistryDir: patchDir });
     assert.equal(globalSettings.settings.world.p.e4HR, 4.2);
@@ -189,63 +253,117 @@ describe("@bcas/cli patch versioning, stable rollback, and lab-version attach/de
     const cliEq = runBcasWithPatchDir(["equations", "--json"], patchDir);
     assert.equal(cliEq.status, 0, cliEq.stderr);
     const eqJson = JSON.parse(cliEq.stdout) as { text: string; configPath: string };
-    assert.match(eqJson.configPath, /lab:synuclein-lab/);
-    assert.match(eqJson.text, /Lab Synuclein Test chain active/);
+    assert.match(eqJson.configPath, /neuro\.buckner\/synuclein@1\.0\.0/);
+    assert.match(eqJson.text, /Buckner Lab Synuclein Extension active/);
 
-    // 2. Attaching a lab with a colliding chain ID is rejected atomically
+    // 3. Attaching a different lab with a colliding runtime plugin ID is still rejected atomically
     await assert.rejects(
-      () => runPatchAttachCommand({ target: labCollisionDir, registryDir: patchDir }),
+      () => runPatchAttachCommand({ target: pluginCollisionDir, registryDir: patchDir }),
       /collides with an already-attached lab/,
     );
 
-    // 3. Attaching Lab B with overlapping `e4HR` succeeds and surfaces explicit conflict warning
-    const attachB = await runPatchAttachCommand({
-      target: labBDir,
+    // 4. Attach LCBC Lab (`neuro.lcbc/synuclein@1.0.0`) and HSPH (`epi.hsph/synuclein@1.0.0`) side-by-side!
+    const attachLcbc = await runPatchAttachCommand({
+      target: lcbcDir,
       sets: ["e4HR=4.5"],
       registryDir: patchDir,
     });
-    assert.equal(attachB.data.conflicts.length, 1);
-    assert.equal(attachB.data.conflicts[0]?.keyPath, "world.p.e4HR");
-    assert.equal(attachB.data.conflicts[0]?.previousPatchId, "lab:synuclein-lab");
-    assert.equal(attachB.data.conflicts[0]?.overridingPatchId, "lab:reserve-lab");
+    assert.equal(attachLcbc.data.patch.id, "neuro.lcbc/synuclein@1.0.0");
+    assert.equal(attachLcbc.data.conflicts.length, 1);
+    assert.equal(attachLcbc.data.conflicts[0]?.keyPath, "world.p.e4HR");
+    assert.equal(attachLcbc.data.conflicts[0]?.previousPatchId, "neuro.buckner/synuclein@1.0.0");
+    assert.equal(attachLcbc.data.conflicts[0]?.overridingPatchId, "neuro.lcbc/synuclein@1.0.0");
 
-    // 4. Detach Lab A: preserves files & manifest, removes custom chain from active tool
-    const detachA = runPatchDetachCommand("lab:synuclein-lab", { registryDir: patchDir });
-    assert.equal(detachA.data.wasAttached, true);
-    assert.deepEqual(detachA.data.attachedLabs, ["lab:reserve-lab"]);
+    const attachHsph = await runPatchAttachCommand({
+      target: hsphDir,
+      sets: ["mort70=1.15"],
+      registryDir: patchDir,
+    });
+    assert.equal(attachHsph.data.patch.id, "epi.hsph/synuclein@1.0.0");
+    assert.deepEqual(attachHsph.data.attachedLabs, [
+      "neuro.buckner/synuclein@1.0.0",
+      "neuro.lcbc/synuclein@1.0.0",
+      "epi.hsph/synuclein@1.0.0",
+    ]);
+
+    // 5. Bare ambiguous ref "synuclein" fails loudly with PatchAmbiguityError listing all 3 labs!
+    assert.throws(
+      () => runPatchInspectCommand("synuclein", { registryDir: patchDir }),
+      (err: unknown) =>
+        err instanceof PatchAmbiguityError &&
+        err.candidates.includes("neuro.buckner/synuclein@1.0.0") &&
+        err.candidates.includes("neuro.lcbc/synuclein@1.0.0") &&
+        err.candidates.includes("epi.hsph/synuclein@1.0.0"),
+    );
+
+    // 6. Upgrade `neuro.buckner/synuclein@1.0.0` -> `@1.1.0`: replaces the attached slot cleanly (no self-collision!)
+    const upgradeBuckner = await runPatchAttachCommand({
+      target: bucknerDir,
+      version: "1.1.0",
+      sets: ["e4HR=4.3"],
+      registryDir: patchDir,
+    });
+    assert.equal(upgradeBuckner.data.patch.id, "neuro.buckner/synuclein@1.1.0");
+    assert.equal(upgradeBuckner.data.upgradedFromId, "neuro.buckner/synuclein@1.0.0");
+    assert.deepEqual(upgradeBuckner.data.attachedLabs, [
+      "neuro.buckner/synuclein@1.1.0",
+      "neuro.lcbc/synuclein@1.0.0",
+      "epi.hsph/synuclein@1.0.0",
+    ]);
+
+    // Package shorthand `neuro.buckner/synuclein` resolves to highest SemVer (1.1.0)
+    const latestBuckner = runPatchInspectCommand("neuro.buckner/synuclein", {
+      registryDir: patchDir,
+    });
+    assert.equal(latestBuckner.data.matchedBy, "latest_package");
+    assert.equal(latestBuckner.data.patch.id, "neuro.buckner/synuclein@1.1.0");
+
+    // 7. Detach Buckner v1.1.0 and re-attach by package shorthand via CLI subprocess
+    const detachBuckner = runPatchDetachCommand("neuro.buckner/synuclein@1.1.0", {
+      registryDir: patchDir,
+    });
+    assert.equal(detachBuckner.data.wasAttached, true);
+    assert.deepEqual(detachBuckner.data.attachedLabs, [
+      "neuro.lcbc/synuclein@1.0.0",
+      "epi.hsph/synuclein@1.0.0",
+    ]);
     const wsAfterDetach = await loadWorkspace(undefined, { patchRegistryDir: patchDir });
-    assert.equal(wsAfterDetach.customChainIds.includes("lab_synuclein_test"), false);
-    assert.equal(existsSync(labADir), true);
+    assert.equal(wsAfterDetach.customChainIds.includes("neuro_buckner_synuclein"), false);
 
-    // Re-attach Lab A by its registered ID via CLI subprocess
     const cliReattach = runBcasWithPatchDir(
-      ["patch", "attach", "lab:synuclein-lab", "--json"],
+      ["patch", "attach", "neuro.buckner/synuclein", "--json"],
       patchDir,
     );
     assert.equal(cliReattach.status, 0, cliReattach.stderr);
     const reattachOut = JSON.parse(cliReattach.stdout) as { attachedLabs: string[] };
-    assert.deepEqual(reattachOut.attachedLabs, ["lab:reserve-lab", "lab:synuclein-lab"]);
+    assert.deepEqual(reattachOut.attachedLabs, [
+      "neuro.lcbc/synuclein@1.0.0",
+      "epi.hsph/synuclein@1.0.0",
+      "neuro.buckner/synuclein@1.1.0",
+    ]);
 
-    // 5. Revert with --detach-labs cleanly returns to stable v105 with zero attached labs
+    // 8. Revert with --detach-labs cleanly returns to stable v105 with zero attached labs
     const cliRevert = runBcasWithPatchDir(["patch", "revert", "--detach-labs", "--json"], patchDir);
     assert.equal(cliRevert.status, 0, cliRevert.stderr);
     const revertOut = JSON.parse(cliRevert.stdout) as {
       activePatchId: string;
       detachedLabs: string[];
     };
-    assert.equal(revertOut.activePatchId, "v105");
-    assert.equal(revertOut.detachedLabs.length, 2);
+    assert.equal(revertOut.activePatchId, "bcas.core/world@105.0.0");
+    assert.equal(revertOut.detachedLabs.length, 3);
 
-    // 6. Remove Lab A without --purge-files (preserves workspace on disk) vs Lab B with --purge-files
-    const rmA = runPatchRemoveCommand("lab:synuclein-lab", { registryDir: patchDir });
-    assert.equal(rmA.data.purgedWorkspaceDir, null);
-    assert.equal(existsSync(labADir), true);
+    // 9. Remove without --purge-files preserves dir; remove with --purge-files deletes lab dir
+    const rmBuckner11 = runPatchRemoveCommand("neuro.buckner/synuclein@1.1.0", {
+      registryDir: patchDir,
+    });
+    assert.equal(rmBuckner11.data.purgedWorkspaceDir, null);
+    assert.equal(existsSync(bucknerDir), true);
 
-    const rmB = runPatchRemoveCommand("lab:reserve-lab", {
+    const rmHsph = runPatchRemoveCommand("epi.hsph/synuclein@1.0.0", {
       purgeFiles: true,
       registryDir: patchDir,
     });
-    assert.equal(rmB.data.purgedWorkspaceDir, resolve(labBDir));
-    assert.equal(existsSync(labBDir), false);
+    assert.equal(rmHsph.data.purgedWorkspaceDir, resolve(hsphDir));
+    assert.equal(existsSync(hsphDir), false);
   });
 });

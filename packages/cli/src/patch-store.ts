@@ -4,7 +4,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type BcasPatch,
@@ -44,7 +44,7 @@ export function resolvePatchRegistryDir(overrideDir?: string): string {
 }
 
 export function writeJsonAtomic(filePath: string, data: unknown): void {
-  mkdirSync(resolve(filePath, ".."), { recursive: true });
+  mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
 }
 

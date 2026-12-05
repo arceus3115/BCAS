@@ -1,43 +1,59 @@
 /**
- * Persistent Patch Version & Lab-Extension Registry (`configs/patches/`) and
+ * Persistent Federated Patch Version & Lab-Extension Registry (`configs/patches/`) and
  * `bcas patch <subcommand>` command suite.
  *
+ * Canonical federated patch identifier format (collision-free across labs & fields):
+ *   `<field>.<namespace>/<name>@<semver>[#<digest>]`
+ *
  * Unifies:
- *  - Sequential core patch versions (`v104` -> `v105` -> `v106` ...) with active/stable pointers
- *    and guaranteed one-command rollback (`bcas patch revert`).
- *  - Scientist lab versions (`patchKind: "lab"`), extending the exact same `BcasPatch` artifact
- *    with workspace plugin manifests so labs can be safely validated, attached, detached, or
- *    removed/deleted without mutating core BCAS code.
+ *  - Core releases (`bcas.core/world@104.0.0` [alias `v104`] -> `bcas.core/world@105.0.0` [alias `v105`] -> ...)
+ *    with active/stable pointers and guaranteed one-command rollback (`bcas patch revert`).
+ *  - Scientist lab extensions (`patchKind: "lab"`, e.g. `neuro.buckner/synuclein@1.0.0`,
+ *    `neuro.lcbc/synuclein@1.0.0`, `epi.hsph/air-pollution@0.2.0`), extending the exact same
+ *    `BcasPatch` artifact with workspace plugin manifests and immutable SHA-256 content digests.
  */
 
 import { existsSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  allocateNextCorePatchId,
+  allocateNextCorePatchIdentity,
   applySettingsPatch,
   type BcasPatch,
   type BcasSettingsPatch,
+  createBcasPatch,
   createDefaultSettings,
   diffPatches,
   diffSettingsToPatch,
   evaluateRealityChecks,
-  isValidPatchId,
-  PATCH_FORMAT_VERSION,
+  formatPackageKey,
+  formatPatchId,
+  isValidSemver,
+  isValidSlugSegment,
+  PatchAmbiguityError,
   type PatchConflict,
   type PatchDiffReport,
+  type PatchIdentity,
   type PatchKind,
   type PatchPluginAttachment,
   type PatchRegistryDocument,
   type PatchRegistryEntry,
+  PatchResolutionError,
   type PatchStatus,
   type PatchVerificationRecord,
+  parsePatchId,
   patchIdToFilename,
   patchToRegistryEntry,
+  RESERVED_CORE_FIELD,
+  RESERVED_CORE_NAME,
+  RESERVED_CORE_NAMESPACE,
+  type ResolvedPatchRef,
+  resolvePatchRef,
   resolvePatchStack,
   runWorld,
   SETTINGS_SCHEMA_VERSION,
   type SettingsDocument,
+  shortDigest,
   validatePatch,
   validateWorldConfig,
 } from "@bcas/core";
@@ -57,7 +73,7 @@ import {
   savePatchRegistry,
   writeJsonAtomic,
 } from "./patch-store.ts";
-import { type LoadedWorkspace, loadWorkspace } from "./workspace.ts";
+import { type BcasWorkspaceIdentity, type LoadedWorkspace, loadWorkspace } from "./workspace.ts";
 
 export {
   DEFAULT_PATCH_REGISTRY_DIR,
@@ -71,6 +87,186 @@ export {
 };
 
 // ============================================================================
+// Federated Reference & Identity Helpers
+// ============================================================================
+
+function resolveRefOrThrow(ref: string, store: LoadedPatchStore): ResolvedPatchRef {
+  try {
+    return resolvePatchRef(ref, store.registry, store.patchMap);
+  } catch (err) {
+    if (err instanceof PatchAmbiguityError) {
+      throw err;
+    }
+    if (err instanceof PatchResolutionError) {
+      throw new CliConfigError(err.message, 1);
+    }
+    throw err;
+  }
+}
+
+function formatShortRef(patch: Pick<BcasPatch, "id" | "contentDigest" | "aliases">): string {
+  const aliasPart =
+    patch.aliases && patch.aliases.length > 0 ? ` [${patch.aliases.join(", ")}]` : "";
+  return `${patch.id}#${shortDigest(patch.contentDigest)}${aliasPart}`;
+}
+
+function normalizeSlugCandidate(raw: string, fallback: string): string {
+  const slug = slugifyHypothesis(raw)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "");
+  return isValidSlugSegment(slug) ? slug : fallback;
+}
+
+interface ResolveNewIdentityArgs {
+  readonly patchKind: PatchKind;
+  readonly existingIds: readonly string[];
+  readonly explicitId?: string | undefined;
+  readonly field?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly name?: string | undefined;
+  readonly version?: string | undefined;
+  readonly author?: string | undefined;
+  readonly orcid?: string | undefined;
+  readonly fallbackName?: string | undefined;
+  readonly workspaceIdentity?: BcasWorkspaceIdentity | undefined;
+}
+
+function resolveNewPatchIdentity(args: ResolveNewIdentityArgs): {
+  readonly identity: PatchIdentity;
+  readonly id: string;
+  readonly aliases?: readonly string[] | undefined;
+} {
+  const author = args.author?.trim() || args.workspaceIdentity?.author;
+  const orcid = args.orcid?.trim() || args.workspaceIdentity?.orcid;
+
+  if (args.explicitId) {
+    const rawId = args.explicitId.trim().toLowerCase();
+    const parsed = parsePatchId(rawId);
+    if (!parsed || parsed.digestPin !== undefined) {
+      throw new CliConfigError(
+        `Invalid federated patch ID "${args.explicitId}". Expected "<field>.<namespace>/<name>@<semver>" (e.g. "neuro.buckner/synuclein@1.0.0").`,
+        2,
+      );
+    }
+    if (args.patchKind === "lab" && parsed.field === RESERVED_CORE_FIELD) {
+      throw new CliConfigError(
+        `Field "${RESERVED_CORE_FIELD}" is reserved for core BCAS patches. Use a research field (e.g. "neuro", "epi", "cardio", "gero") for lab patches.`,
+        2,
+      );
+    }
+    const identity: PatchIdentity = {
+      field: parsed.field,
+      namespace: parsed.namespace,
+      name: parsed.name,
+      version: parsed.version,
+      ...(author ? { author } : {}),
+      ...(orcid ? { orcid } : {}),
+    };
+    return { identity, id: parsed.canonicalId };
+  }
+
+  if (args.patchKind === "core") {
+    if (args.version || args.field || args.namespace || args.name) {
+      const field = (args.field ?? RESERVED_CORE_FIELD).trim().toLowerCase();
+      const namespace = (args.namespace ?? RESERVED_CORE_NAMESPACE).trim().toLowerCase();
+      const name = (args.name ?? RESERVED_CORE_NAME).trim().toLowerCase();
+      const version = (
+        args.version ?? allocateNextCorePatchIdentity(args.existingIds).identity.version
+      ).trim();
+      if (
+        !isValidSlugSegment(field) ||
+        !isValidSlugSegment(namespace) ||
+        !isValidSlugSegment(name)
+      ) {
+        throw new CliConfigError(
+          `Invalid core patch coordinate "${field}.${namespace}/${name}". Segments must be lowercase alphanumeric slugs.`,
+          2,
+        );
+      }
+      if (!isValidSemver(version)) {
+        throw new CliConfigError(
+          `Invalid semantic version "${version}". Expected MAJOR.MINOR.PATCH (e.g. "106.0.0").`,
+          2,
+        );
+      }
+      const identity: PatchIdentity = {
+        field,
+        namespace,
+        name,
+        version,
+        ...(author ? { author } : {}),
+        ...(orcid ? { orcid } : {}),
+      };
+      return { identity, id: formatPatchId(identity) };
+    }
+    const nextCore = allocateNextCorePatchIdentity(args.existingIds);
+    const identity: PatchIdentity = {
+      ...nextCore.identity,
+      ...(author ? { author } : {}),
+      ...(orcid ? { orcid } : {}),
+    };
+    return { identity, id: nextCore.id, aliases: [nextCore.alias] };
+  }
+
+  // Lab patch: require explicit or workspace-configured `field` and `namespace`
+  const field = (args.field ?? args.workspaceIdentity?.field)?.trim().toLowerCase();
+  const namespace = (args.namespace ?? args.workspaceIdentity?.namespace)?.trim().toLowerCase();
+  if (!field || !namespace) {
+    throw new CliConfigError(
+      'Lab patches require a federated research field and lab namespace to prevent cross-lab collisions. Pass --id "<field>.<namespace>/<name>@<semver>", pass --field <field> --namespace <lab>, or configure "identity": { "field", "namespace" } via "bcas init --field <field> --namespace <lab>".',
+      2,
+    );
+  }
+  if (!isValidSlugSegment(field)) {
+    throw new CliConfigError(
+      `Invalid --field "${field}". Expected lowercase alphanumeric slug (e.g. "neuro", "epi", "cardio").`,
+      2,
+    );
+  }
+  if (field === RESERVED_CORE_FIELD) {
+    throw new CliConfigError(
+      `Field "${RESERVED_CORE_FIELD}" is reserved for core BCAS patches. Use a research field (e.g. "neuro", "epi", "cardio", "gero") for lab patches.`,
+      2,
+    );
+  }
+  if (!isValidSlugSegment(namespace)) {
+    throw new CliConfigError(
+      `Invalid --namespace "${namespace}". Expected lowercase alphanumeric slug (e.g. "buckner", "lcbc", "hsph").`,
+      2,
+    );
+  }
+  const name = args.name
+    ? args.name.trim().toLowerCase()
+    : normalizeSlugCandidate(args.fallbackName ?? "extension", "extension");
+  if (!isValidSlugSegment(name)) {
+    throw new CliConfigError(
+      `Invalid --name "${name}". Expected lowercase alphanumeric slug (e.g. "synuclein", "air-pollution").`,
+      2,
+    );
+  }
+  const version = (args.version ?? "1.0.0").trim();
+  if (!isValidSemver(version)) {
+    throw new CliConfigError(
+      `Invalid --version "${version}". Expected semantic version MAJOR.MINOR.PATCH (e.g. "1.0.0", "0.2.0-rc.1").`,
+      2,
+    );
+  }
+
+  const identity: PatchIdentity = {
+    field,
+    namespace,
+    name,
+    version,
+    ...(author ? { author } : {}),
+    ...(orcid ? { orcid } : {}),
+  };
+  return { identity, id: formatPatchId(identity) };
+}
+
+// ============================================================================
 // Subcommand Implementations
 // ============================================================================
 
@@ -78,10 +274,13 @@ export interface PatchStatusOutput {
   readonly ok: boolean;
   readonly registryDir: string;
   readonly activePatchId: string;
+  readonly activeDigest: string | null;
   readonly stablePatchId: string;
   readonly lineage: readonly string[];
   readonly attachedLabs: readonly {
     readonly id: string;
+    readonly packageKey: string;
+    readonly contentDigest: string;
     readonly title: string;
     readonly status: PatchStatus;
     readonly workspaceDir: string | null;
@@ -98,10 +297,14 @@ export function runPatchStatusCommand(options?: {
   readonly registryDir?: string | undefined;
 }): CommandOutcome<PatchStatusOutput> {
   const { store, resolution } = resolveActivePatchStack(options?.registryDir);
+  const activePatch = store.patchMap.get(store.registry.activePatchId);
+  const stablePatch = store.patchMap.get(store.registry.stablePatchId);
   const attachedLabs = resolution.attachedLabs.map((id) => {
     const p = store.patchMap.get(id);
     return {
       id,
+      packageKey: p ? formatPackageKey(p.identity) : id,
+      contentDigest: p?.contentDigest ?? "",
       title: p?.title ?? id,
       status: p?.status ?? ("experimental" as PatchStatus),
       workspaceDir: p?.plugins?.workspaceDir ?? null,
@@ -115,6 +318,7 @@ export function runPatchStatusCommand(options?: {
     ok: resolution.validation.valid,
     registryDir: store.registryDir,
     activePatchId: store.registry.activePatchId,
+    activeDigest: activePatch?.contentDigest ?? null,
     stablePatchId: store.registry.stablePatchId,
     lineage: resolution.lineage,
     attachedLabs,
@@ -125,13 +329,13 @@ export function runPatchStatusCommand(options?: {
 
   const lines: string[] = [
     `BCAS Patch Status (${store.registryDir})`,
-    `  Active patch  : ${data.activePatchId} (lineage: ${data.lineage.join(" -> ")})`,
-    `  Stable target : ${data.stablePatchId}`,
+    `  Active patch  : ${activePatch ? formatShortRef(activePatch) : data.activePatchId} (lineage: ${data.lineage.join(" -> ")})`,
+    `  Stable target : ${stablePatch ? formatShortRef(stablePatch) : data.stablePatchId}`,
     `  Attached labs : ${attachedLabs.length === 0 ? "(none)" : attachedLabs.map((l) => l.id).join(", ")}`,
   ];
   for (const lab of attachedLabs) {
     lines.push(
-      `    - ${lab.id} [${lab.status}] ${lab.title} (chains=${lab.chains.length}, stages=${lab.stages.length}, checks=${lab.checks.length}${lab.workspaceDir ? `, dir=${lab.workspaceDir}` : ""})`,
+      `    - ${lab.id}#${shortDigest(lab.contentDigest)} [${lab.status}] ${lab.title} (chains=${lab.chains.length}, stages=${lab.stages.length}, checks=${lab.checks.length}${lab.workspaceDir ? `, dir=${lab.workspaceDir}` : ""})`,
     );
   }
   if (data.conflicts.length > 0) {
@@ -184,8 +388,8 @@ export function runPatchListCommand(options?: {
   const lines: string[] = [
     `BCAS Registered Patches (${items.length}) — active=${store.registry.activePatchId}, stable=${store.registry.stablePatchId}`,
     "",
-    `${"ID".padEnd(24)} ${"KIND".padEnd(5)} ${"STATUS".padEnd(13)} ${"BASE".padEnd(10)} ${"FLAGS".padEnd(18)} TITLE`,
-    `${"-".repeat(24)} ${"-".repeat(5)} ${"-".repeat(13)} ${"-".repeat(10)} ${"-".repeat(18)} ${"-".repeat(32)}`,
+    `${"FEDERATED ID".padEnd(34)} ${"DIGEST".padEnd(10)} ${"ALIAS".padEnd(8)} ${"KIND".padEnd(5)} ${"STATUS".padEnd(12)} ${"FLAGS".padEnd(18)} TITLE`,
+    `${"-".repeat(34)} ${"-".repeat(10)} ${"-".repeat(8)} ${"-".repeat(5)} ${"-".repeat(12)} ${"-".repeat(18)} ${"-".repeat(28)}`,
   ];
   for (const item of items) {
     const flags: string[] = [];
@@ -193,8 +397,10 @@ export function runPatchListCommand(options?: {
     if (item.isStableTarget) flags.push("STABLE");
     if (item.isAttached) flags.push("ATTACHED");
     if (item.protected) flags.push("LOCKED");
+    const aliasText = item.aliases?.join(",") ?? "-";
+    const digestText = `#${shortDigest(item.contentDigest)}`;
     lines.push(
-      `${item.id.padEnd(24)} ${item.patchKind.padEnd(5)} ${item.status.padEnd(13)} ${(item.basePatchId ?? "-").padEnd(10)} ${flags.join(",").padEnd(18)} ${item.title}`,
+      `${item.id.padEnd(34)} ${digestText.padEnd(10)} ${aliasText.padEnd(8)} ${item.patchKind.padEnd(5)} ${item.status.padEnd(12)} ${flags.join(",").padEnd(18)} ${item.title}`,
     );
   }
 
@@ -213,35 +419,38 @@ export function runPatchListCommand(options?: {
 }
 
 export function runPatchInspectCommand(
-  patchId: string,
+  patchRef: string,
   options?: { readonly registryDir?: string | undefined },
 ): CommandOutcome<{
   readonly ok: boolean;
   readonly patch: BcasPatch;
+  readonly matchedBy: ResolvedPatchRef["matchedBy"];
   readonly isActive: boolean;
   readonly isStableTarget: boolean;
   readonly isAttached: boolean;
 }> {
   const store = loadPatchStore(options?.registryDir);
-  const patch = store.patchMap.get(patchId);
-  if (!patch) {
-    throw new CliConfigError(
-      `Patch "${patchId}" not found. Run "bcas patch list" to view registered patches.`,
-      1,
-    );
-  }
+  const resolved = resolveRefOrThrow(patchRef, store);
+  const patch = resolved.patch;
   const isActive = store.registry.activePatchId === patch.id;
   const isStableTarget = store.registry.stablePatchId === patch.id;
   const isAttached = store.registry.attachedLabs.includes(patch.id);
 
   const lines: string[] = [
-    `BCAS Patch: ${patch.id} (${patch.patchKind}, ${patch.status})`,
+    `BCAS Patch: ${formatShortRef(patch)} (${patch.patchKind}, ${patch.status})`,
+    `  Coordinate  : field=${patch.identity.field}, namespace=${patch.identity.namespace}, name=${patch.identity.name}, version=${patch.identity.version}`,
+    `  Digest      : ${patch.contentDigest}`,
     `  Title       : ${patch.title}`,
     `  Description : ${patch.description || "(none)"}`,
     `  Base Patch  : ${patch.basePatchId ?? "(root)"}`,
     `  Created     : ${patch.createdAt}`,
     `  Flags       : active=${isActive}, stableTarget=${isStableTarget}, attached=${isAttached}, protected=${Boolean(patch.protected)}`,
   ];
+  if (patch.identity.author || patch.identity.orcid) {
+    lines.push(
+      `  Attribution : ${patch.identity.author ?? "(unspecified)"}${patch.identity.orcid ? ` (ORCID: ${patch.identity.orcid})` : ""}`,
+    );
+  }
   if (patch.verification) {
     const v = patch.verification;
     lines.push(
@@ -258,25 +467,33 @@ export function runPatchInspectCommand(
   return {
     exitCode: 0,
     text: `${lines.join("\n")}\n`,
-    data: { ok: true, patch, isActive, isStableTarget, isAttached },
+    data: {
+      ok: true,
+      patch,
+      matchedBy: resolved.matchedBy,
+      isActive,
+      isStableTarget,
+      isAttached,
+    },
   };
 }
 
 export function runPatchDiffCommand(
-  fromId: string,
-  toId: string,
+  fromRef: string,
+  toRef: string,
   options?: { readonly registryDir?: string | undefined },
 ): CommandOutcome<{ readonly ok: boolean; readonly diff: PatchDiffReport }> {
   const store = loadPatchStore(options?.registryDir);
-  if (!store.patchMap.has(fromId)) {
-    throw new CliConfigError(`Patch "${fromId}" not found in registry.`, 1);
-  }
-  if (!store.patchMap.has(toId)) {
-    throw new CliConfigError(`Patch "${toId}" not found in registry.`, 1);
-  }
-  const diff = diffPatches(fromId, toId, store.patchMap, createDefaultSettings());
+  const fromResolved = resolveRefOrThrow(fromRef, store);
+  const toResolved = resolveRefOrThrow(toRef, store);
+  const diff = diffPatches(
+    fromResolved.canonicalId,
+    toResolved.canonicalId,
+    store.patchMap,
+    createDefaultSettings(),
+  );
   const lines: string[] = [
-    `BCAS Patch Diff: ${fromId} -> ${toId} (${diff.totalChanges} change(s))`,
+    `BCAS Patch Diff: ${fromResolved.canonicalId} -> ${toResolved.canonicalId} (${diff.totalChanges} change(s))`,
   ];
   for (const ch of [...diff.paramChanges, ...diff.extChanges, ...diff.stageChanges]) {
     lines.push(`  ${ch.path}: ${JSON.stringify(ch.from)} -> ${JSON.stringify(ch.to)}`);
@@ -289,6 +506,13 @@ export function runPatchDiffCommand(
 
 export interface CreatePatchOptions {
   readonly id?: string | undefined;
+  readonly field?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly name?: string | undefined;
+  readonly version?: string | undefined;
+  readonly author?: string | undefined;
+  readonly orcid?: string | undefined;
+  readonly alias?: string | undefined;
   readonly patchKind?: PatchKind | undefined;
   readonly basePatchId?: string | undefined;
   readonly fromRun?: string | undefined;
@@ -365,10 +589,9 @@ export async function runPatchCreateCommand(
 > {
   const store = loadPatchStore(options.registryDir);
   const patchKind: PatchKind = options.patchKind ?? (options.fromWorkspace ? "lab" : "core");
-  const basePatchId = options.basePatchId ?? store.registry.activePatchId;
-  if (!store.patchMap.has(basePatchId)) {
-    throw new CliConfigError(`Base patch "${basePatchId}" not found in registry.`, 1);
-  }
+  const basePatchId = options.basePatchId
+    ? resolveRefOrThrow(options.basePatchId, store).canonicalId
+    : store.registry.activePatchId;
 
   const baseResolution = resolvePatchStack(createDefaultSettings(), store.patchMap, basePatchId);
   let candidateSettings: SettingsDocument = structuredClone(baseResolution.settings);
@@ -432,27 +655,49 @@ export async function runPatchCreateCommand(
   }
 
   const existingIds = store.registry.patches.map((p) => p.id);
-  let id: string;
-  if (options.id) {
-    id = options.id.trim().toLowerCase();
-  } else if (patchKind === "core") {
-    id = allocateNextCorePatchId(existingIds);
-  } else {
-    const stem = options.fromWorkspace
-      ? slugifyHypothesis(basename(resolve(options.fromWorkspace)))
-      : options.fromRun
-        ? slugifyHypothesis(options.fromRun)
-        : options.title
-          ? slugifyHypothesis(options.title)
-          : `lab-${existingIds.length + 1}`;
-    id = stem.startsWith("lab:") ? stem : `lab:${stem}`;
+  const fallbackName = options.fromWorkspace
+    ? loadedWs?.config.name || basename(resolve(options.fromWorkspace))
+    : options.fromRun
+      ? options.fromRun
+      : options.title
+        ? options.title
+        : `patch-${existingIds.length + 1}`;
+
+  const resolvedId = resolveNewPatchIdentity({
+    patchKind,
+    existingIds,
+    explicitId: options.id,
+    field: options.field,
+    namespace: options.namespace,
+    name: options.name,
+    version: options.version,
+    author: options.author,
+    orcid: options.orcid,
+    fallbackName,
+    workspaceIdentity: loadedWs?.config.identity,
+  });
+
+  const id = resolvedId.id;
+  if (store.patchMap.has(id)) {
+    throw new CliConfigError(
+      `Patch "${id}" already exists. Bump --version (e.g. "1.0.1" or "1.1.0") or choose a distinct --id.`,
+      1,
+    );
   }
 
-  if (!isValidPatchId(id)) {
-    throw new CliConfigError(`Invalid patch id "${id}".`, 2);
+  const aliasSet = new Set<string>(resolvedId.aliases ?? []);
+  if (options.alias && options.alias.trim().length > 0) {
+    aliasSet.add(options.alias.trim());
   }
-  if (store.patchMap.has(id)) {
-    throw new CliConfigError(`Patch "${id}" already exists. Choose a new --id.`, 1);
+  const aliases = [...aliasSet];
+  for (const alias of aliases) {
+    const clash = store.registry.patches.find((e) => e.aliases?.includes(alias));
+    if (clash) {
+      throw new CliConfigError(
+        `Alias "${alias}" is already registered to "${clash.id}". Choose a unique alias.`,
+        1,
+      );
+    }
   }
 
   const wantsStable = Boolean(options.stable);
@@ -468,13 +713,12 @@ export async function runPatchCreateCommand(
   const prov = getGitProvenance(loadedWs?.rootDir ?? process.cwd());
   const now = new Date().toISOString();
 
-  const patch: BcasPatch = {
-    kind: "bcas-patch",
-    formatVersion: PATCH_FORMAT_VERSION,
-    id,
+  const patch = createBcasPatch({
+    identity: resolvedId.identity,
     patchKind,
     status,
     basePatchId,
+    ...(aliases.length > 0 ? { aliases } : {}),
     title: options.title?.trim() || `${patchKind === "lab" ? "Lab patch" : "Core patch"} ${id}`,
     description:
       options.description?.trim() ||
@@ -489,7 +733,7 @@ export async function runPatchCreateCommand(
     settingsPatch,
     ...(plugins ? { plugins } : {}),
     ...(verification ? { verification } : {}),
-  };
+  });
 
   const patchVal = validatePatch(patch);
   if (!patchVal.valid) {
@@ -517,7 +761,7 @@ export async function runPatchCreateCommand(
   savePatchRegistry(store.registryPath, nextRegistry);
 
   const lines = [
-    `Created ${patchKind} patch "${id}" (${status}) from base "${basePatchId}"`,
+    `Created ${patchKind} patch "${formatShortRef(patch)}" (${status}) from base "${basePatchId}"`,
     `  File        : ${filePath}`,
     `  Active/Stab : active=${nextActive}, stable=${nextStable}`,
   ];
@@ -535,7 +779,7 @@ export async function runPatchCreateCommand(
 }
 
 export function runPatchUseCommand(
-  patchId: string,
+  patchRef: string,
   options?: { readonly registryDir?: string | undefined },
 ): CommandOutcome<{
   readonly ok: boolean;
@@ -544,13 +788,11 @@ export function runPatchUseCommand(
   readonly lineage: readonly string[];
 }> {
   const store = loadPatchStore(options?.registryDir);
-  const patch = store.patchMap.get(patchId);
-  if (!patch) {
-    throw new CliConfigError(`Patch "${patchId}" not found in registry.`, 1);
-  }
+  const resolved = resolveRefOrThrow(patchRef, store);
+  const patch = resolved.patch;
   if (patch.patchKind !== "core") {
     throw new CliConfigError(
-      `Patch "${patchId}" is a lab patch. Use "bcas patch attach ${patchId}" to activate lab extensions on top of a core patch.`,
+      `Patch "${patch.id}" is a lab patch. Use "bcas patch attach ${patch.id}" to activate lab extensions on top of a core patch.`,
       2,
     );
   }
@@ -558,12 +800,12 @@ export function runPatchUseCommand(
   const res = resolvePatchStack(
     createDefaultSettings(),
     store.patchMap,
-    patchId,
+    patch.id,
     store.registry.attachedLabs,
   );
   if (!res.validation.valid) {
     throw new CliConfigError(
-      `Switching to "${patchId}" yields invalid world settings: ${res.validation.issues[0]?.message ?? "invalid"}`,
+      `Switching to "${patch.id}" yields invalid world settings: ${res.validation.issues[0]?.message ?? "invalid"}`,
       1,
       res.validation.issues,
     );
@@ -572,19 +814,19 @@ export function runPatchUseCommand(
   const previousPatchId = store.registry.activePatchId;
   const nextRegistry: PatchRegistryDocument = {
     ...store.registry,
-    activePatchId: patchId,
+    activePatchId: patch.id,
   };
   savePatchRegistry(store.registryPath, nextRegistry);
 
   return {
     exitCode: 0,
-    text: `Active patch switched: ${previousPatchId} -> ${patchId} (lineage: ${res.lineage.join(" -> ")})\n`,
-    data: { ok: true, previousPatchId, activePatchId: patchId, lineage: res.lineage },
+    text: `Active patch switched: ${previousPatchId} -> ${formatShortRef(patch)} (lineage: ${res.lineage.join(" -> ")})\n`,
+    data: { ok: true, previousPatchId, activePatchId: patch.id, lineage: res.lineage },
   };
 }
 
 export async function runPatchPromoteCommand(
-  patchId: string,
+  patchRef: string,
   options?: {
     readonly verify?: boolean | undefined;
     readonly use?: boolean | undefined;
@@ -598,10 +840,8 @@ export async function runPatchPromoteCommand(
   }>
 > {
   const store = loadPatchStore(options?.registryDir);
-  const existing = store.patchMap.get(patchId);
-  if (!existing) {
-    throw new CliConfigError(`Patch "${patchId}" not found in registry.`, 1);
-  }
+  const existing = resolveRefOrThrow(patchRef, store).patch;
+  const patchId = existing.id;
 
   let verification = existing.verification;
   if (options?.verify) {
@@ -666,7 +906,7 @@ export async function runPatchPromoteCommand(
 
   return {
     exitCode: 0,
-    text: `Promoted "${patchId}" to stable (${verification.passCount}/${verification.totalCount} PASS, N=${verification.populationN}). stablePatchId=${nextStable}, activePatchId=${nextActive}\n`,
+    text: `Promoted "${formatShortRef(promoted)}" to stable (${verification.passCount}/${verification.totalCount} PASS, N=${verification.populationN}). stablePatchId=${nextStable}, activePatchId=${nextActive}\n`,
     data: { ok: true, patch: promoted, stablePatchId: nextStable },
   };
 }
@@ -683,11 +923,16 @@ export function runPatchRevertCommand(options?: {
   readonly detachedLabs: readonly string[];
 }> {
   const store = loadPatchStore(options?.registryDir);
-  const targetId = options?.targetId ?? store.registry.stablePatchId;
-  const target = store.patchMap.get(targetId);
+  const target = options?.targetId
+    ? resolveRefOrThrow(options.targetId, store).patch
+    : store.patchMap.get(store.registry.stablePatchId);
   if (!target) {
-    throw new CliConfigError(`Revert target patch "${targetId}" not found in registry.`, 1);
+    throw new CliConfigError(
+      `Revert target patch "${options?.targetId ?? store.registry.stablePatchId}" not found in registry.`,
+      1,
+    );
   }
+  const targetId = target.id;
   if (target.patchKind !== "core") {
     throw new CliConfigError(
       `Cannot revert core active patch to lab patch "${targetId}". Specify a stable core patch (e.g., "${store.registry.stablePatchId}" or "v104").`,
@@ -728,7 +973,7 @@ export function runPatchRevertCommand(options?: {
   savePatchRegistry(store.registryPath, nextRegistry);
 
   const lines = [
-    `Reverted active patch to stable "${targetId}" (was "${previousActivePatchId}").`,
+    `Reverted active patch to stable "${formatShortRef(target)}" (was "${previousActivePatchId}").`,
     detachedLabs.length > 0
       ? `Detached ${detachedLabs.length} lab version(s): ${detachedLabs.join(", ")}`
       : `Attached labs preserved (${nextAttachedLabs.length}): ${nextAttachedLabs.length > 0 ? nextAttachedLabs.join(", ") : "(none)"}`,
@@ -750,9 +995,67 @@ export function runPatchRevertCommand(options?: {
 export interface AttachLabOptions {
   readonly target: string;
   readonly id?: string | undefined;
+  readonly field?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly name?: string | undefined;
+  readonly version?: string | undefined;
+  readonly author?: string | undefined;
+  readonly orcid?: string | undefined;
   readonly title?: string | undefined;
   readonly sets?: readonly string[] | undefined;
   readonly registryDir?: string | undefined;
+}
+
+async function assertNoPluginIdCollisions(
+  candidateWs: LoadedWorkspace,
+  candidatePkgKey: string,
+  store: LoadedPatchStore,
+): Promise<void> {
+  const existingAttachedPluginIds = new Set<string>();
+  const resolvedCandidateDir = candidateWs.rootDir ? resolve(candidateWs.rootDir) : null;
+
+  for (const attachedId of store.registry.attachedLabs) {
+    const attachedPatch = store.patchMap.get(attachedId);
+    if (!attachedPatch) continue;
+    // Same <field>.<namespace>/<name> package is replaced/upgraded in place, so skip self-collision
+    if (formatPackageKey(attachedPatch.identity) === candidatePkgKey) continue;
+    if (
+      attachedPatch.plugins?.workspaceDir &&
+      resolve(attachedPatch.plugins.workspaceDir) !== resolvedCandidateDir
+    ) {
+      const otherWs = await loadWorkspace(attachedPatch.plugins.workspaceDir, {
+        includeAttachedLabs: false,
+      });
+      for (const cid of otherWs.customChainIds) existingAttachedPluginIds.add(`chain:${cid}`);
+      for (const sid of otherWs.customStageIds) existingAttachedPluginIds.add(`stage:${sid}`);
+      for (const kid of otherWs.customCheckIds) existingAttachedPluginIds.add(`check:${kid}`);
+    }
+  }
+
+  for (const cid of candidateWs.customChainIds) {
+    if (existingAttachedPluginIds.has(`chain:${cid}`)) {
+      throw new CliConfigError(
+        `Cannot attach "${candidatePkgKey}": custom chain "${cid}" collides with an already-attached lab.`,
+        1,
+      );
+    }
+  }
+  for (const sid of candidateWs.customStageIds) {
+    if (existingAttachedPluginIds.has(`stage:${sid}`)) {
+      throw new CliConfigError(
+        `Cannot attach "${candidatePkgKey}": custom stage "${sid}" collides with an already-attached lab.`,
+        1,
+      );
+    }
+  }
+  for (const kid of candidateWs.customCheckIds) {
+    if (existingAttachedPluginIds.has(`check:${kid}`)) {
+      throw new CliConfigError(
+        `Cannot attach "${candidatePkgKey}": custom reality check "${kid}" collides with an already-attached lab.`,
+        1,
+      );
+    }
+  }
 }
 
 export async function runPatchAttachCommand(options: AttachLabOptions): Promise<
@@ -760,129 +1063,110 @@ export async function runPatchAttachCommand(options: AttachLabOptions): Promise<
     readonly ok: boolean;
     readonly patch: BcasPatch;
     readonly createdNew: boolean;
+    readonly upgradedFromId: string | null;
     readonly attachedLabs: readonly string[];
     readonly conflicts: readonly PatchConflict[];
   }>
 > {
   const store = loadPatchStore(options.registryDir);
-  let targetPatch: BcasPatch | undefined;
+  let targetPatch: BcasPatch;
   let createdNew = false;
 
-  // Case 1: target is an existing registered lab patch ID
-  if (store.patchMap.has(options.target)) {
-    const existing = store.patchMap.get(options.target);
-    if (existing?.patchKind !== "lab") {
-      throw new CliConfigError(
-        `Patch "${options.target}" is a core patch, not a lab patch. Use "bcas patch use ${options.target}" instead.`,
-        2,
-      );
-    }
-    // Re-validate its workspace plugins if present before attaching
-    if (existing.plugins?.workspaceDir) {
-      await loadWorkspace(existing.plugins.workspaceDir, { includeAttachedLabs: false });
-    }
-    targetPatch = existing;
-  } else {
-    // Case 2: target is a scientist's lab workspace directory path
-    const resolvedDir = resolve(options.target);
-    if (!existsSync(resolvedDir) || !statSync(resolvedDir).isDirectory()) {
-      throw new CliConfigError(
-        `Lab patch or workspace directory not found: "${options.target}".`,
-        1,
-      );
-    }
-    const ws = await loadWorkspace(resolvedDir, { includeAttachedLabs: false });
+  const resolvedTargetDir = resolve(options.target);
+  const isDirectoryTarget =
+    existsSync(resolvedTargetDir) && statSync(resolvedTargetDir).isDirectory();
 
-    // Check for plugin ID collisions against already-attached lab workspaces
-    const existingAttachedPluginIds = new Set<string>();
-    for (const attachedId of store.registry.attachedLabs) {
-      const attachedPatch = store.patchMap.get(attachedId);
-      if (
-        attachedPatch?.plugins?.workspaceDir &&
-        resolve(attachedPatch.plugins.workspaceDir) !== resolvedDir
-      ) {
-        const otherWs = await loadWorkspace(attachedPatch.plugins.workspaceDir, {
-          includeAttachedLabs: false,
-        });
-        for (const cid of otherWs.customChainIds) existingAttachedPluginIds.add(`chain:${cid}`);
-        for (const sid of otherWs.customStageIds) existingAttachedPluginIds.add(`stage:${sid}`);
-        for (const kid of otherWs.customCheckIds) existingAttachedPluginIds.add(`check:${kid}`);
-      }
-    }
-    for (const cid of ws.customChainIds) {
-      if (existingAttachedPluginIds.has(`chain:${cid}`)) {
-        throw new CliConfigError(
-          `Cannot attach "${resolvedDir}": custom chain "${cid}" collides with an already-attached lab.`,
-          1,
-        );
-      }
-    }
-    for (const sid of ws.customStageIds) {
-      if (existingAttachedPluginIds.has(`stage:${sid}`)) {
-        throw new CliConfigError(
-          `Cannot attach "${resolvedDir}": custom stage "${sid}" collides with an already-attached lab.`,
-          1,
-        );
-      }
-    }
-    for (const kid of ws.customCheckIds) {
-      if (existingAttachedPluginIds.has(`check:${kid}`)) {
-        throw new CliConfigError(
-          `Cannot attach "${resolvedDir}": custom reality check "${kid}" collides with an already-attached lab.`,
-          1,
-        );
-      }
-    }
+  if (isDirectoryTarget) {
+    // Case 1: target is a scientist's lab workspace directory path
+    const ws = await loadWorkspace(resolvedTargetDir, { includeAttachedLabs: false });
+    const resolvedId = resolveNewPatchIdentity({
+      patchKind: "lab",
+      existingIds: store.registry.patches.map((p) => p.id),
+      explicitId: options.id,
+      field: options.field,
+      namespace: options.namespace,
+      name: options.name,
+      version: options.version,
+      author: options.author,
+      orcid: options.orcid,
+      fallbackName: ws.config.name || basename(resolvedTargetDir),
+      workspaceIdentity: ws.config.identity,
+    });
 
-    const stem = options.id
-      ? options.id.trim().toLowerCase()
-      : `lab:${slugifyHypothesis(ws.config.name || basename(resolvedDir))}`;
-    const labId = stem.startsWith("lab:") ? stem : `lab:${stem}`;
-    if (!isValidPatchId(labId)) {
-      throw new CliConfigError(`Invalid lab patch id "${labId}".`, 2);
-    }
+    const targetPkgKey = formatPackageKey(resolvedId.identity);
+    await assertNoPluginIdCollisions(ws, targetPkgKey, store);
 
-    // If this workspace was already registered under `labId`, refresh its snapshot cleanly
     const baseRes = resolvePatchStack(
       createDefaultSettings(),
       store.patchMap,
       store.registry.activePatchId,
     );
-    let cand = applySettingsPatch(baseRes.settings, readWorkspaceBaselinePatch(resolvedDir));
+    let cand = applySettingsPatch(baseRes.settings, readWorkspaceBaselinePatch(resolvedTargetDir));
     if (options.sets && options.sets.length > 0) {
       cand = applySetOverrides(cand, options.sets, ws).settings;
     }
     const settingsPatch = diffSettingsToPatch(baseRes.settings, cand);
     const plugins = buildPluginAttachmentFromWorkspace(ws);
-    const prov = getGitProvenance(resolvedDir);
+    const prov = getGitProvenance(resolvedTargetDir);
 
-    targetPatch = {
-      kind: "bcas-patch",
-      formatVersion: PATCH_FORMAT_VERSION,
-      id: labId,
+    targetPatch = createBcasPatch({
+      identity: resolvedId.identity,
       patchKind: "lab",
       status: "experimental",
       basePatchId: store.registry.activePatchId,
       title: options.title?.trim() || `${ws.config.name} (Lab Extension)`,
-      description: `Attached lab workspace at ${resolvedDir}`,
+      description: `Attached lab workspace at ${resolvedTargetDir}`,
       createdAt: new Date().toISOString(),
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       gitSha: prov.gitSha,
       settingsPatch,
       ...(plugins ? { plugins } : {}),
-    };
+    });
 
-    const fileName = patchIdToFilename(labId);
+    const fileName = patchIdToFilename(targetPatch.id);
     writeJsonAtomic(join(store.registryDir, fileName), targetPatch);
-    createdNew = !store.patchMap.has(labId);
+    createdNew = !store.patchMap.has(targetPatch.id);
+  } else {
+    // Case 2: target is an existing registered lab patch reference (canonical ID, #digest pin, package shorthand, or unambiguous name)
+    const resolved = resolveRefOrThrow(options.target, store);
+    const existing = resolved.patch;
+    if (existing.patchKind !== "lab") {
+      throw new CliConfigError(
+        `Patch "${existing.id}" is a core patch, not a lab patch. Use "bcas patch use ${existing.id}" instead.`,
+        2,
+      );
+    }
+    if (existing.plugins?.workspaceDir) {
+      const ws = await loadWorkspace(existing.plugins.workspaceDir, { includeAttachedLabs: false });
+      await assertNoPluginIdCollisions(ws, formatPackageKey(existing.identity), store);
+    }
+    targetPatch = existing;
   }
 
   const nextPatchMap = new Map(store.patchMap);
   nextPatchMap.set(targetPatch.id, targetPatch);
 
-  const nextAttachedLabs = store.registry.attachedLabs.includes(targetPatch.id)
-    ? [...store.registry.attachedLabs]
-    : [...store.registry.attachedLabs, targetPatch.id];
+  // Same-package SemVer upgrade: replace any other attached version of `<field>.<namespace>/<name>` cleanly
+  const targetPkgKey = formatPackageKey(targetPatch.identity);
+  let upgradedFromId: string | null = null;
+  let nextAttachedLabs: string[];
+  if (store.registry.attachedLabs.includes(targetPatch.id)) {
+    nextAttachedLabs = [...store.registry.attachedLabs];
+  } else {
+    let replaced = false;
+    nextAttachedLabs = store.registry.attachedLabs.map((attachedId) => {
+      const attachedPatch = store.patchMap.get(attachedId);
+      if (attachedPatch && formatPackageKey(attachedPatch.identity) === targetPkgKey) {
+        upgradedFromId = attachedId;
+        replaced = true;
+        return targetPatch.id;
+      }
+      return attachedId;
+    });
+    if (!replaced) {
+      nextAttachedLabs.push(targetPatch.id);
+    }
+  }
 
   const resolved = resolvePatchStack(
     createDefaultSettings(),
@@ -915,7 +1199,9 @@ export async function runPatchAttachCommand(options: AttachLabOptions): Promise<
   savePatchRegistry(store.registryPath, nextRegistry);
 
   const lines: string[] = [
-    `Attached lab patch "${targetPatch.id}" onto active patch "${store.registry.activePatchId}".`,
+    upgradedFromId
+      ? `Upgraded attached lab "${upgradedFromId}" -> "${formatShortRef(targetPatch)}" onto active patch "${store.registry.activePatchId}".`
+      : `Attached lab patch "${formatShortRef(targetPatch)}" onto active patch "${store.registry.activePatchId}".`,
   ];
   if (targetPatch.plugins) {
     lines.push(
@@ -940,6 +1226,7 @@ export async function runPatchAttachCommand(options: AttachLabOptions): Promise<
       ok: true,
       patch: targetPatch,
       createdNew,
+      upgradedFromId,
       attachedLabs: nextAttachedLabs,
       conflicts: resolved.conflicts,
     },
@@ -947,7 +1234,7 @@ export async function runPatchAttachCommand(options: AttachLabOptions): Promise<
 }
 
 export function runPatchDetachCommand(
-  labId: string,
+  labRef: string,
   options?: { readonly registryDir?: string | undefined },
 ): CommandOutcome<{
   readonly ok: boolean;
@@ -956,10 +1243,9 @@ export function runPatchDetachCommand(
   readonly attachedLabs: readonly string[];
 }> {
   const store = loadPatchStore(options?.registryDir);
+  const resolved = resolveRefOrThrow(labRef, store);
+  const labId = resolved.canonicalId;
   const wasAttached = store.registry.attachedLabs.includes(labId);
-  if (!wasAttached && !store.patchMap.has(labId)) {
-    throw new CliConfigError(`Lab patch "${labId}" not found in registry.`, 1);
-  }
   const nextAttachedLabs = store.registry.attachedLabs.filter((id) => id !== labId);
   const nextRegistry: PatchRegistryDocument = {
     ...store.registry,
@@ -979,7 +1265,7 @@ export function runPatchDetachCommand(
 }
 
 export function runPatchRemoveCommand(
-  patchId: string,
+  patchRef: string,
   options?: {
     readonly purgeFiles?: boolean | undefined;
     readonly registryDir?: string | undefined;
@@ -992,10 +1278,8 @@ export function runPatchRemoveCommand(
   readonly purgedWorkspaceDir: string | null;
 }> {
   const store = loadPatchStore(options?.registryDir);
-  const patch = store.patchMap.get(patchId);
-  if (!patch) {
-    throw new CliConfigError(`Patch "${patchId}" not found in registry.`, 1);
-  }
+  const patch = resolveRefOrThrow(patchRef, store).patch;
+  const patchId = patch.id;
   if (patch.protected) {
     throw new CliConfigError(
       `Patch "${patchId}" is a protected built-in stable patch and cannot be deleted.`,

@@ -392,6 +392,10 @@ export async function runCliAsync(
           strict: true,
           options: {
             name: { type: "string", short: "n" },
+            field: { type: "string" },
+            namespace: { type: "string" },
+            author: { type: "string" },
+            orcid: { type: "string" },
             json: { type: "boolean" },
             help: { type: "boolean", short: "h" },
           },
@@ -402,6 +406,10 @@ export async function runCliAsync(
         const out = runInitWorkspace({
           dir: parsed.positionals[0],
           name: parsed.values.name,
+          field: parsed.values.field,
+          namespace: parsed.values.namespace,
+          author: parsed.values.author,
+          orcid: parsed.values.orcid,
         });
         return emitOutcome(
           { exitCode: 0, text: formatInitWorkspaceText(out), data: out },
@@ -1214,6 +1222,13 @@ export async function runCliAsync(
               strict: true,
               options: {
                 id: { type: "string" },
+                field: { type: "string" },
+                namespace: { type: "string" },
+                name: { type: "string" },
+                version: { type: "string" },
+                author: { type: "string" },
+                orcid: { type: "string" },
+                alias: { type: "string" },
                 kind: { type: "string" },
                 base: { type: "string" },
                 "from-run": { type: "string" },
@@ -1236,6 +1251,13 @@ export async function runCliAsync(
             }
             const outcome = await runPatchCreateCommand({
               id: parsed.values.id ?? parsed.positionals[0],
+              field: parsed.values.field,
+              namespace: parsed.values.namespace,
+              name: parsed.values.name,
+              version: parsed.values.version,
+              author: parsed.values.author,
+              orcid: parsed.values.orcid,
+              alias: parsed.values.alias,
               patchKind: kindRaw,
               basePatchId: parsed.values.base,
               fromRun: parsed.values["from-run"],
@@ -1328,6 +1350,12 @@ export async function runCliAsync(
               strict: true,
               options: {
                 id: { type: "string" },
+                field: { type: "string" },
+                namespace: { type: "string" },
+                name: { type: "string" },
+                version: { type: "string" },
+                author: { type: "string" },
+                orcid: { type: "string" },
                 title: { type: "string" },
                 set: { type: "string", multiple: true },
                 "patch-dir": { type: "string" },
@@ -1337,13 +1365,19 @@ export async function runCliAsync(
             const target = parsed.positionals[0];
             if (!target) {
               throw new CliConfigError(
-                "Usage: bcas patch attach <workspaceDir | labPatchId> [--id <labId>] [--set k=v ...]",
+                "Usage: bcas patch attach <workspaceDir | labPatchRef> [--id <field>.<ns>/<name>@<ver>] [--field <f> --namespace <ns>] [--set k=v ...]",
                 2,
               );
             }
             const outcome = await runPatchAttachCommand({
               target,
               id: parsed.values.id,
+              field: parsed.values.field,
+              namespace: parsed.values.namespace,
+              name: parsed.values.name,
+              version: parsed.values.version,
+              author: parsed.values.author,
+              orcid: parsed.values.orcid,
               title: parsed.values.title,
               sets: parsed.values.set,
               registryDir: parsed.values["patch-dir"],

@@ -157,27 +157,39 @@ npx bcas promote-insight synuclein-v1 \
 ```
 > **Guardrail:** Saving a run with `--fast` or `N < 100,000` requires `--draft` (handled automatically by `bcas experiment`), and draft mockups are watermarked `DRAFT SMOKE RUN (Not Verified)` until re-run with `--full`.
 
-### 5. Patch Versioning, Stable Rollback & Lab Version Attachment (`bcas patch`)
-Every verified iteration can be recorded as a sequential patch version (`v104` → `v105` → `v106` ...) in `configs/patches/`, with explicit `activePatchId` / `stablePatchId` pointers and one-command rollback. Scientist lab workspaces extend the exact same `BcasPatch` format (`patchKind: "lab"`), so custom chains, stages, checks, and parameter overrides can be safely validated, attached, detached, or deleted without modifying core BCAS code:
+### 5. Federated Patch Versioning, Stable Rollback & Cross-Lab Extensions (`bcas patch`)
+Every verified release and scientist lab extension uses a globally unique, collision-free federated coordinate inspired by OCI/DOIs:
+
+```text
+<field>.<namespace>/<name>@<semver>[#<sha256-digest>]
+```
+
+- **Core releases** use the reserved `bcas` field with ergonomic short aliases: `bcas.core/world@104.0.0` (`v104`), `bcas.core/world@105.0.0` (`v105`), `bcas.core/world@106.0.0` (`v106`), stored hierarchically under `configs/patches/<field>/<namespace>/<name>@<version>.patch.json`.
+- **Field-wide & inter-field collaboration**: Two labs testing identically named mechanisms—or researchers from different disciplines—never collide:
+  - `neuro.buckner/synuclein@1.0.0` vs. `neuro.lcbc/synuclein@1.0.0` vs. `epi.hsph/synuclein@1.0.0`
+- **Immutable provenance**: Every patch embeds a canonical SHA-256 `contentDigest` so papers and pipelines can pin exact versions (`neuro.buckner/synuclein@1.0.0#a3f9c21e`). Short names resolve automatically only when unambiguous; ambiguous short refs fail loudly with all candidate IDs.
+
 ```bash
-# Inspect active patch, stable target, lineage, and attached lab versions
+# Inspect active patch, stable target, lineage, SHA-256 digests, and attached lab versions
 npx bcas patch status
 npx bcas patch list
 npx bcas patch diff v104 v105
 
-# Cut the next sequential patch version (e.g. v106) after a verified run and promote to stable
+# Cut the next sequential core patch (bcas.core/world@106.0.0 / v106) and promote to stable
 npx bcas patch create --from-run my-verified-run --title "Updated vascular calibration" --use
 npx bcas patch promote v106 --verify
 
 # Revert safely to the designated stable version (or a specific stable patch like v104)
-npx bcas patch revert                  # Reverts to stablePatchId (e.g. v105)
+npx bcas patch revert                  # Reverts to stablePatchId (e.g. bcas.core/world@105.0.0)
 npx bcas patch revert v104             # Reverts to locked v104 baseline
 npx bcas patch revert --detach-labs    # Reverts to stable and detaches all lab extensions
 
-# Attach, detach, or remove/delete a scientist's lab version
-npx bcas patch attach ./my-lab         # Validates plugins & DAG, checks collisions, attaches
-npx bcas patch detach lab:my-lab       # Cleanly unhooks from BCAS (preserves lab files)
-npx bcas patch remove lab:my-lab       # Unregisters patch (add --purge-files to delete lab dir)
+# Initialize a lab with federated identity and attach / upgrade / detach / remove cleanly
+npx bcas init ./synuclein-lab --name synuclein --field neuro --namespace buckner
+npx bcas patch attach ./synuclein-lab                      # Registers neuro.buckner/synuclein@1.0.0
+npx bcas patch attach ./other-lab --field neuro --namespace lcbc --name synuclein --version 1.0.0
+npx bcas patch detach neuro.buckner/synuclein@1.0.0        # Cleanly unhooks (preserves lab files)
+npx bcas patch remove neuro.buckner/synuclein@1.0.0        # Unregisters (add --purge-files to delete dir)
 ```
 
 ---
