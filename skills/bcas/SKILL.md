@@ -26,6 +26,10 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
 5. **RECORD PUZZLES HONESTLY**:
    - If a new mechanism or check conflicts with existing checks, **do NOT fudge parameters** to force passes.
    - Run `bcas check --sensitivity <checkId>` or `--sweep <param=min:max>` and record the conflict with `bcas promote-insight <slug> --title "..." --puzzle`.
+6. **PATCH VERSIONS, STABLE ROLLBACK & LAB EXTENSIONS**:
+   - Cut a sequential patch after a verified run: `bcas patch create --from-run <slug> --title "..." [--use]` and promote to stable via `bcas patch promote <id> --verify`.
+   - Revert to a stable version anytime: `bcas patch revert [v104|v105] [--detach-labs]` (or `bcas patch status` / `list` / `diff <A> <B>`).
+   - Attach, detach, or remove a scientist's lab version as a patch extension: `bcas patch attach <labDir|labId>`, `bcas patch detach <labId>`, `bcas patch remove <labId> [--purge-files]`.
 
 ## Non-Negotiable Scientific Rules
 - **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.

@@ -59,14 +59,15 @@ npx bcas run-spec ledger/specs/vascular-wmh.md --worktree --harness claude
 ```bash
 node packages/mcp/src/server.ts --workspace ./my-lab
 ```
-Exposes **7 zero-dependency JSON-RPC 2.0 tools** (all supporting `detail: "compact" | "full"`):
-- `get_invariants` — Scientific invariants, v104 baseline metadata, and insights registry
+Exposes **8 zero-dependency JSON-RPC 2.0 tools** (all supporting `detail: "compact" | "full"`):
+- `get_invariants` — Scientific invariants, baseline metadata, and insights registry
 - `run_simulation` — Run `World` + empirical reality checks (with core overrides and custom `ext` chain patches)
 - `compare_worlds` — Paired same-life counterfactual comparison across subgroup filters and strata (`cohorts`, `sex`, `apoe`, `age_bands`)
 - `test_selection_filter` — Evaluate selection presets (`superager`, `maintainer`, `a4_like`, etc.) comparing `true` vs. `measured` bias and Jaccard overlap
 - `run_intervention_trial` — Counterfactual randomized trial comparison against untreated trajectories
 - `mutate_causal_chain` — Test causal toggle/parameter mutations against the full reality-check scorecard
 - `get_equations` — Live equations derived directly from active schemas and loaded plugins
+- `manage_patches` — Inspect, diff, switch, revert to stable, or detach/remove version patches and lab extensions
 
 ### Formalized Fresh-Agent Benchmarks (`benchmarks/`)
 See [`benchmarks/README.md`](./benchmarks/README.md) for the clean-room benchmark suite (`B1` Biomarker Timelines stage, `B2` Smoking → Vascular causal mutation, `B3` Childhood Mortality selection filter) with isolated prompts (`benchmarks/prompts/`) and an evaluator-only acceptance rubric (`benchmarks/rubric.json`).
@@ -156,6 +157,29 @@ npx bcas promote-insight synuclein-v1 \
 ```
 > **Guardrail:** Saving a run with `--fast` or `N < 100,000` requires `--draft` (handled automatically by `bcas experiment`), and draft mockups are watermarked `DRAFT SMOKE RUN (Not Verified)` until re-run with `--full`.
 
+### 5. Patch Versioning, Stable Rollback & Lab Version Attachment (`bcas patch`)
+Every verified iteration can be recorded as a sequential patch version (`v104` → `v105` → `v106` ...) in `configs/patches/`, with explicit `activePatchId` / `stablePatchId` pointers and one-command rollback. Scientist lab workspaces extend the exact same `BcasPatch` format (`patchKind: "lab"`), so custom chains, stages, checks, and parameter overrides can be safely validated, attached, detached, or deleted without modifying core BCAS code:
+```bash
+# Inspect active patch, stable target, lineage, and attached lab versions
+npx bcas patch status
+npx bcas patch list
+npx bcas patch diff v104 v105
+
+# Cut the next sequential patch version (e.g. v106) after a verified run and promote to stable
+npx bcas patch create --from-run my-verified-run --title "Updated vascular calibration" --use
+npx bcas patch promote v106 --verify
+
+# Revert safely to the designated stable version (or a specific stable patch like v104)
+npx bcas patch revert                  # Reverts to stablePatchId (e.g. v105)
+npx bcas patch revert v104             # Reverts to locked v104 baseline
+npx bcas patch revert --detach-labs    # Reverts to stable and detaches all lab extensions
+
+# Attach, detach, or remove/delete a scientist's lab version
+npx bcas patch attach ./my-lab         # Validates plugins & DAG, checks collisions, attaches
+npx bcas patch detach lab:my-lab       # Cleanly unhooks from BCAS (preserves lab files)
+npx bcas patch remove lab:my-lab       # Unregisters patch (add --purge-files to delete lab dir)
+```
+
 ---
 
 ## Core Scientific Principles
@@ -180,11 +204,11 @@ Zero runtime dependencies across the core stack (`@bcas/core`, `@bcas/stages`, a
 | `packages/core` | `@bcas/core` | SoA `TypedArray` `World` engine (`N = 120,000` in ~3–5s), deterministic PRNG, extensible `ChainRegistry` & `RealityCheckRegistry`, `compareWorlds` counterfactual engine, live equations, and embedded v104 baseline/insights. |
 | `packages/stages` | `@bcas/stages` | Declarative `StagePlugin` pipeline (`World` → `Enrollment` → `Selection` → `Measurement` → `Analysis` → `Follow-up` → `Intervention` → `Export`) with `wrapStage`, `renderMockupEvidence`, and custom `extraChannels` export. |
 | `packages/cli` | `@bcas/cli` | Headless `bcas` (alias: `aging-check`) CLI for `start`, `experiment`, `dev`, `init`, `inspect`, `scaffold`, `check`, `compare-worlds`, `mockup [--compare]`, and the 5-stage agent cycle. |
-| `packages/mcp` | `@bcas/mcp` | Zero-dependency JSON-RPC 2.0 stdio MCP server (`bcas-mcp`) with 7 tools and `--workspace` plugin loading. |
+| `packages/mcp` | `@bcas/mcp` | Zero-dependency JSON-RPC 2.0 stdio MCP server (`bcas-mcp`) with 8 tools and `--workspace` plugin loading. |
 | `packages/web` | `@bcas/web` | Zero-bundler interactive browser SPA running `@bcas/core` + `@bcas/stages` in a Web Worker, with 2-file `WebStagePlugin` mounting and live workspace hydration. |
 | `skills/bcas` | Portable Agent Skill | Concise `SKILL.md` + 3 focused reference guides generated directly from live schemas (`npm run sync:skills`). |
 | `benchmarks/` | Agent Benchmarks | Blind fresh-agent prompts (`B1`–`B3`) and separate evaluator rubric. |
-| `configs/` | Baseline Configs | Reference `v104-baseline.json` and `insights.json`. |
+| `configs/` | Baseline Configs & Patches | Reference `v104-baseline.json`, `v105-default.json`, `insights.json`, and `patches/` (`registry.json` + `*.patch.json`). |
 
 ---
 
@@ -200,6 +224,7 @@ All commands accept `--json` for machine-readable output. Run `npx bcas --help` 
 | `bcas mockup <run> [--strata ...] [--falsifiable ...] [--open]` | Render an evidence-first HTML/SVG Science Mockup card with counterfactual hero charts & offline sweep scrubber. |
 | `bcas mockup --compare <runA> <runB> [--strata ...] [--open]` | Render a side-by-side competing-hypotheses comparison card with top subgroup divergences and equation diffs. |
 | `bcas compare-worlds --candidate-patch <json> [--strata ...]` | Run a paired same-life counterfactual comparison across subgroup filters and strata. |
+| `bcas patch <status\|list\|inspect\|diff\|create\|use\|promote\|revert\|attach\|detach\|remove>` | Manage sequential patch versions (`v104`, `v105`, `v106`...), revert to stable, and attach/detach/remove scientist lab versions. |
 | `bcas test [--config <path>] [--diff <path>] [--strict]` | Validate config, run `World` + 12 empirical reality checks, and optionally diff against a saved scorecard. |
 | `bcas lint <config.json> [--workspace <dir>]` | Validate schemas and check causal-chain / stage DAGs for cycles. |
 | `bcas evaluate-bias [--preset <name>] [--basis true\|measured]` | Quantify true vs. measured correlation attenuation and longitudinal Jaccard overlap across 18 built-in selection presets. |
