@@ -1,0 +1,49 @@
+{
+  "kind": "bcas-patch-registry",
+  "formatVersion": 2,
+  "activePatchId": "bcas.core/world@105.0.0",
+  "stablePatchId": "bcas.core/world@105.0.0",
+  "attachedLabs": [],
+  "patches": [
+    {
+      "id": "bcas.core/world@104.0.0",
+      "identity": {
+        "field": "bcas",
+        "namespace": "core",
+        "name": "world",
+        "version": "104.0.0",
+        "author": "Buckner Lab"
+      },
+      "contentDigest": "sha256:eeb9b6cea4a38446f81c400c42c71ac51b1f98a00e683110fb830a3db0ec8339",
+      "patchKind": "core",
+      "status": "stable",
+      "basePatchId": null,
+      "aliases": ["v104"],
+      "title": "Buckner Lab v104 Locked Baseline",
+      "createdAt": "2026-11-15T00:00:00.000Z",
+      "file": "bcas/core/world@104.0.0.patch.json",
+      "protected": true,
+      "verified": true
+    },
+    {
+      "id": "bcas.core/world@105.0.0",
+      "identity": {
+        "field": "bcas",
+        "namespace": "core",
+        "name": "world",
+        "version": "105.0.0",
+        "author": "BCAS"
+      },
+      "contentDigest": "sha256:4365ffd64ef4eea534380f8bcd0f30b6c3ecc9fed013dceee68b3dde30ceedf6",
+      "patchKind": "core",
+      "status": "stable",
+      "basePatchId": "bcas.core/world@104.0.0",
+      "aliases": ["v105"],
+      "title": "Early-Onset & Non-AD Dementia Chains (12/12 Checks)",
+      "createdAt": "2026-12-05T00:00:00.000Z",
+      "file": "bcas/core/world@105.0.0.patch.json",
+      "protected": true,
+      "verified": true
+    }
+  ]
+}

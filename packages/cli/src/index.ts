@@ -14,6 +14,8 @@ export * from "./inspect.ts";
 export * from "./ledger.ts";
 export * from "./mockup.ts";
 export * from "./onboarding.ts";
+export * from "./patch.ts";
+export * from "./patch-store.ts";
 export * from "./scaffold.ts";
 export * from "./skill-gen.ts";
 export * from "./svg.ts";

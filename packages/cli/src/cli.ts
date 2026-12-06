@@ -31,6 +31,20 @@ import { runInspect } from "./inspect.ts";
 import { runCompareCommand, runPromoteInsightCommand } from "./ledger.ts";
 import { runMockupCommand, runMockupCompareCommand } from "./mockup.ts";
 import { openInBrowser, runExperimentCommand, runStartWorkspaceSetup } from "./onboarding.ts";
+import {
+  getAttachedLabWorkspaceDirs,
+  runPatchAttachCommand,
+  runPatchCreateCommand,
+  runPatchDetachCommand,
+  runPatchDiffCommand,
+  runPatchInspectCommand,
+  runPatchListCommand,
+  runPatchPromoteCommand,
+  runPatchRemoveCommand,
+  runPatchRevertCommand,
+  runPatchStatusCommand,
+  runPatchUseCommand,
+} from "./patch.ts";
 import { formatScaffoldText, runScaffold } from "./scaffold.ts";
 import { runGenerateSkillDocsCommand, runInitAgentCommand } from "./skill-gen.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
@@ -378,6 +392,10 @@ export async function runCliAsync(
           strict: true,
           options: {
             name: { type: "string", short: "n" },
+            field: { type: "string" },
+            namespace: { type: "string" },
+            author: { type: "string" },
+            orcid: { type: "string" },
             json: { type: "boolean" },
             help: { type: "boolean", short: "h" },
           },
@@ -388,6 +406,10 @@ export async function runCliAsync(
         const out = runInitWorkspace({
           dir: parsed.positionals[0],
           name: parsed.values.name,
+          field: parsed.values.field,
+          namespace: parsed.values.namespace,
+          author: parsed.values.author,
+          orcid: parsed.values.orcid,
         });
         return emitOutcome(
           { exitCode: 0, text: formatInitWorkspaceText(out), data: out },
@@ -978,7 +1000,7 @@ export async function runCliAsync(
             help: { type: "boolean", short: "h" },
           },
         });
-        if (parsed.values.workspace) {
+        if (parsed.values.workspace || getAttachedLabWorkspaceDirs().length > 0) {
           const ws = await loadWorkspace(parsed.values.workspace);
           const loaded = loadValidatedSettings(parsed.values.config, {
             chainRegistry: ws.chainRegistry,
@@ -989,7 +1011,13 @@ export async function runCliAsync(
             {
               exitCode: 0,
               text: `${eq.text}\n`,
-              data: { ok: true, configPath: loaded.configPath, equations: eq },
+              data: {
+                ok: true,
+                configPath: loaded.configPath,
+                chains: eq.chains,
+                equations: eq,
+                text: eq.text,
+              },
             },
             Boolean(parsed.values.json),
             io,
@@ -1081,9 +1109,10 @@ export async function runCliAsync(
           ...(parsed.values["all-lives"] ? { aliveOnly: false } : {}),
         };
 
-        const ws = parsed.values.workspace
-          ? await loadWorkspace(parsed.values.workspace)
-          : undefined;
+        const ws =
+          parsed.values.workspace || getAttachedLabWorkspaceDirs().length > 0
+            ? await loadWorkspace(parsed.values.workspace)
+            : undefined;
         const outcome = runCompareWorldsCommand({
           configPath: parsed.values.config,
           baselinePatch,
@@ -1097,6 +1126,319 @@ export async function runCliAsync(
           realityCheckRegistry: ws?.realityCheckRegistry,
         });
         return emitOutcome(outcome, Boolean(parsed.values.json), io);
+      }
+
+      case "patch": {
+        const sub = subArgs[0];
+        if (!sub || sub === "--help" || sub === "-h") {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const rest = subArgs.slice(1);
+        switch (sub) {
+          case "status": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: false,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            return emitOutcome(
+              runPatchStatusCommand({ registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "list":
+          case "ls": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: false,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            return emitOutcome(
+              runPatchListCommand({ registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "inspect":
+          case "show": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const id = parsed.positionals[0];
+            if (!id) {
+              throw new CliConfigError("Usage: bcas patch inspect <patchId>", 2);
+            }
+            return emitOutcome(
+              runPatchInspectCommand(id, { registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "diff": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const fromId = parsed.positionals[0];
+            const toId = parsed.positionals[1];
+            if (!fromId || !toId) {
+              throw new CliConfigError("Usage: bcas patch diff <patchA> <patchB>", 2);
+            }
+            return emitOutcome(
+              runPatchDiffCommand(fromId, toId, { registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "create": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                id: { type: "string" },
+                field: { type: "string" },
+                namespace: { type: "string" },
+                name: { type: "string" },
+                version: { type: "string" },
+                author: { type: "string" },
+                orcid: { type: "string" },
+                alias: { type: "string" },
+                kind: { type: "string" },
+                base: { type: "string" },
+                "from-run": { type: "string" },
+                "from-config": { type: "string" },
+                "from-workspace": { type: "string" },
+                set: { type: "string", multiple: true },
+                title: { type: "string" },
+                description: { type: "string" },
+                stable: { type: "boolean" },
+                use: { type: "boolean" },
+                "allow-unverified": { type: "boolean" },
+                workspace: { type: "string", short: "w" },
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const kindRaw = parsed.values.kind;
+            if (kindRaw !== undefined && kindRaw !== "core" && kindRaw !== "lab") {
+              throw new CliConfigError(`Invalid --kind "${kindRaw}". Expected "core" or "lab".`, 2);
+            }
+            const outcome = await runPatchCreateCommand({
+              id: parsed.values.id ?? parsed.positionals[0],
+              field: parsed.values.field,
+              namespace: parsed.values.namespace,
+              name: parsed.values.name,
+              version: parsed.values.version,
+              author: parsed.values.author,
+              orcid: parsed.values.orcid,
+              alias: parsed.values.alias,
+              patchKind: kindRaw,
+              basePatchId: parsed.values.base,
+              fromRun: parsed.values["from-run"],
+              fromConfig: parsed.values["from-config"],
+              fromWorkspace: parsed.values["from-workspace"],
+              sets: parsed.values.set,
+              title: parsed.values.title,
+              description: parsed.values.description,
+              stable: Boolean(parsed.values.stable),
+              use: Boolean(parsed.values.use),
+              allowUnverified: Boolean(parsed.values["allow-unverified"]),
+              workspaceDir: parsed.values.workspace,
+              registryDir: parsed.values["patch-dir"],
+            });
+            return emitOutcome(outcome, Boolean(parsed.values.json), io);
+          }
+
+          case "use": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const id = parsed.positionals[0];
+            if (!id) {
+              throw new CliConfigError("Usage: bcas patch use <patchId>", 2);
+            }
+            return emitOutcome(
+              runPatchUseCommand(id, { registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "promote": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                verify: { type: "boolean" },
+                use: { type: "boolean" },
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const id = parsed.positionals[0];
+            if (!id) {
+              throw new CliConfigError("Usage: bcas patch promote <patchId> [--verify] [--use]", 2);
+            }
+            const outcome = await runPatchPromoteCommand(id, {
+              verify: Boolean(parsed.values.verify),
+              use: Boolean(parsed.values.use),
+              registryDir: parsed.values["patch-dir"],
+            });
+            return emitOutcome(outcome, Boolean(parsed.values.json), io);
+          }
+
+          case "revert":
+          case "rollback": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "detach-labs": { type: "boolean" },
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            return emitOutcome(
+              runPatchRevertCommand({
+                targetId: parsed.positionals[0],
+                detachLabs: Boolean(parsed.values["detach-labs"]),
+                registryDir: parsed.values["patch-dir"],
+              }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "attach": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                id: { type: "string" },
+                field: { type: "string" },
+                namespace: { type: "string" },
+                name: { type: "string" },
+                version: { type: "string" },
+                author: { type: "string" },
+                orcid: { type: "string" },
+                title: { type: "string" },
+                set: { type: "string", multiple: true },
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const target = parsed.positionals[0];
+            if (!target) {
+              throw new CliConfigError(
+                "Usage: bcas patch attach <workspaceDir | labPatchRef> [--id <field>.<ns>/<name>@<ver>] [--field <f> --namespace <ns>] [--set k=v ...]",
+                2,
+              );
+            }
+            const outcome = await runPatchAttachCommand({
+              target,
+              id: parsed.values.id,
+              field: parsed.values.field,
+              namespace: parsed.values.namespace,
+              name: parsed.values.name,
+              version: parsed.values.version,
+              author: parsed.values.author,
+              orcid: parsed.values.orcid,
+              title: parsed.values.title,
+              sets: parsed.values.set,
+              registryDir: parsed.values["patch-dir"],
+            });
+            return emitOutcome(outcome, Boolean(parsed.values.json), io);
+          }
+
+          case "detach": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const labId = parsed.positionals[0];
+            if (!labId) {
+              throw new CliConfigError("Usage: bcas patch detach <labPatchId>", 2);
+            }
+            return emitOutcome(
+              runPatchDetachCommand(labId, { registryDir: parsed.values["patch-dir"] }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          case "remove":
+          case "delete":
+          case "rm": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                "purge-files": { type: "boolean" },
+                "patch-dir": { type: "string" },
+                json: { type: "boolean" },
+              },
+            });
+            const patchId = parsed.positionals[0];
+            if (!patchId) {
+              throw new CliConfigError("Usage: bcas patch remove <patchId> [--purge-files]", 2);
+            }
+            return emitOutcome(
+              runPatchRemoveCommand(patchId, {
+                purgeFiles: Boolean(parsed.values["purge-files"]),
+                registryDir: parsed.values["patch-dir"],
+              }),
+              Boolean(parsed.values.json),
+              io,
+            );
+          }
+
+          default:
+            throw new CliConfigError(
+              `Unknown patch subcommand "${sub}". Expected one of: status, list, inspect, diff, create, use, promote, revert, attach, detach, remove.`,
+              2,
+            );
+        }
       }
 
       default:

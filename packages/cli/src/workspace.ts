@@ -13,6 +13,8 @@ import {
   createDefaultChainRegistry,
   createDefaultInsightsDocument,
   createDefaultRealityCheckRegistry,
+  isValidSlugSegment,
+  RESERVED_CORE_FIELD,
   type RealityCheckPlugin,
   type RealityCheckRegistry,
   type WorldParams,
@@ -25,14 +27,23 @@ import {
   type StageWrapperOptions,
 } from "@bcas/stages";
 import { CliConfigError, isPlainObject } from "./config.ts";
+import { getAttachedLabWorkspaceDirs } from "./patch-store.ts";
 
 export type AgentInterfaceMode = "cli" | "mcp";
 export type AgentVerbosityMode = "compact" | "verbose";
 export type SimulationSpeedMode = "fast" | "full";
 export type HarnessProvider = "claude" | "codex" | "opencode" | "agy" | "custom";
 
+export interface BcasWorkspaceIdentity {
+  readonly field?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly author?: string | undefined;
+  readonly orcid?: string | undefined;
+}
+
 export interface BcasWorkspaceConfig {
   readonly name: string;
+  readonly identity?: BcasWorkspaceIdentity | undefined;
   readonly interface: AgentInterfaceMode;
   readonly verbosity: AgentVerbosityMode;
   readonly defaultMode: SimulationSpeedMode;
@@ -67,6 +78,12 @@ export interface LoadedWorkspace {
   readonly customCheckIds: readonly string[];
   readonly pluginFiles: readonly string[];
   readonly pluginHashes: Readonly<Record<string, string>>;
+  readonly attachedLabIds?: readonly string[] | undefined;
+}
+
+export interface LoadWorkspaceOptions {
+  readonly includeAttachedLabs?: boolean | undefined;
+  readonly patchRegistryDir?: string | undefined;
 }
 
 export const DEFAULT_WORKSPACE_CONFIG: BcasWorkspaceConfig = {
@@ -137,8 +154,28 @@ function parseWorkspaceConfigFile(filePath: string): BcasWorkspaceConfig {
       ? providerRaw
       : "claude";
 
+  const identityRaw = isPlainObject(raw.identity) ? raw.identity : null;
+  const parsedIdentity: BcasWorkspaceIdentity | undefined = identityRaw
+    ? {
+        ...(typeof identityRaw.field === "string" && identityRaw.field.trim().length > 0
+          ? { field: identityRaw.field.trim().toLowerCase() }
+          : {}),
+        ...(typeof identityRaw.namespace === "string" && identityRaw.namespace.trim().length > 0
+          ? { namespace: identityRaw.namespace.trim().toLowerCase() }
+          : {}),
+        ...(typeof identityRaw.author === "string" && identityRaw.author.trim().length > 0
+          ? { author: identityRaw.author.trim() }
+          : {}),
+        ...(typeof identityRaw.orcid === "string" && identityRaw.orcid.trim().length > 0
+          ? { orcid: identityRaw.orcid.trim() }
+          : {}),
+      }
+    : undefined;
+  const hasIdentity = parsedIdentity !== undefined && Object.keys(parsedIdentity).length > 0;
+
   return {
     name: typeof raw.name === "string" && raw.name.trim().length > 0 ? raw.name : defaults.name,
+    ...(hasIdentity ? { identity: parsedIdentity } : {}),
     interface: iface,
     verbosity,
     defaultMode,
@@ -262,7 +299,10 @@ function validateChainGrounding(chain: CausalChainPlugin<WorldParams>, filePath:
  * Load a lab workspace (if `bcas.config.json` exists or `workspaceDir` is passed),
  * dynamically importing custom chains, stages/wrappers, and reality checks.
  */
-export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorkspace> {
+export async function loadWorkspace(
+  workspaceDir?: string,
+  options?: LoadWorkspaceOptions,
+): Promise<LoadedWorkspace> {
   const explicitDir = workspaceDir ? resolve(workspaceDir) : undefined;
   if (explicitDir && !existsSync(explicitDir)) {
     throw new CliConfigError(`Workspace directory not found: ${explicitDir}`, 1);
@@ -282,12 +322,36 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
   const customCheckIds: string[] = [];
   const pluginFiles: string[] = [];
   const pluginHashes: Record<string, string> = {};
+  const attachedLabIds: string[] = [];
 
   const importedStages: StagePlugin<unknown, unknown>[] = [];
   const importedWrappers: StageWrapperPlugin[] = [];
 
-  if (rootDir) {
-    const chainFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.chains));
+  const pluginRoots: { readonly dir: string; readonly dirs: BcasWorkspaceConfig["pluginDirs"] }[] =
+    [];
+  const seenRoots = new Set<string>();
+
+  if (options?.includeAttachedLabs !== false) {
+    const attached = getAttachedLabWorkspaceDirs(options?.patchRegistryDir);
+    for (const item of attached) {
+      if (!existsSync(item.workspaceDir) || seenRoots.has(item.workspaceDir)) continue;
+      seenRoots.add(item.workspaceDir);
+      attachedLabIds.push(item.patchId);
+      const labCfgPath = join(item.workspaceDir, "bcas.config.json");
+      const labCfg = existsSync(labCfgPath)
+        ? parseWorkspaceConfigFile(labCfgPath)
+        : createDefaultWorkspaceConfig();
+      pluginRoots.push({ dir: item.workspaceDir, dirs: labCfg.pluginDirs });
+    }
+  }
+
+  if (rootDir && !seenRoots.has(rootDir)) {
+    seenRoots.add(rootDir);
+    pluginRoots.push({ dir: rootDir, dirs: config.pluginDirs });
+  }
+
+  for (const source of pluginRoots) {
+    const chainFiles = collectPluginFiles(resolve(source.dir, source.dirs.chains));
     for (const filePath of chainFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -310,7 +374,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
       }
     }
 
-    const stageFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.stages));
+    const stageFiles = collectPluginFiles(resolve(source.dir, source.dirs.stages));
     for (const filePath of stageFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -332,7 +396,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
       }
     }
 
-    const checkFiles = collectPluginFiles(resolve(rootDir, config.pluginDirs.checks));
+    const checkFiles = collectPluginFiles(resolve(source.dir, source.dirs.checks));
     for (const filePath of checkFiles) {
       const mod = (await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)) as Record<
         string,
@@ -382,6 +446,7 @@ export async function loadWorkspace(workspaceDir?: string): Promise<LoadedWorksp
     customCheckIds,
     pluginFiles,
     pluginHashes,
+    attachedLabIds,
   };
 }
 
@@ -397,12 +462,17 @@ export function defineStageWrapper<TConfig = unknown, TOutput = unknown>(
 export interface InitWorkspaceOptions {
   readonly dir?: string | undefined;
   readonly name?: string | undefined;
+  readonly field?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly author?: string | undefined;
+  readonly orcid?: string | undefined;
 }
 
 export interface InitWorkspaceOutput {
   readonly ok: boolean;
   readonly dir: string;
   readonly name: string;
+  readonly identity?: BcasWorkspaceIdentity | undefined;
   readonly createdFiles: readonly string[];
 }
 
@@ -410,6 +480,42 @@ export interface InitWorkspaceOutput {
 export function runInitWorkspace(options: InitWorkspaceOptions = {}): InitWorkspaceOutput {
   const dir = resolve(options.dir ?? ".");
   const name = options.name?.trim() || "bcas-lab";
+  const field = options.field?.trim().toLowerCase();
+  const namespace = options.namespace?.trim().toLowerCase();
+  const author = options.author?.trim();
+  const orcid = options.orcid?.trim();
+
+  if (field !== undefined) {
+    if (!isValidSlugSegment(field)) {
+      throw new CliConfigError(
+        `Invalid --field "${options.field}". Use lowercase alphanumeric slug (e.g. "neuro", "epi", "cardio").`,
+        2,
+      );
+    }
+    if (field === RESERVED_CORE_FIELD) {
+      throw new CliConfigError(
+        `Field "${RESERVED_CORE_FIELD}" is reserved for core BCAS releases. Choose a research field such as "neuro", "epi", "cardio", or "gero".`,
+        2,
+      );
+    }
+  }
+  if (namespace !== undefined && !isValidSlugSegment(namespace)) {
+    throw new CliConfigError(
+      `Invalid --namespace "${options.namespace}". Use lowercase alphanumeric slug (e.g. "buckner", "lcbc", "hsph").`,
+      2,
+    );
+  }
+
+  const identity: BcasWorkspaceIdentity | undefined =
+    field || namespace || author || orcid
+      ? {
+          ...(field ? { field } : {}),
+          ...(namespace ? { namespace } : {}),
+          ...(author ? { author } : {}),
+          ...(orcid ? { orcid } : {}),
+        }
+      : undefined;
+
   const createdFiles: string[] = [];
 
   const ensureDir = (rel: string): void => {
@@ -432,10 +538,9 @@ export function runInitWorkspace(options: InitWorkspaceOptions = {}): InitWorksp
   ensureDir("ledger/sessions");
   ensureDir("ledger/mockups");
 
-  writeIfMissing(
-    "bcas.config.json",
-    `${JSON.stringify(createDefaultWorkspaceConfig(name), null, 2)}\n`,
-  );
+  const baseConfig = createDefaultWorkspaceConfig(name);
+  const workspaceConfig: BcasWorkspaceConfig = identity ? { ...baseConfig, identity } : baseConfig;
+  writeIfMissing("bcas.config.json", `${JSON.stringify(workspaceConfig, null, 2)}\n`);
   writeIfMissing(
     "package.json",
     `${JSON.stringify(
@@ -491,6 +596,7 @@ export function runInitWorkspace(options: InitWorkspaceOptions = {}): InitWorksp
     ok: true,
     dir,
     name,
+    ...(identity ? { identity } : {}),
     createdFiles,
   };
 }

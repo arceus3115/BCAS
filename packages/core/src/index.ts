@@ -14,6 +14,7 @@ export * from "./insights-data.ts";
 export * from "./math.ts";
 export * from "./measurement.ts";
 export * from "./mortality.ts";
+export * from "./patches.ts";
 export * from "./population.ts";
 export * from "./prng.ts";
 export * from "./reality-checks.ts";

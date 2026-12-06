@@ -26,6 +26,11 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
 5. **RECORD PUZZLES HONESTLY**:
    - If a new mechanism or check conflicts with existing checks, **do NOT fudge parameters** to force passes.
    - Run `bcas check --sensitivity <checkId>` or `--sweep <param=min:max>` and record the conflict with `bcas promote-insight <slug> --title "..." --puzzle`.
+6. **FEDERATED PATCH VERSIONS, STABLE ROLLBACK & LAB EXTENSIONS**:
+   - Canonical collision-free IDs: `<field>.<namespace>/<name>@<semver>[#<digest>]` (e.g. `bcas.core/world@105.0.0` [alias `v105`], `neuro.buckner/synuclein@1.0.0`, `neuro.lcbc/synuclein@1.0.0`, `epi.hsph/air-pollution@0.2.0`).
+   - Cut a sequential core patch after a verified run: `bcas patch create --from-run <slug> --title "..." [--use]` and promote to stable via `bcas patch promote <ref> --verify`.
+   - Revert to a stable version anytime: `bcas patch revert [v104|v105] [--detach-labs]` (or `bcas patch status` / `list` / `diff <A> <B>`).
+   - Attach, upgrade, detach, or remove a scientist's lab version: `bcas patch attach <labDir|ref> --field <field> --namespace <lab> [--version <semver>]`, `bcas patch detach <ref>`, `bcas patch remove <ref> [--purge-files]`.
 
 ## Non-Negotiable Scientific Rules
 - **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.

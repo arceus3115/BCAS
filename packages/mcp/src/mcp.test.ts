@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -357,6 +358,7 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           "mutate_causal_chain",
           "get_equations",
           "compare_worlds",
+          "manage_patches",
         ],
       );
 
@@ -613,6 +615,74 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
         "cardiovascular",
       ]);
       assert.ok(eqFiltered.text.length < 1_500);
+
+      // 8) Tool 8: manage_patches (federated IDs, v104/v105 aliases, #digest pin, diff, use, revert)
+      const patchTmp = mkdtempSync(join(tmpdir(), "bcas-mcp-patch-"));
+      try {
+        const st = extractToolPayload(
+          await client.request(1500, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "status", patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(st.isError, false);
+        assert.equal(st.payload.activePatchId, "bcas.core/world@105.0.0");
+        assert.equal(st.payload.stablePatchId, "bcas.core/world@105.0.0");
+
+        const insp = extractToolPayload(
+          await client.request(1504, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "inspect", patch_id: "v105", patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(insp.isError, false);
+        const inspPatch = insp.payload.patch as { id: string; contentDigest: string };
+        assert.equal(inspPatch.id, "bcas.core/world@105.0.0");
+        assert.match(inspPatch.contentDigest, /^sha256:[a-f0-9]{64}$/);
+        const pinRef = `${inspPatch.id}#${inspPatch.contentDigest.slice(7, 15)}`;
+        const inspPin = extractToolPayload(
+          await client.request(1505, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "inspect", patch_id: pinRef, patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(inspPin.isError, false);
+        assert.equal(inspPin.payload.matchedBy, "digest_pin");
+
+        const df = extractToolPayload(
+          await client.request(1501, "tools/call", {
+            name: "manage_patches",
+            arguments: {
+              action: "diff",
+              patch_id: "v104",
+              compare_to_id: "v105",
+              patch_dir: patchTmp,
+            },
+          }),
+        );
+        assert.equal(df.isError, false);
+        assert.equal((df.payload.diff as { totalChanges: number }).totalChanges, 3);
+
+        const use104 = extractToolPayload(
+          await client.request(1502, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "use", patch_id: "v104", patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(use104.isError, false);
+        assert.equal(use104.payload.activePatchId, "bcas.core/world@104.0.0");
+
+        const rev = extractToolPayload(
+          await client.request(1503, "tools/call", {
+            name: "manage_patches",
+            arguments: { action: "revert", patch_dir: patchTmp },
+          }),
+        );
+        assert.equal(rev.isError, false);
+        assert.equal(rev.payload.activePatchId, "bcas.core/world@105.0.0");
+      } finally {
+        rmSync(patchTmp, { recursive: true, force: true });
+      }
 
       const eqPatched = extractToolPayload(
         await client.request(15, "tools/call", {
