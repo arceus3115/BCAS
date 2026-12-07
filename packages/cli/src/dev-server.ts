@@ -57,10 +57,18 @@ export interface DevHttpResponseLike {
   end(chunk?: string | Buffer): unknown;
 }
 
+export interface StandaloneHtmlExportResult {
+  readonly html: string;
+  readonly fileName: string;
+}
+
 export interface DevServerContext {
   readonly workspaceDir: string;
   readonly webDistDir: string;
   readonly getManifestVersion: () => number;
+  readonly renderStandaloneHtml?:
+    | (() => StandaloneHtmlExportResult | Promise<StandaloneHtmlExportResult>)
+    | undefined;
 }
 
 export interface StartWorkspaceDevServerOptions {
@@ -69,6 +77,9 @@ export interface StartWorkspaceDevServerOptions {
   readonly host?: string | undefined;
   readonly port?: number | undefined;
   readonly ensureWebBuilt?: boolean | undefined;
+  readonly renderStandaloneHtml?:
+    | (() => StandaloneHtmlExportResult | Promise<StandaloneHtmlExportResult>)
+    | undefined;
 }
 
 export interface RunningWorkspaceDevServer {
@@ -168,7 +179,7 @@ export function transpileWorkspacePlugin(filePath: string): TranspilePluginResul
   return { ok: true, code: jsCode, sourcePath: absPath };
 }
 
-function listPluginSourceFiles(dir: string): string[] {
+export function listPluginSourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   const entries = readdirSync(dir, { withFileTypes: true });
   const files: string[] = [];
@@ -377,6 +388,56 @@ export function handleWorkspaceDevRequest(
     return;
   }
 
+  // 2b. Detached standalone HTML export
+  if (pathname === "/workspace/export-standalone.html") {
+    if (!ctx.renderStandaloneHtml) {
+      sendText(
+        res,
+        501,
+        "text/plain; charset=utf-8",
+        "Standalone HTML export is not configured on this server.",
+        isHead,
+      );
+      return;
+    }
+    const writeHtml = (out: StandaloneHtmlExportResult): void => {
+      const buf = Buffer.from(out.html, "utf8");
+      const safeName = out.fileName.replace(/[^A-Za-z0-9._-]/g, "_");
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": buf.byteLength,
+        "Content-Disposition": `attachment; filename="${safeName}"`,
+        "Cache-Control": "no-store",
+      });
+      res.end(isHead ? undefined : buf);
+    };
+    try {
+      const result = ctx.renderStandaloneHtml();
+      if (typeof (result as Promise<StandaloneHtmlExportResult>).then === "function") {
+        void (result as Promise<StandaloneHtmlExportResult>).then(writeHtml, (err: unknown) => {
+          sendText(
+            res,
+            500,
+            "text/plain; charset=utf-8",
+            `Standalone HTML export failed: ${err instanceof Error ? err.message : String(err)}`,
+            isHead,
+          );
+        });
+      } else {
+        writeHtml(result as StandaloneHtmlExportResult);
+      }
+    } catch (err: unknown) {
+      sendText(
+        res,
+        500,
+        "text/plain; charset=utf-8",
+        `Standalone HTML export failed: ${err instanceof Error ? err.message : String(err)}`,
+        isHead,
+      );
+    }
+    return;
+  }
+
   // 3. On-the-fly transpiled workspace plugin ESM
   if (pathname.startsWith("/workspace/plugins/")) {
     const rel = pathname.slice("/workspace/plugins/".length);
@@ -501,6 +562,18 @@ export function startWorkspaceDevServer(
     workspaceDir,
     webDistDir,
     getManifestVersion: () => manifestVersion,
+    renderStandaloneHtml:
+      options.renderStandaloneHtml ??
+      (async () => {
+        const mod = await import("./bundle.ts");
+        const rendered = await mod.renderStandaloneHtml({ workspaceDir, webDistDir });
+        const slug =
+          basename(workspaceDir)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "bcas";
+        return { html: rendered.html, fileName: `${slug}-detached.html` };
+      }),
   };
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

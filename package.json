@@ -13,6 +13,8 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks && node scripts/link-bins.ts",
     "start": "node packages/web/scripts/serve.ts",
+    "plugin:start": "node packages/cli/src/cli.ts plugin start",
+    "bundle": "node packages/cli/src/cli.ts bundle",
     "bcas": "node packages/cli/src/cli.ts",
     "sync:insights": "node scripts/sync-insights.ts",
     "sync:skills": "node packages/cli/src/cli.ts generate-skill-docs",

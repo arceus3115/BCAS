@@ -1,10 +1,12 @@
 /**
- * Implementations & JSON Schema definitions for all 7 BCAS MCP tools:
+ * Implementations & JSON Schema definitions for all 10 BCAS MCP tools:
  * `get_invariants`, `run_simulation`, `test_selection_filter`,
- * `run_intervention_trial`, `mutate_causal_chain`, `get_equations`, and `compare_worlds`.
+ * `run_intervention_trial`, `mutate_causal_chain`, `get_equations`,
+ * `compare_worlds`, `manage_patches`, `plugin_start`, and `bundle_html`.
  * Zero external dependencies; never mutates baseline files on disk.
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -162,6 +164,21 @@ interface RawInsightsDocument {
   readonly sourceDate: string;
   readonly description: string;
   readonly entries: readonly RawInsightEntry[];
+}
+
+function resolveBcasCliInvocation(): {
+  readonly command: string;
+  readonly baseArgs: readonly string[];
+} {
+  const monorepoCli = fileURLToPath(new URL("../../cli/src/cli.ts", import.meta.url));
+  if (existsSync(monorepoCli)) {
+    return { command: process.execPath, baseArgs: [monorepoCli] };
+  }
+  const siblingCli = fileURLToPath(new URL("../cli/cli.js", import.meta.url));
+  if (existsSync(siblingCli)) {
+    return { command: process.execPath, baseArgs: [siblingCli] };
+  }
+  return { command: "bcas", baseArgs: [] };
 }
 
 function roundNum(value: number | null | undefined, digits = 4): number | null {
@@ -2294,6 +2311,329 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     },
   };
 
+  // ============================================================================
+  // Tool 9: plugin_start
+  // ============================================================================
+
+  const pluginStartTool: McpToolRegistration = {
+    definition: {
+      name: "plugin_start",
+      description:
+        "One-step turnkey plugin setup: initializes a BCAS lab workspace, links @bcas/* for external directories, configures agent skills/MCP/rules, optionally scaffolds a starter chain/stage/check + science spec, and validates plugin loading.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          dir: {
+            type: "string",
+            description:
+              "Target workspace directory (defaults to ./<plugin_id>-plugin or ./bcas-plugin).",
+          },
+          name: { type: "string", description: "Display name for the lab workspace." },
+          plugin_type: {
+            type: "string",
+            enum: ["chain", "stage", "check"],
+            description: "Optional starter plugin kind to scaffold.",
+          },
+          plugin_id: {
+            type: "string",
+            description: "Optional starter plugin ID (required when plugin_type is set).",
+          },
+          wrap_stage_id: {
+            type: "string",
+            description: "Optional existing stage ID to wrap when plugin_type='stage'.",
+          },
+          hypothesis: {
+            type: "string",
+            description: "Optional scientific hypothesis to record in ledger/specs/<slug>.md.",
+          },
+          citation: {
+            type: "string",
+            description: "Optional primary empirical citation for the spec brief.",
+          },
+          field: {
+            type: "string",
+            description: 'Optional research field slug (e.g., "neuro", "epi").',
+          },
+          namespace: {
+            type: "string",
+            description: 'Optional lab/author namespace slug (e.g., "buckner", "lcbc").',
+          },
+          author: { type: "string", description: "Optional workspace author name." },
+          orcid: { type: "string", description: "Optional author ORCID." },
+          agent_target: {
+            type: "string",
+            enum: ["skill", "mcp", "rules", "all"],
+            description: 'Agent asset target to install (defaults to "all").',
+          },
+          configure_agent: {
+            type: "boolean",
+            description: "Whether to write agent skill/MCP/rules assets (defaults to true).",
+          },
+          attach: {
+            type: "boolean",
+            description: "Attach the workspace as a federated lab patch in configs/patches/.",
+          },
+          force: {
+            type: "boolean",
+            description: "Overwrite existing scaffolded plugin or spec files.",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description:
+              'Response detail level: "compact" (default, summarizes created/agent file counts) or "full".',
+          },
+        },
+      },
+    },
+    execute: (args) => {
+      try {
+        const cliArgs: string[] = ["plugin", "start"];
+        if (typeof args.dir === "string" && args.dir.trim().length > 0) {
+          cliArgs.push(args.dir.trim());
+        }
+        if (typeof args.name === "string" && args.name.trim().length > 0) {
+          cliArgs.push("--name", args.name.trim());
+        }
+        if (typeof args.plugin_type === "string" && args.plugin_type.trim().length > 0) {
+          cliArgs.push("--type", args.plugin_type.trim());
+        }
+        if (typeof args.plugin_id === "string" && args.plugin_id.trim().length > 0) {
+          cliArgs.push("--id", args.plugin_id.trim());
+        }
+        if (typeof args.wrap_stage_id === "string" && args.wrap_stage_id.trim().length > 0) {
+          cliArgs.push("--wrap", args.wrap_stage_id.trim());
+        }
+        if (typeof args.hypothesis === "string" && args.hypothesis.trim().length > 0) {
+          cliArgs.push("--hypothesis", args.hypothesis.trim());
+        }
+        if (typeof args.citation === "string" && args.citation.trim().length > 0) {
+          cliArgs.push("--citation", args.citation.trim());
+        }
+        if (typeof args.field === "string" && args.field.trim().length > 0) {
+          cliArgs.push("--field", args.field.trim());
+        }
+        if (typeof args.namespace === "string" && args.namespace.trim().length > 0) {
+          cliArgs.push("--namespace", args.namespace.trim());
+        }
+        if (typeof args.author === "string" && args.author.trim().length > 0) {
+          cliArgs.push("--author", args.author.trim());
+        }
+        if (typeof args.orcid === "string" && args.orcid.trim().length > 0) {
+          cliArgs.push("--orcid", args.orcid.trim());
+        }
+        if (typeof args.agent_target === "string" && args.agent_target.trim().length > 0) {
+          cliArgs.push("--agent-target", args.agent_target.trim());
+        }
+        if (args.configure_agent === false) {
+          cliArgs.push("--no-agent");
+        }
+        if (args.attach === true) {
+          cliArgs.push("--attach");
+        }
+        if (args.force === true) {
+          cliArgs.push("--force");
+        }
+        cliArgs.push("--setup-only", "--json");
+
+        const { command, baseArgs } = resolveBcasCliInvocation();
+        const res = spawnSync(command, [...baseArgs, ...cliArgs], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env: { ...process.env, BCAS_NO_OPEN: "1" },
+        });
+
+        if (res.error) {
+          return makeToolError({ ok: false, error: res.error.message });
+        }
+
+        const rawOut = (res.stdout ?? "").trim();
+        let parsed: Record<string, unknown> | null = null;
+        if (rawOut.length > 0) {
+          try {
+            const obj = JSON.parse(rawOut) as unknown;
+            if (isPlainObject(obj)) parsed = obj;
+          } catch {
+            parsed = null;
+          }
+        }
+
+        if (res.status !== 0 || !parsed) {
+          return makeToolError({
+            ok: false,
+            exitCode: res.status ?? -1,
+            error:
+              (parsed && typeof parsed.error === "string" ? parsed.error : null) ||
+              res.stderr?.trim() ||
+              rawOut ||
+              "bcas plugin start failed.",
+          });
+        }
+
+        const detail = args.detail === "full" ? "full" : "compact";
+        if (detail === "full") {
+          return makeToolSuccess(parsed);
+        }
+
+        const createdFiles = Array.isArray(parsed.createdFiles) ? parsed.createdFiles : [];
+        const agentFiles = Array.isArray(parsed.agentFiles) ? parsed.agentFiles : [];
+        return makeToolSuccess({
+          ok: parsed.ok ?? true,
+          workspaceDir: parsed.workspaceDir,
+          name: parsed.name,
+          initializedNow: parsed.initializedNow,
+          createdFileCount: createdFiles.length,
+          linkedPackages: parsed.linkedPackages,
+          agentConfigured: parsed.agentConfigured,
+          agentTarget: parsed.agentTarget,
+          agentFileCount: agentFiles.length,
+          scaffolded: parsed.scaffolded,
+          spec: parsed.spec,
+          attachedPatchId: parsed.attachedPatchId,
+          loadedPlugins: parsed.loadedPlugins,
+          nextCommands: parsed.nextCommands,
+        });
+      } catch (err) {
+        return makeToolError({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  };
+
+  // ============================================================================
+  // Tool 10: bundle_html
+  // ============================================================================
+
+  const bundleHtmlTool: McpToolRegistration = {
+    definition: {
+      name: "bundle_html",
+      description:
+        "Package the full interactive browser simulator, resolved federated patch settings, insights, and transpiled workspace/attached-lab plugins into a single detached standalone HTML file shareable offline.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          workspace_dir: {
+            type: "string",
+            description: "Lab workspace directory whose plugins/settings/insights to embed.",
+          },
+          patch_ref: {
+            type: "string",
+            description:
+              'Optional core or lab patch reference (e.g., "v105", "neuro.buckner/synuclein@1.0.0").',
+          },
+          run_ref: {
+            type: "string",
+            description: "Optional saved ledger run slug/ID to layer onto settings.",
+          },
+          sets: {
+            type: "array",
+            items: { type: "string" },
+            description: 'Optional parameter overrides (e.g., ["e4HR=4.0", "adx=true"]).',
+          },
+          title: {
+            type: "string",
+            description: "Optional HTML <title> override.",
+          },
+          out_path: {
+            type: "string",
+            description: "Destination .html file path.",
+          },
+          detail: {
+            type: "string",
+            enum: ["compact", "full"],
+            description: 'Response detail level: "compact" (default) or "full".',
+          },
+        },
+      },
+    },
+    execute: (args) => {
+      try {
+        const cliArgs: string[] = ["bundle"];
+        if (typeof args.workspace_dir === "string" && args.workspace_dir.trim().length > 0) {
+          cliArgs.push("--workspace", args.workspace_dir.trim());
+        }
+        if (typeof args.patch_ref === "string" && args.patch_ref.trim().length > 0) {
+          cliArgs.push("--patch", args.patch_ref.trim());
+        }
+        if (typeof args.run_ref === "string" && args.run_ref.trim().length > 0) {
+          cliArgs.push("--run", args.run_ref.trim());
+        }
+        if (Array.isArray(args.sets)) {
+          for (const item of args.sets) {
+            if (typeof item === "string" && item.trim().length > 0) {
+              cliArgs.push("--set", item.trim());
+            }
+          }
+        }
+        if (typeof args.title === "string" && args.title.trim().length > 0) {
+          cliArgs.push("--title", args.title.trim());
+        }
+        if (typeof args.out_path === "string" && args.out_path.trim().length > 0) {
+          cliArgs.push("--out", args.out_path.trim());
+        }
+        cliArgs.push("--json");
+
+        const { command, baseArgs } = resolveBcasCliInvocation();
+        const res = spawnSync(command, [...baseArgs, ...cliArgs], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env: { ...process.env, BCAS_NO_OPEN: "1" },
+        });
+        if (res.error) {
+          return makeToolError({ ok: false, error: res.error.message });
+        }
+
+        const rawOut = (res.stdout ?? "").trim();
+        let parsed: Record<string, unknown> | null = null;
+        if (rawOut.length > 0) {
+          try {
+            const obj = JSON.parse(rawOut) as unknown;
+            if (isPlainObject(obj)) parsed = obj;
+          } catch {
+            parsed = null;
+          }
+        }
+
+        if (res.status !== 0 || !parsed) {
+          return makeToolError({
+            ok: false,
+            exitCode: res.status ?? -1,
+            error:
+              (parsed && typeof parsed.error === "string" ? parsed.error : null) ||
+              res.stderr?.trim() ||
+              rawOut ||
+              "bcas bundle failed.",
+          });
+        }
+
+        const detail = args.detail === "full" ? "full" : "compact";
+        if (detail === "full") {
+          return makeToolSuccess(parsed);
+        }
+        return makeToolSuccess({
+          ok: parsed.ok ?? true,
+          outPath: parsed.outPath,
+          sizeBytes: parsed.sizeBytes,
+          activePatchId: parsed.activePatchId,
+          activePatchDigest: parsed.activePatchDigest,
+          bundleDigest: parsed.bundleDigest,
+          attachedLabs: parsed.attachedLabs,
+          runSlug: parsed.runSlug,
+          embeddedPlugins: parsed.embeddedPlugins,
+        });
+      } catch (err) {
+        return makeToolError({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  };
+
   return [
     getInvariantsTool,
     runSimulationTool,
@@ -2303,6 +2643,8 @@ export function createBcasMcpTools(options: BcasMcpOptions = {}): readonly McpTo
     getEquationsTool,
     compareWorldsTool,
     managePatchesTool,
+    pluginStartTool,
+    bundleHtmlTool,
   ];
 }
 

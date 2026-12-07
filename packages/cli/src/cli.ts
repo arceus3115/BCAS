@@ -12,6 +12,7 @@ import {
 } from "@bcas/core";
 import type { SelectionPresetId } from "@bcas/stages";
 import { runExecuteSpecCommand, runSpecCommand } from "./agent-cycle.ts";
+import { runBundleHtmlCommand } from "./bundle.ts";
 import { runCheckCommand } from "./check.ts";
 import {
   type CommandOutcome,
@@ -45,7 +46,8 @@ import {
   runPatchStatusCommand,
   runPatchUseCommand,
 } from "./patch.ts";
-import { formatScaffoldText, runScaffold } from "./scaffold.ts";
+import { formatPluginStartText, runPluginStartSetup } from "./plugin-start.ts";
+import { formatScaffoldText, runScaffold, type ScaffoldKind } from "./scaffold.ts";
 import { runGenerateSkillDocsCommand, runInitAgentCommand } from "./skill-gen.ts";
 import { formatInitWorkspaceText, loadWorkspace, runInitWorkspace } from "./workspace.ts";
 
@@ -686,6 +688,43 @@ export async function runCliAsync(
         return emitOutcome(out, Boolean(parsed.values.json), io);
       }
 
+      case "bundle": {
+        const parsed = parseArgs({
+          args: [...subArgs],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            workspace: { type: "string", short: "w" },
+            patch: { type: "string" },
+            run: { type: "string" },
+            set: { type: "string", short: "s", multiple: true },
+            title: { type: "string" },
+            out: { type: "string", short: "o" },
+            "patch-dir": { type: "string" },
+            "web-dist": { type: "string" },
+            open: { type: "boolean" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(formatHelpText());
+          return 0;
+        }
+        const out = await runBundleHtmlCommand({
+          workspaceDir: parsed.values.workspace ?? parsed.positionals[0],
+          patchRef: parsed.values.patch,
+          runRef: parsed.values.run,
+          sets: parsed.values.set,
+          title: parsed.values.title,
+          outPath: parsed.values.out,
+          patchRegistryDir: parsed.values["patch-dir"],
+          webDistDir: parsed.values["web-dist"],
+          open: Boolean(parsed.values.open),
+        });
+        return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
       case "spec": {
         const parsed = parseArgs({
           args: [...subArgs],
@@ -788,6 +827,178 @@ export async function runCliAsync(
           workspaceDir: parsed.values.workspace,
         });
         return emitOutcome(out, Boolean(parsed.values.json), io);
+      }
+
+      case "plugin": {
+        const [subCmd, ...rest] = subArgs;
+        const pluginHelp = [
+          "Usage: bcas plugin start [dir] [options]",
+          "",
+          "Pre-defined turnkey plugin setup & launch:",
+          "  --chain <id> | --stage <id> | --check <id>   Scaffold a starter plugin",
+          "  --type <chain|stage|check> --id <id>         Explicit type + id form",
+          "  --wrap <stageId>                             Optional stage target to wrap",
+          '  --hypothesis "..."                           Create science spec in ledger/specs/',
+          '  --citation "..."                             Primary empirical citation',
+          "  --name <lab-name>                            Workspace display name",
+          "  --field <field> --namespace <lab>            Federated lab identity",
+          "  --author <name> --orcid <id>                 Optional author metadata",
+          "  --agent-target <skill|mcp|rules|all>         Agent setup target (default: all)",
+          "  --no-agent                                   Skip configuring agent assets",
+          "  --attach [--registry-dir <dir>]              Attach lab to federated patch registry",
+          "  --force                                      Overwrite existing plugin/spec files",
+          "  --setup-only | --no-serve                    Complete setup without starting server",
+          "  --port <int> --web-dist <dir> --no-open      Dev server options",
+          "  --dry-run --json                             Dry run / JSON output",
+          "",
+        ].join("\n");
+
+        if (!subCmd || subCmd === "--help" || subCmd === "-h") {
+          io.stdout(pluginHelp);
+          return 0;
+        }
+        if (subCmd !== "start") {
+          throw new CliConfigError(`Unknown plugin subcommand "${subCmd}". Expected: start.`, 2);
+        }
+
+        const parsed = parseArgs({
+          args: [...rest],
+          allowPositionals: true,
+          strict: true,
+          options: {
+            name: { type: "string", short: "n" },
+            field: { type: "string" },
+            namespace: { type: "string" },
+            author: { type: "string" },
+            orcid: { type: "string" },
+            chain: { type: "string" },
+            stage: { type: "string" },
+            check: { type: "string" },
+            type: { type: "string", short: "t" },
+            id: { type: "string" },
+            wrap: { type: "string" },
+            hypothesis: { type: "string" },
+            citation: { type: "string" },
+            "agent-target": { type: "string" },
+            "no-agent": { type: "boolean" },
+            attach: { type: "boolean" },
+            "registry-dir": { type: "string" },
+            force: { type: "boolean" },
+            "setup-only": { type: "boolean" },
+            "no-serve": { type: "boolean" },
+            port: { type: "string", short: "p" },
+            "web-dist": { type: "string" },
+            "no-open": { type: "boolean" },
+            "dry-run": { type: "boolean" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (parsed.values.help) {
+          io.stdout(pluginHelp);
+          return 0;
+        }
+
+        const shorthands: { readonly kind: ScaffoldKind; readonly id: string }[] = [];
+        if (parsed.values.chain !== undefined) {
+          shorthands.push({ kind: "chain", id: parsed.values.chain });
+        }
+        if (parsed.values.stage !== undefined) {
+          shorthands.push({ kind: "stage", id: parsed.values.stage });
+        }
+        if (parsed.values.check !== undefined) {
+          shorthands.push({ kind: "check", id: parsed.values.check });
+        }
+        if (shorthands.length > 1) {
+          throw new CliConfigError("Pass only one of --chain, --stage, or --check.", 2);
+        }
+
+        let pluginType: ScaffoldKind | undefined;
+        let pluginId: string | undefined;
+        if (shorthands.length === 1) {
+          const sh = shorthands[0] as { readonly kind: ScaffoldKind; readonly id: string };
+          if (parsed.values.type !== undefined && parsed.values.type.toLowerCase() !== sh.kind) {
+            throw new CliConfigError(
+              `Conflicting flags: --${sh.kind} cannot be combined with --type ${parsed.values.type}.`,
+              2,
+            );
+          }
+          if (parsed.values.id !== undefined && parsed.values.id !== sh.id) {
+            throw new CliConfigError(
+              `Conflicting flags: --${sh.kind} ${sh.id} cannot be combined with --id ${parsed.values.id}.`,
+              2,
+            );
+          }
+          pluginType = sh.kind;
+          pluginId = sh.id;
+        } else {
+          if (parsed.values.type !== undefined) {
+            const rawType = parsed.values.type.trim().toLowerCase();
+            if (rawType !== "chain" && rawType !== "stage" && rawType !== "check") {
+              throw new CliConfigError(
+                `Invalid --type "${parsed.values.type}". Expected "chain", "stage", or "check".`,
+                2,
+              );
+            }
+            pluginType = rawType;
+          }
+          pluginId = parsed.values.id;
+        }
+
+        const port = parseStrictIntFlag("--port", parsed.values.port) ?? 4173;
+        if (port < 0 || port > 65535) {
+          throw new CliConfigError(`Invalid --port "${port}": expected integer in [0, 65535].`, 2);
+        }
+
+        const res = await runPluginStartSetup({
+          dir: parsed.positionals[0],
+          name: parsed.values.name,
+          field: parsed.values.field,
+          namespace: parsed.values.namespace,
+          author: parsed.values.author,
+          orcid: parsed.values.orcid,
+          pluginType,
+          pluginId,
+          wrapStageId: parsed.values.wrap,
+          hypothesis: parsed.values.hypothesis,
+          citation: parsed.values.citation,
+          agentTarget: parsed.values["agent-target"],
+          configureAgent: !parsed.values["no-agent"],
+          attach: Boolean(parsed.values.attach),
+          patchRegistryDir: parsed.values["registry-dir"],
+          force: Boolean(parsed.values.force),
+          setupOnly: Boolean(parsed.values["setup-only"] || parsed.values["no-serve"]),
+          dryRun: Boolean(parsed.values["dry-run"]),
+          port,
+          webDistDir: parsed.values["web-dist"],
+          open: !parsed.values["no-open"],
+        });
+
+        if (!res.serving) {
+          return emitOutcome(
+            {
+              exitCode: 0,
+              text: formatPluginStartText(res.summary),
+              data: res.summary,
+            },
+            Boolean(parsed.values.json),
+            io,
+          );
+        }
+
+        io.stdout(
+          `${formatPluginStartText(res.summary)}` +
+            `Manifest  : ${new URL("/workspace/manifest.json", res.running.url).href}\n` +
+            `Press Ctrl+C to stop.\n`,
+        );
+        await new Promise<void>((resolveWait) => {
+          const shutdown = () => {
+            void res.running.close().finally(resolveWait);
+          };
+          process.once("SIGINT", shutdown);
+          process.once("SIGTERM", shutdown);
+        });
+        return 0;
       }
 
       case "start": {
@@ -1433,9 +1644,40 @@ export async function runCliAsync(
             );
           }
 
+          case "export-html": {
+            const parsed = parseArgs({
+              args: [...rest],
+              allowPositionals: true,
+              strict: true,
+              options: {
+                workspace: { type: "string", short: "w" },
+                run: { type: "string" },
+                set: { type: "string", short: "s", multiple: true },
+                title: { type: "string" },
+                out: { type: "string", short: "o" },
+                "patch-dir": { type: "string" },
+                "web-dist": { type: "string" },
+                open: { type: "boolean" },
+                json: { type: "boolean" },
+              },
+            });
+            const out = await runBundleHtmlCommand({
+              patchRef: parsed.positionals[0],
+              workspaceDir: parsed.values.workspace,
+              runRef: parsed.values.run,
+              sets: parsed.values.set,
+              title: parsed.values.title,
+              outPath: parsed.values.out,
+              patchRegistryDir: parsed.values["patch-dir"],
+              webDistDir: parsed.values["web-dist"],
+              open: Boolean(parsed.values.open),
+            });
+            return emitOutcome(out, Boolean(parsed.values.json), io);
+          }
+
           default:
             throw new CliConfigError(
-              `Unknown patch subcommand "${sub}". Expected one of: status, list, inspect, diff, create, use, promote, revert, attach, detach, remove.`,
+              `Unknown patch subcommand "${sub}". Expected one of: status, list, inspect, diff, create, use, promote, revert, attach, detach, remove, export-html.`,
               2,
             );
         }

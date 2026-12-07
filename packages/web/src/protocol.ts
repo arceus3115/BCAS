@@ -663,12 +663,34 @@ export interface WorkspaceManifest {
   readonly name: string;
   readonly workspaceDir: string;
   readonly manifestVersion?: number;
+  readonly standalone?: boolean;
+  readonly activePatchId?: string;
+  readonly patchDigest?: string;
+  readonly attachedLabs?: readonly string[];
+  readonly runSlug?: string;
+  readonly hypothesis?: string;
   readonly baselinePatch?: Readonly<Record<string, unknown>>;
   readonly chains: readonly string[];
   readonly stages: readonly string[];
   readonly checks: readonly string[];
   readonly insightsUrl?: string | null;
   readonly warnings?: readonly string[];
+}
+
+export interface StandaloneBundleData {
+  readonly formatVersion: 1;
+  readonly generatedAt: string;
+  readonly title: string;
+  readonly activePatchId: string;
+  readonly activePatchDigest?: string;
+  readonly bundleDigest: string;
+  readonly attachedLabs: readonly string[];
+  readonly runSlug?: string;
+  readonly hypothesis?: string;
+  readonly baselineSettings: SettingsDocument;
+  readonly insights: unknown;
+  readonly workspaceManifest: WorkspaceManifest;
+  readonly patchSnapshot?: Readonly<Record<string, unknown>>;
 }
 
 export interface WorkspaceCustomChainInfo {

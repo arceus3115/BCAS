@@ -46,7 +46,7 @@ function toTitleLabel(slug: string): string {
     .join(" ");
 }
 
-function normalizePluginId(raw: string): string {
+export function normalizePluginId(raw: string): string {
   const clean = raw
     .trim()
     .toLowerCase()

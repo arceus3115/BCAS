@@ -12,6 +12,7 @@ import {
   type StartDryRunOutput,
   slugifyHypothesis,
 } from "./onboarding.ts";
+import type { PluginStartSummary } from "./plugin-start.ts";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const CLI_ENTRY = resolve(REPO_ROOT, "packages/cli/src/cli.ts");
@@ -106,5 +107,63 @@ describe("@bcas/cli scientist-friendly onboarding (`bcas start` & `bcas experime
     assert.ok(html.includes("Hypothesis Hero Evidence"));
     assert.ok(html.includes("Stronger APOE4 effect"));
     assert.ok(html.includes("APOE e4 carriers show higher dementia prevalence"));
+  });
+
+  it("executes `bcas plugin start` end-to-end with full workspace, agent, scaffold, spec, and package-link setup", () => {
+    const extPluginDir = join(tmpDir, "synuclein-plugin");
+
+    const firstRes = runBcas([
+      "plugin",
+      "start",
+      extPluginDir,
+      "--chain",
+      "synuclein",
+      "--hypothesis",
+      "Alpha-synuclein accelerates cognitive decline",
+      "--citation",
+      "Spillantini et al. 1997",
+      "--setup-only",
+      "--json",
+    ]);
+    assert.equal(firstRes.status, 0, firstRes.stderr || firstRes.stdout);
+    const out = JSON.parse(firstRes.stdout) as PluginStartSummary;
+    assert.equal(out.ok, true);
+    assert.equal(out.initializedNow, true);
+    assert.equal(out.agentConfigured, true);
+    assert.ok(out.linkedPackages.includes("@bcas/core"));
+    assert.ok(out.linkedPackages.includes("@bcas/stages"));
+    assert.equal(existsSync(join(extPluginDir, ".agents/skills/bcas/SKILL.md")), true);
+    assert.equal(existsSync(join(extPluginDir, ".mcp.json")), true);
+    assert.equal(existsSync(join(extPluginDir, "AGENTS.md")), true);
+    assert.equal(existsSync(join(extPluginDir, "chains/synuclein.ts")), true);
+    assert.equal(existsSync(join(extPluginDir, "chains/synuclein.test.ts")), true);
+    assert.equal(existsSync(join(extPluginDir, "ledger/specs/synuclein.md")), true);
+    assert.equal(existsSync(join(extPluginDir, "node_modules/@bcas/core/package.json")), true);
+    assert.ok(out.loadedPlugins.chains.includes("synuclein"));
+    assert.equal(out.scaffolded?.createdNow, true);
+    assert.equal(out.spec?.createdNow, true);
+
+    // Idempotent re-run preserves existing plugin and spec
+    const rerunRes = runBcas([
+      "plugin",
+      "start",
+      extPluginDir,
+      "--chain",
+      "synuclein",
+      "--hypothesis",
+      "Alpha-synuclein accelerates cognitive decline",
+      "--setup-only",
+      "--json",
+    ]);
+    assert.equal(rerunRes.status, 0, rerunRes.stderr || rerunRes.stdout);
+    const rerunOut = JSON.parse(rerunRes.stdout) as PluginStartSummary;
+    assert.equal(rerunOut.initializedNow, false);
+    assert.equal(rerunOut.scaffolded?.createdNow, false);
+    assert.equal(rerunOut.spec?.createdNow, false);
+    assert.ok(rerunOut.loadedPlugins.chains.includes("synuclein"));
+
+    // Conflicting shorthand flags exit with usage code 2
+    const badRes = runBcas(["plugin", "start", extPluginDir, "--chain", "a", "--stage", "b"]);
+    assert.equal(badRes.status, 2);
   });
 });

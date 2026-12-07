@@ -359,6 +359,8 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
           "get_equations",
           "compare_worlds",
           "manage_patches",
+          "plugin_start",
+          "bundle_html",
         ],
       );
 
@@ -778,6 +780,57 @@ describe("@bcas/mcp JSON-RPC 2.0 & stdio server suite", () => {
       assert.equal(badEqPatch.isError, true);
 
       assert.equal(client.stderr, "", `Unexpected stderr output: ${client.stderr}`);
+
+      // Tool 9: plugin_start (turnkey external plugin + agent setup over MCP)
+      const pluginTmpRoot = mkdtempSync(join(tmpdir(), "bcas-mcp-plugin-start-"));
+      const pluginWsDir = join(pluginTmpRoot, "tau-seed-plugin");
+      try {
+        const psRes = extractToolPayload(
+          await client.request(24, "tools/call", {
+            name: "plugin_start",
+            arguments: {
+              dir: pluginWsDir,
+              plugin_type: "chain",
+              plugin_id: "tau_seed",
+              hypothesis: "Tau seeding accelerates cortical atrophy",
+              detail: "full",
+            },
+          }),
+        );
+        assert.equal(psRes.isError, false, JSON.stringify(psRes.payload));
+        assert.equal(psRes.payload.ok, true);
+        assert.equal(psRes.payload.initializedNow, true);
+        assert.equal(psRes.payload.agentConfigured, true);
+        assert.equal(existsSync(join(pluginWsDir, "bcas.config.json")), true);
+        assert.equal(existsSync(join(pluginWsDir, ".agents/skills/bcas/SKILL.md")), true);
+        assert.equal(existsSync(join(pluginWsDir, ".mcp.json")), true);
+        assert.equal(existsSync(join(pluginWsDir, "AGENTS.md")), true);
+        assert.equal(existsSync(join(pluginWsDir, "chains/tau_seed.ts")), true);
+        assert.equal(existsSync(join(pluginWsDir, "ledger/specs/tau-seed.md")), true);
+        const loadedPlugins = psRes.payload.loadedPlugins as { chains?: string[] };
+        assert.ok(loadedPlugins.chains?.includes("tau_seed"));
+
+        // Tool 10: bundle_html (package plugin_start workspace into standalone HTML)
+        const bundledHtmlPath = join(pluginTmpRoot, "tau-seed-detached.html");
+        const bhRes = extractToolPayload(
+          await client.request(25, "tools/call", {
+            name: "bundle_html",
+            arguments: {
+              workspace_dir: pluginWsDir,
+              out_path: bundledHtmlPath,
+            },
+          }),
+        );
+        assert.equal(bhRes.isError, false, JSON.stringify(bhRes.payload));
+        assert.equal(bhRes.payload.ok, true);
+        assert.equal(existsSync(bundledHtmlPath), true);
+        const bundledHtml = readFileSync(bundledHtmlPath, "utf8");
+        assert.ok(bundledHtml.includes("bcas-standalone-data"));
+        assert.ok(bundledHtml.includes("bcas-worker-source"));
+        assert.ok(bundledHtml.includes("tau_seed"));
+      } finally {
+        rmSync(pluginTmpRoot, { recursive: true, force: true });
+      }
     } finally {
       const exitCode = await client.close();
       assert.equal(exitCode, 0);

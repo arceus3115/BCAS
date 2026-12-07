@@ -184,6 +184,138 @@ function verifyEmittedSpecifiers(jsFiles: readonly string[], outDir: string): vo
   }
 }
 
+function createStandaloneRequireTransformer(modId: string): ts.TransformerFactory<ts.SourceFile> {
+  const fromDir = posix.dirname(modId);
+  return (context: ts.TransformationContext) => {
+    return (sourceFile: ts.SourceFile): ts.SourceFile => {
+      const visit = (node: ts.Node): ts.Node => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === "require" &&
+          node.arguments.length === 1
+        ) {
+          const arg0 = node.arguments[0];
+          if (arg0 && ts.isStringLiteral(arg0)) {
+            const spec = arg0.text;
+            if (spec.startsWith("./") || spec.startsWith("../")) {
+              const target = posix.normalize(posix.join(fromDir, spec));
+              return ts.factory.createCallExpression(
+                ts.factory.createIdentifier("__bcasReq"),
+                undefined,
+                [ts.factory.createStringLiteral(target)],
+              );
+            }
+          }
+        }
+        return ts.visitEachChild(node, visit, context);
+      };
+      return ts.visitNode(sourceFile, visit) as ts.SourceFile;
+    };
+  };
+}
+
+function buildStandaloneIifeBundle(
+  outDir: string,
+  entryRelPath: string,
+  isWorker: boolean,
+): string {
+  const seeds = [entryRelPath, "core/index.js", "stages/index.js", "web/index.js"];
+  const queue: string[] = [];
+  const seen = new Set<string>();
+  const orderedIds: string[] = [];
+
+  for (const s of seeds) {
+    const norm = posix.normalize(s);
+    if (!seen.has(norm) && existsSync(join(outDir, norm))) {
+      seen.add(norm);
+      queue.push(norm);
+    }
+  }
+
+  while (queue.length > 0) {
+    const modId = queue.shift();
+    if (!modId) continue;
+    orderedIds.push(modId);
+    const fullPath = join(outDir, modId);
+    if (!existsSync(fullPath)) {
+      throw new Error(`Missing standalone module "${modId}" in ${outDir}`);
+    }
+    const code = readFileSync(fullPath, "utf8");
+    const info = ts.preProcessFile(code, true, true);
+    const dir = posix.dirname(modId);
+    for (const imp of info.importedFiles) {
+      const spec = imp.fileName;
+      if (!spec.startsWith("./") && !spec.startsWith("../")) continue;
+      const target = posix.normalize(posix.join(dir, spec));
+      if (!seen.has(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+    }
+  }
+
+  const moduleEntries: string[] = [];
+  for (const modId of orderedIds) {
+    const fullPath = join(outDir, modId);
+    const esmCode = readFileSync(fullPath, "utf8");
+    const cjs = ts.transpileModule(esmCode, {
+      fileName: modId,
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        allowJs: true,
+        esModuleInterop: false,
+        removeComments: true,
+      },
+      transformers: {
+        after: [createStandaloneRequireTransformer(modId)],
+      },
+    });
+    moduleEntries.push(
+      `${JSON.stringify(modId)}: function (exports, require, module) {\n${cjs.outputText}\n}`,
+    );
+  }
+
+  const lines: string[] = [
+    "(function () {",
+    '  "use strict";',
+    "  var __m = {",
+    moduleEntries.map((entry) => `    ${entry}`).join(",\n"),
+    "  };",
+    "  var __c = {};",
+    "  function __bcasReq(id) {",
+    "    if (Object.prototype.hasOwnProperty.call(__c, id)) return __c[id].exports;",
+    "    var fn = __m[id];",
+    '    if (!fn) throw new Error("Missing standalone module: " + id);',
+    "    var mod = { exports: {} };",
+    "    __c[id] = mod;",
+    "    fn(mod.exports, __bcasReq, mod);",
+    "    return mod.exports;",
+    "  }",
+    "  var __bcasMap = {",
+    '    "@bcas/core": "core/index.js",',
+    '    "/core/index.js": "core/index.js",',
+    '    "@bcas/stages": "stages/index.js",',
+    '    "/stages/index.js": "stages/index.js",',
+    '    "@bcas/web": "web/index.js",',
+    '    "/web/index.js": "web/index.js"',
+    "  };",
+    "  globalThis.__bcasImport = function (spec) {",
+    "    var target = __bcasMap[spec];",
+    '    if (!target) throw new Error("Unsupported standalone import: " + spec);',
+    "    return __bcasReq(target);",
+    "  };",
+  ];
+  if (isWorker) {
+    lines.push(
+      "  globalThis.__BCAS_EMBEDDED_PLUGINS__ = globalThis.__BCAS_EMBEDDED_PLUGINS__ || [];",
+    );
+  }
+  lines.push(`  __bcasReq(${JSON.stringify(entryRelPath)});`, "})();", "");
+  return lines.join("\n");
+}
+
 /**
  * Compile `@bcas/core`, `@bcas/stages`, and `@bcas/web` to zero-bundler browser ESM JS
  * and copy static SPA HTML/CSS/config assets into `packages/web/dist/`.
@@ -321,6 +453,20 @@ export function buildWeb(options: WebBuildOptions = {}): WebBuildResult {
     "utf8",
   );
   copiedAssetFiles.push(rootRedirectPath);
+
+  // 4. Emit classic-script standalone IIFE bundles for zero-server detached HTML export
+  const standaloneDir = join(outDir, "standalone");
+  mkdirSync(standaloneDir, { recursive: true });
+  writeFileSync(
+    join(standaloneDir, "app.bundle.js"),
+    buildStandaloneIifeBundle(outDir, "web/app.js", false),
+    "utf8",
+  );
+  writeFileSync(
+    join(standaloneDir, "worker.bundle.js"),
+    buildStandaloneIifeBundle(outDir, "web/worker.js", true),
+    "utf8",
+  );
 
   const emittedJsFiles = collectJsFiles(outDir);
   verifyEmittedSpecifiers(emittedJsFiles, outDir);

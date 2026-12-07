@@ -57,6 +57,7 @@ import type {
   PipelineCachedStageName,
   RunPipelinePayload,
   RunWorldPayload,
+  StandaloneBundleData,
   WorkerRequest,
   WorkerResponse,
   WorkspaceLoadedPayload,
@@ -281,6 +282,7 @@ class BcasWebApp {
   private selectedCohortKey: CohortCurveKey = "edu";
   private selectedCohortSex: "w" | "m" | "both" = "w";
 
+  private standaloneData: StandaloneBundleData | null = null;
   private worker: Worker | null = null;
   private readonly workerReadyPromise: Promise<void>;
   private readonly resolveWorkerReady: () => void;
@@ -326,11 +328,70 @@ class BcasWebApp {
     await this.runPipelineAction();
   }
 
+  private readStandaloneBundleData(): StandaloneBundleData | null {
+    if (this.standaloneData) return this.standaloneData;
+    const el = document.getElementById("bcas-standalone-data");
+    if (!el?.textContent) return null;
+    try {
+      const parsed = JSON.parse(el.textContent) as unknown;
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        (parsed as { formatVersion?: unknown }).formatVersion === 1
+      ) {
+        this.standaloneData = parsed as StandaloneBundleData;
+        return this.standaloneData;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private replaceStandaloneDataInHtml(html: string, nextData: StandaloneBundleData): string {
+    const startTag = '<script type="application/json" id="bcas-standalone-data">';
+    const startIdx = html.indexOf(startTag);
+    if (startIdx < 0) return html;
+    const contentStart = startIdx + startTag.length;
+    const endIdx = html.indexOf("</script>", contentStart);
+    if (endIdx < 0) return html;
+    const safeJson = JSON.stringify(nextData).replaceAll("<", "\\u003c");
+    return `${html.slice(0, contentStart)}${safeJson}${html.slice(endIdx)}`;
+  }
+
+  private extractStandaloneDataFromHtml(html: string): StandaloneBundleData | null {
+    const startTag = '<script type="application/json" id="bcas-standalone-data">';
+    const startIdx = html.indexOf(startTag);
+    if (startIdx < 0) return null;
+    const contentStart = startIdx + startTag.length;
+    const endIdx = html.indexOf("</script>", contentStart);
+    if (endIdx < 0) return null;
+    try {
+      const parsed = JSON.parse(html.slice(contentStart, endIdx)) as unknown;
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        (parsed as { formatVersion?: unknown }).formatVersion === 1
+      ) {
+        return parsed as StandaloneBundleData;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   private async tryLoadWorkspaceFromServer(): Promise<void> {
     try {
-      const resp = await fetch("/workspace/manifest.json", { cache: "no-store" });
-      if (!resp.ok) return;
-      const manifest = (await resp.json()) as WorkspaceManifest;
+      const standalone = this.readStandaloneBundleData();
+      let manifest: WorkspaceManifest;
+      if (standalone?.workspaceManifest) {
+        manifest = standalone.workspaceManifest;
+      } else {
+        const resp = await fetch("/workspace/manifest.json", { cache: "no-store" });
+        if (!resp.ok) return;
+        manifest = (await resp.json()) as WorkspaceManifest;
+      }
       if (!manifest || typeof manifest.name !== "string") return;
 
       const res = await this.callWorker({ type: "loadWorkspace", manifest });
@@ -435,10 +496,25 @@ class BcasWebApp {
       if (ws.warnings.length > 0) {
         this.setError(`Workspace warnings (${ws.name}): ${ws.warnings.join(" | ")}`);
       }
-      this.setStatus(
-        `Loaded workspace "${ws.name}" (${ws.customChains.length} chains, ${ws.customStages.length} stages, ${ws.customChecks.length} checks).`,
-        true,
-      );
+      const standaloneMeta = this.readStandaloneBundleData();
+      if (standaloneMeta) {
+        const patchLabel = standaloneMeta.activePatchDigest
+          ? `${standaloneMeta.activePatchId}#${standaloneMeta.activePatchDigest.slice(0, 8)}`
+          : standaloneMeta.activePatchId;
+        const labsInfo =
+          standaloneMeta.attachedLabs.length > 0
+            ? `, labs: ${standaloneMeta.attachedLabs.join(", ")}`
+            : "";
+        this.setStatus(
+          `Detached bundle "${ws.name}" (${patchLabel}${labsInfo}) — ${ws.customChains.length} chains, ${ws.customStages.length} stages, ${ws.customChecks.length} checks.`,
+          true,
+        );
+      } else {
+        this.setStatus(
+          `Loaded workspace "${ws.name}" (${ws.customChains.length} chains, ${ws.customStages.length} stages, ${ws.customChecks.length} checks).`,
+          true,
+        );
+      }
       this.renderAllControls();
       this.syncHudBadges();
     } catch {
@@ -543,7 +619,16 @@ class BcasWebApp {
   }
 
   private initWorker(): void {
-    const worker = new Worker("./worker.js", { type: "module" });
+    const workerSourceEl = document.getElementById("bcas-worker-source");
+    let worker: Worker;
+    if (workerSourceEl?.textContent && workerSourceEl.textContent.trim().length > 0) {
+      const blob = new Blob([workerSourceEl.textContent], { type: "text/javascript" });
+      const blobUrl = URL.createObjectURL(blob);
+      worker = new Worker(blobUrl);
+      URL.revokeObjectURL(blobUrl);
+    } else {
+      worker = new Worker("./worker.js", { type: "module" });
+    }
     worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
       const msg = event.data;
       if (msg.type === "ready") {
@@ -767,6 +852,9 @@ class BcasWebApp {
     });
     byId<HTMLButtonElement>("btn-save-json").addEventListener("click", () => {
       this.saveJsonAction();
+    });
+    byId<HTMLButtonElement>("btn-export-html").addEventListener("click", () => {
+      void this.exportStandaloneHtmlAction();
     });
     byId<HTMLButtonElement>("btn-reset-baseline").addEventListener("click", () => {
       void this.resetBaselineAction();
@@ -1837,6 +1925,13 @@ class BcasWebApp {
   }
 
   private async loadBaselineFromDist(): Promise<void> {
+    const standalone = this.readStandaloneBundleData();
+    if (standalone?.baselineSettings) {
+      this.baselineSettings = structuredClone(standalone.baselineSettings);
+      this.settings = structuredClone(standalone.baselineSettings);
+      this.selectionPreset = standalone.baselineSettings.select.strat;
+      return;
+    }
     try {
       const resp = await fetch("../configs/v105-default.json");
       if (!resp.ok) return;
@@ -1854,6 +1949,11 @@ class BcasWebApp {
   }
 
   private async loadInsightsFromDist(): Promise<void> {
+    const standalone = this.readStandaloneBundleData();
+    if (standalone?.insights) {
+      this.renderInsights(normalizeInsightsDocument(standalone.insights));
+      return;
+    }
     const root = byId<HTMLElement>("insights-root");
     clearElement(root);
     try {
@@ -3414,6 +3514,73 @@ class BcasWebApp {
       link.remove();
       URL.revokeObjectURL(url);
       this.setStatus("Exported versioned BCAS JSON settings.", true);
+    } catch (err: unknown) {
+      this.setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private async exportStandaloneHtmlAction(): Promise<void> {
+    try {
+      this.setError(null);
+      const popover = document.getElementById("config-popover");
+      if (popover && "hidePopover" in popover && typeof popover.hidePopover === "function") {
+        popover.hidePopover();
+      }
+
+      const standalone = this.readStandaloneBundleData();
+      let outHtml = "";
+      let fileName = `bcas-detached-seed${this.settings.world.p.seed}.html`;
+
+      if (standalone) {
+        const nextData: StandaloneBundleData = {
+          ...standalone,
+          generatedAt: new Date().toISOString(),
+          baselineSettings: structuredClone(this.settings),
+        };
+        const rawDoc = `<!doctype html>\n${document.documentElement.outerHTML}`;
+        outHtml = this.replaceStandaloneDataInHtml(rawDoc, nextData);
+        const slug = (standalone.runSlug ?? standalone.workspaceManifest.name ?? "bcas")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        fileName = `${slug || "bcas"}-detached.html`;
+      } else {
+        const resp = await fetch("/workspace/export-standalone.html", { cache: "no-store" });
+        if (!resp.ok) {
+          this.setStatus(
+            "Detached HTML download requires `bcas dev` / `bcas plugin start` or a bundled HTML. From terminal, run: npx bcas bundle --out bcas-standalone.html",
+          );
+          return;
+        }
+        const fetchedHtml = await resp.text();
+        const embeddedData = this.extractStandaloneDataFromHtml(fetchedHtml);
+        if (embeddedData) {
+          const nextData: StandaloneBundleData = {
+            ...embeddedData,
+            generatedAt: new Date().toISOString(),
+            baselineSettings: structuredClone(this.settings),
+          };
+          outHtml = this.replaceStandaloneDataInHtml(fetchedHtml, nextData);
+          const slug = (embeddedData.runSlug ?? embeddedData.workspaceManifest.name ?? "bcas")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+          fileName = `${slug || "bcas"}-detached.html`;
+        } else {
+          outHtml = fetchedHtml;
+        }
+      }
+
+      const blob = new Blob([outHtml], { type: "text/html; charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      this.setStatus(`Downloaded detached standalone HTML (${fileName}).`, true);
     } catch (err: unknown) {
       this.setError(err instanceof Error ? err.message : String(err));
     }

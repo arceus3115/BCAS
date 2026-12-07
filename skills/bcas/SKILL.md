@@ -7,6 +7,12 @@ description: Build, verify, and mockup brain & cognitive aging hypotheses on BCA
 
 You are extending **BCAS** — a deterministic microsimulation toolkit for brain and cognitive aging research.
 
+## Turnkey Plugin Start (All Setup in One Step)
+- When starting a new plugin or lab workspace (or when asked to `plugin start`), run:
+  - Terminal: `npx bcas plugin start [dir] [--chain|--stage|--check <id>] [--hypothesis "..."] --setup-only --json` (or `npm run plugin:start -- ...` inside the monorepo)
+  - MCP tool: `plugin_start`
+- This automatically initializes the workspace, links `@bcas/*` for external folders, installs `.agents/skills/bcas/`, `.mcp.json`, and `AGENTS.md`, scaffolds the starter plugin + science spec, and validates loading.
+
 ## Mandatory Low-Token Workflow (5-Stage Cycle)
 1. **SPEC**: Before writing code for a new feature, create a brief via `bcas spec <slug> --type <chain|stage|check> --hypothesis "..."` (or read the user's spec).
 2. **INSPECT CONTRACTS (Do NOT read large core source files)**:
@@ -31,6 +37,13 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
    - Cut a sequential core patch after a verified run: `bcas patch create --from-run <slug> --title "..." [--use]` and promote to stable via `bcas patch promote <ref> --verify`.
    - Revert to a stable version anytime: `bcas patch revert [v104|v105] [--detach-labs]` (or `bcas patch status` / `list` / `diff <A> <B>`).
    - Attach, upgrade, detach, or remove a scientist's lab version: `bcas patch attach <labDir|ref> --field <field> --namespace <lab> [--version <semver>]`, `bcas patch detach <ref>`, `bcas patch remove <ref> [--purge-files]`.
+   - Export a single-file detached HTML simulator (with resolved patch, insights, and transpiled plugins) for offline sharing: `bcas bundle --workspace <dir> [--patch <ref>] [--run <slug>] --out <file.html>`, `bcas patch export-html [patchRef] --out <file.html>`, or MCP `bundle_html`.
+
+## Detached Standalone HTML Sharing (Zero-Install Handoff)
+- When the user wants a colleague to inspect an interactive lab, patch version, or verified run without cloning the repo or installing Node.js, package a single `file://`-openable `.html` file:
+  - **MCP tool**: `bundle_html` (`workspace_dir`, optional `patch_ref`, `run_ref`, `sets`, `title`, `out_path`).
+  - **CLI**: `npx bcas bundle --workspace <dir> [--patch <ref>] [--run <slug>] [--set k=v] --out <file.html> --json` or `npx bcas patch export-html [patchRef] --out <file.html> --json`.
+- Embeds `@bcas/core` + `@bcas/stages` + `@bcas/web` in a classic Blob Web Worker, resolved patch settings + SHA-256 `bundleDigest`, `insights.json`, and transpiled workspace/attached-lab plugins.
 
 ## Non-Negotiable Scientific Rules
 - **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.

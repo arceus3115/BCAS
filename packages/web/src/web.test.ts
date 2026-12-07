@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import {
   createDefaultSettings,
   DROPOUT_PARAM_DEFS,
@@ -545,6 +546,8 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
         join(tmpOut, "web", "styles.css"),
         join(tmpOut, "web", "app.js"),
         join(tmpOut, "web", "worker.js"),
+        join(tmpOut, "standalone", "app.bundle.js"),
+        join(tmpOut, "standalone", "worker.bundle.js"),
         join(tmpOut, "core", "index.js"),
         join(tmpOut, "stages", "index.js"),
         join(tmpOut, "configs", "v104-baseline.json"),
@@ -656,6 +659,119 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
 
       const methodResp = invokeServe("POST", "/web/index.html");
       assert.equal(methodResp.status, 405);
+
+      // Verify standalone classic worker bundle executes in an isolated Worker-like VM context
+      const workerBundleCode = readFileSync(join(tmpOut, "standalone", "worker.bundle.js"), "utf8");
+      const posted: Record<string, unknown>[] = [];
+      let messageHandler: ((ev: { data: unknown }) => void) | null = null;
+      const sandbox: Record<string, unknown> = {
+        console,
+        Math,
+        Date,
+        JSON,
+        Array,
+        Object,
+        Number,
+        String,
+        Boolean,
+        Map,
+        Set,
+        Promise,
+        Uint8Array,
+        Int32Array,
+        Float32Array,
+        Float64Array,
+        ArrayBuffer,
+        Error,
+        TypeError,
+        RangeError,
+        RegExp,
+        URL,
+        performance,
+        structuredClone,
+        setTimeout,
+        clearTimeout,
+        location: { origin: "null" },
+        addEventListener: (type: string, fn: (ev: { data: unknown }) => void) => {
+          if (type === "message") messageHandler = fn;
+        },
+        postMessage: (msg: Record<string, unknown>) => {
+          posted.push(msg);
+        },
+      };
+      sandbox.self = sandbox;
+      sandbox.globalThis = sandbox;
+      const ctx = vm.createContext(sandbox);
+      vm.runInContext(workerBundleCode, ctx);
+      assert.equal(posted[0]?.type, "ready");
+
+      // Register an embedded chain plugin and verify loadWorkspace + getEquations + runWorld
+      vm.runInContext(
+        `(globalThis.__BCAS_EMBEDDED_PLUGINS__ = globalThis.__BCAS_EMBEDDED_PLUGINS__ || []).push({
+          kind: "chain",
+          fileName: "vm_test_chain.js",
+          load: function (__bcasImport) {
+            var core = __bcasImport("@bcas/core");
+            return {
+              vmTestChain: core.defineCausalChain({
+                id: "vm_test_chain",
+                label: "VM Test Chain",
+                dependsOn: ["aging"],
+                paramsSchema: [{
+                  key: "enabled",
+                  label: "Enabled",
+                  type: "boolean",
+                  group: "vm_test_chain",
+                  default: true,
+                  basis: "assumption",
+                  description: "Toggle VM test chain"
+                }],
+                describeEquations: function () { return ["vm_test_chain active equation"]; },
+                hooks: { stepYear: function () {} }
+              })
+            };
+          }
+        });`,
+        ctx,
+      );
+      assert.ok(messageHandler !== null, "Worker bundle should register a message listener");
+      const dispatch = messageHandler as (ev: { data: unknown }) => void;
+      dispatch({
+        data: {
+          id: 1,
+          type: "loadWorkspace",
+          manifest: {
+            name: "VM Test",
+            workspaceDir: "(detached)",
+            standalone: true,
+            chains: [],
+            stages: [],
+            checks: [],
+          },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const loadMsg = posted.find((m) => m.id === 1);
+      assert.equal(loadMsg?.type, "result");
+      const loadData = loadMsg?.data as { customChains: { id: string }[] };
+      assert.ok(loadData.customChains.some((c) => c.id === "vm_test_chain"));
+
+      const vmSettings = createDefaultSettings();
+      vmSettings.world.p.N = 500;
+      dispatch({ data: { id: 2, type: "getEquations", world: vmSettings.world } });
+      dispatch({ data: { id: 3, type: "runWorld", settings: vmSettings } });
+
+      const eqMsg = posted.find((m) => m.id === 2);
+      assert.ok(eqMsg);
+      assert.equal(eqMsg.type, "result");
+      assert.ok(
+        String((eqMsg.data as { text: string }).text).includes("vm_test_chain active equation"),
+      );
+
+      const runMsg = posted.find((m) => m.id === 3);
+      assert.ok(runMsg);
+      assert.equal(runMsg.type, "result");
+      assert.equal((runMsg.data as { scorecard: { totalCount: number } }).scorecard.totalCount, 12);
     } finally {
       rmSync(tmpOut, { recursive: true, force: true });
     }

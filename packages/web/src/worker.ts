@@ -45,6 +45,12 @@ function getTransferables(response: WorkerResponse): Transferable[] {
   return [];
 }
 
+export interface EmbeddedPluginRegistration {
+  readonly kind: "chain" | "stage" | "check";
+  readonly fileName: string;
+  readonly load: (importer: (spec: string) => Record<string, unknown>) => Record<string, unknown>;
+}
+
 async function handleLoadWorkspaceAsync(
   id: number,
   manifest: WorkspaceManifest,
@@ -54,6 +60,28 @@ async function handleLoadWorkspaceAsync(
     const stages: StagePlugin<unknown, unknown>[] = [];
     const checks: RealityCheckPlugin[] = [];
     const warnings: string[] = [];
+
+    const globalScope = globalThis as {
+      readonly __BCAS_EMBEDDED_PLUGINS__?: readonly EmbeddedPluginRegistration[];
+      readonly __bcasImport?: (spec: string) => Record<string, unknown>;
+    };
+    const embedded = globalScope.__BCAS_EMBEDDED_PLUGINS__;
+    const importer = globalScope.__bcasImport;
+    if (Array.isArray(embedded) && embedded.length > 0 && typeof importer === "function") {
+      for (const entry of embedded) {
+        try {
+          const mod = entry.load(importer);
+          const extracted = extractWorkspacePluginsFromModule(mod, entry.kind);
+          chains.push(...extracted.chains);
+          stages.push(...extracted.stages);
+          checks.push(...extracted.checks);
+        } catch (err: unknown) {
+          warnings.push(
+            `Failed to load embedded ${entry.kind} plugin ${entry.fileName}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
 
     const loadKind = async (urls: readonly string[], kind: "chain" | "stage" | "check") => {
       for (const rawUrl of urls) {

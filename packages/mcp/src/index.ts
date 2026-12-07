@@ -11,7 +11,7 @@ export * from "./jsonrpc.ts";
 export { startMcpStdioServer, startMcpStdioServerAsync } from "./server.ts";
 export * from "./tools.ts";
 
-/** Create an `McpServer` registered with all 6 canonical BCAS research tools. */
+/** Create an `McpServer` registered with all 10 canonical BCAS research tools. */
 export function createBcasMcpServer(options?: BcasMcpOptions): McpServer {
   return createMcpServer(options ? createBcasMcpTools(options) : BCAS_MCP_TOOLS);
 }
