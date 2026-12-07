@@ -4547,13 +4547,17 @@ export const INTERVENTION_RANGES: Record<
   eng: { d: 1, max: 3 },
 };
 
-/** Create a fresh copy of the 217 default v104 world simulation parameters. */
-export function createDefaultWorldParams(): WorldParams {
-  const out: Record<string, number | boolean> = {};
+const DEFAULT_WORLD_PARAMS_TEMPLATE: WorldParams = (() => {
+  const raw: Record<string, number | boolean> = {};
   for (const def of WORLD_PARAM_DEFS) {
-    out[def.key] = def.default as number | boolean;
+    raw[def.key] = def.default as number | boolean;
   }
-  return out as unknown as WorldParams;
+  return { ...raw } as unknown as WorldParams;
+})();
+
+/** Create a fresh copy of the default world simulation parameters with V8 fast properties. */
+export function createDefaultWorldParams(): WorldParams {
+  return { ...DEFAULT_WORLD_PARAMS_TEMPLATE };
 }
 
 /** Create a fresh copy of the 10 sex-specific cohort curves (1926–2026). */
@@ -5622,7 +5626,7 @@ function migrateWorldParams(
     notes.push(`migrated settings from v${sourceVersion} to v${SETTINGS_SCHEMA_VERSION}`);
   }
 
-  return p as unknown as WorldParams;
+  return { ...p } as unknown as WorldParams;
 }
 
 function migrateCohortCurves(wc: Record<string, unknown>): CohortCurves {

@@ -75,13 +75,12 @@ const TWO_PI = 2 * Math.PI;
 
 /** Bijective 32-bit Murmur3-style avalanche mixer. */
 function mix32(value: number): number {
-  let h = value >>> 0;
+  let h = value | 0;
   h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h = Math.imul(h, 0x85ebca6b);
   h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
-  h ^= h >>> 16;
-  return h >>> 0;
+  h = Math.imul(h, 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
 }
 
 /**
@@ -117,10 +116,9 @@ export function hashSeed(a: number, b: number, c: number): number {
  * `index` avoid re-mixing the first three coordinates while remaining bit-identical to `hashU32`.
  */
 export function prepareStreamPersonBase(seed: number, streamId: number, personId: number): number {
-  let h = mix32((seed >>> 0) ^ 0x9e3779b9);
-  h = mix32(h ^ (((streamId >>> 0) + 0x85ebca6b) >>> 0));
-  h = mix32(h ^ (((personId >>> 0) + 0xc2b2ae35) >>> 0));
-  return h >>> 0;
+  let h = mix32((seed | 0) ^ 0x9e3779b9);
+  h = mix32(h ^ (((streamId | 0) + 0x85ebca6b) | 0));
+  return mix32(h ^ (((personId | 0) + 0xc2b2ae35) | 0));
 }
 
 /**
@@ -129,19 +127,7 @@ export function prepareStreamPersonBase(seed: number, streamId: number, personId
  */
 export function hashU32(seed: number, streamId: number, personId: number, index = 0): number {
   const h = prepareStreamPersonBase(seed, streamId, personId);
-  return mix32(h ^ (((index >>> 0) + 0x27d4eb2f) >>> 0));
-}
-
-/** Map a sub-channel tag to an independent 32-bit draw without colliding with `hashU32`. */
-function hashU32Sub(
-  seed: number,
-  streamId: number,
-  personId: number,
-  index: number,
-  channelTag: number,
-): number {
-  const base = hashU32(seed, streamId, personId, index);
-  return mix32(base ^ (channelTag >>> 0));
+  return mix32(h ^ (((index | 0) + 0x27d4eb2f) | 0));
 }
 
 /**
@@ -156,7 +142,7 @@ export function uniform01(seed: number, streamId: number, personId: number, inde
  * prefix, bit-identical to `normal01(seed, streamId, personId, index)`.
  */
 export function normal01FromBase(personBase: number, index = 0): number {
-  const base = mix32(personBase ^ (((index >>> 0) + 0x27d4eb2f) >>> 0));
+  const base = mix32(personBase ^ (((index | 0) + 0x27d4eb2f) | 0));
   const u1 = (mix32(base ^ 0x517cc1b7) + 0.5) / U32_RANGE;
   const u2 = (mix32(base ^ 0x94d049bb) + 0.5) / U32_RANGE;
   return Math.sqrt(-2 * Math.log(u1)) * Math.cos(TWO_PI * u2);
@@ -167,9 +153,22 @@ export function normal01FromBase(personBase: number, index = 0): number {
  * independent domain-separated draws mapped to `(0, 1)` so `u === 0` never produces `-Infinity`.
  */
 export function normal01(seed: number, streamId: number, personId: number, index = 0): number {
-  const u1 = (hashU32Sub(seed, streamId, personId, index, 0x517cc1b7) + 0.5) / U32_RANGE;
-  const u2 = (hashU32Sub(seed, streamId, personId, index, 0x94d049bb) + 0.5) / U32_RANGE;
+  const base = hashU32(seed, streamId, personId, index);
+  const u1 = (mix32(base ^ 0x517cc1b7) + 0.5) / U32_RANGE;
+  const u2 = (mix32(base ^ 0x94d049bb) + 0.5) / U32_RANGE;
   return Math.sqrt(-2 * Math.log(u1)) * Math.cos(TWO_PI * u2);
+}
+
+/**
+ * Deterministic `Exponential(rate)` variate from a precomputed `prepareStreamPersonBase`
+ * prefix, bit-identical to `exponential(rate, seed, streamId, personId, index)`.
+ */
+export function exponentialFromBase(rate: number, personBase: number, index = 0): number {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new RangeError(`exponential rate must be finite and > 0, got ${rate}`);
+  }
+  const h = mix32(personBase ^ (((index | 0) + 0x27d4eb2f) | 0));
+  return -Math.log((h + 0.5) / U32_RANGE) / rate;
 }
 
 /**

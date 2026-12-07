@@ -4,7 +4,9 @@
  * Uses SoA TypedArray buffers and stateless keyed PRNG streams with zero per-person allocations.
  */
 
+import { evaluateDriftGrowthFactor } from "./chains/aging.ts";
 import { FTLD_MAX_ONSET_AGE, FTLD_MIN_ONSET_AGE } from "./chains/early-non-ad.ts";
+import { evaluateFallingResilienceMultiplier } from "./chains/falling-resilience.ts";
 import {
   LEWY_HAZARD_DOUBLING_YRS,
   LEWY_HAZARD_PLATEAU_AGE,
@@ -31,13 +33,20 @@ import {
   ADULT_ANCHOR_AGE,
   type ChildhoodMortalityCalibration,
   computeChildhoodMortalityCalibration,
-  computeFixedAdultMortalityMultiplier,
   evaluateChildhoodMortality,
   type MortalityDerivatives,
   prepareMortalityDerivatives,
 } from "./mortality.ts";
 import { createPopulationStore, type PopulationStore } from "./population.ts";
-import { exponential, normal01, StreamId, streamIdFor, uniform01 } from "./prng.ts";
+import {
+  exponential,
+  normal01,
+  normal01FromBase,
+  prepareStreamPersonBase,
+  StreamId,
+  streamIdFor,
+  uniform01,
+} from "./prng.ts";
 import {
   AGE_MAX,
   AGE_MIN,
@@ -71,6 +80,8 @@ export interface WorldDerivatives {
   readonly accelRate: Float64Array;
   readonly cogRate: Float64Array;
   readonly cumAge: Float64Array;
+  readonly driftGrowth: Float64Array;
+  readonly resFallMult: Float64Array;
   readonly normCog: number;
   readonly normMot: number;
   readonly cdrW: number;
@@ -161,11 +172,20 @@ export function prepareWorldDerivatives(
   const accelRate = new Float64Array(tableLen);
   const cogRate = new Float64Array(tableLen);
   const cumAge = new Float64Array(tableLen);
+  const driftGrowth = new Float64Array(tableLen);
+  const resFallMult = new Float64Array(tableLen);
   const cd = params.cogDbl > 0 ? params.cogDbl : params.accel;
 
   for (let a = 0; a <= AGE_MAX + 1; a++) {
     accelRate[a] = 2 ** ((a - 70) / params.accel);
     cogRate[a] = 2 ** ((a - 70) / cd);
+    driftGrowth[a] = evaluateDriftGrowthFactor(a, params.driftDbl, params.driftTop);
+    resFallMult[a] = evaluateFallingResilienceMultiplier(
+      a,
+      params.resil,
+      params.resFallAge,
+      params.resFallDbl,
+    );
   }
   for (let a = AGE_MIN + 1; a <= AGE_MAX + 1; a++) {
     cumAge[a] = (cumAge[a - 1] ?? 0) + (accelRate[a - 1] ?? 0);
@@ -321,6 +341,8 @@ export function prepareWorldDerivatives(
     accelRate,
     cogRate,
     cumAge,
+    driftGrowth,
+    resFallMult,
     normCog,
     normMot,
     cdrW,
@@ -581,7 +603,7 @@ export function initializeBaselinePopulation(
   precomputed?: WorldDerivatives,
   chainRegistry?: ChainRegistry<WorldParams>,
 ): PopulationStore {
-  const p = config.p;
+  const p: WorldParams = { ...config.p };
   const k =
     precomputed ?? prepareWorldDerivatives(p, curves, config.mortality ?? DEFAULT_MORTALITY_TABLE);
   const extraSpecs = chainRegistry ? chainRegistry.getExtraChannelSpecs() : {};
@@ -592,7 +614,9 @@ export function initializeBaselinePopulation(
   const n = p.N;
   const seed = p.seed;
 
-  const birthSpan = p.birthMax - p.birthMin + 1;
+  const birthMin = p.birthMin;
+  const birthMax = p.birthMax;
+  const birthSpan = birthMax - birthMin + 1;
   const rr = p.rSesAbility;
   const abilResidualScale = Math.sqrt(Math.max(0, 1 - rr * rr));
   const ta = p.tivAbil || 0;
@@ -601,6 +625,135 @@ export function initializeBaselinePopulation(
   const adActive = Boolean(p.ad || p.adx);
   const tsd = p.termSD || 0;
   const defaultFemaleProb = p.pctFemale / 100;
+
+  const sexAging = p.sexAging;
+  const sexCV = p.sexCV;
+  const sexAD = p.sexAD;
+  const sexSleep = p.sexSleep;
+  const sexEng = p.sexEng;
+  const e4Freq = p.e4Freq;
+  const rareOn = p.rare;
+  const engSES = p.engSES;
+  const engAbil = p.engAbil;
+  const cohortCog = p.cohortCog;
+  const sexMem = p.sexMem;
+  const etivF = p.etivF;
+  const etivM = p.etivM;
+  const etivSD = p.etivSD;
+  const hipAbil = p.hipAbil;
+  const hipLoss = p.hipLoss;
+  const hipLossSD = p.hipLossSD;
+  const hipKnee = p.hipKnee;
+  const hipKneeSD = p.hipKneeSD;
+  const ctxHipR = p.ctxHipR;
+  const ctxMean = p.ctxMean;
+  const ctxSD = p.ctxSD;
+  const bpfHipR = p.bpfHipR;
+  const wbAge = p.wbAge;
+  const wbSD = p.wbSD;
+  const bpf20 = p.bpf20;
+  const wmh50P = p.wmh50;
+  const wmhSD = p.wmhSD;
+  const tauBase = p.tauBase;
+  const tauBaseSD = p.tauBaseSD;
+  const partRate = p.partRate;
+  const partSD = p.partSD;
+  const ptauBase = p.ptauBase;
+  const ptauSD = p.ptauSD;
+  const amyBase = p.amyBase;
+  const amyBaseSD = p.amyBaseSD;
+  const amyMax = p.amyMax;
+  const amyMaxSD = p.amyMaxSD;
+  const genOn = p.gen;
+  const e44HR = p.e44HR;
+  const amyK = p.amyK;
+  const lag = p.lag;
+  const lagSD = p.lagSD;
+  const lagAge = p.lagAge;
+  const tauK = p.tauK;
+  const tauKSD = p.tauKSD;
+  const tauE4 = p.tauE4;
+  const tauFem = p.tauFem;
+  const tauMax = p.tauMax;
+  const tauMaxSD = p.tauMaxSD;
+  const lateOn = p.late;
+  const lateAD = p.lateAD;
+  const metsOn = p.mets;
+  const wmhGrow = p.wmhGrow;
+  const wmhGrowSD = p.wmhGrowSD;
+  const wmhSeed = p.wmhSeed;
+  const wmhCap = p.wmhCap;
+  const wmhCapSD = p.wmhCapSD;
+  const wmhHR = p.wmhHR;
+  const amyWMH = p.amyWMH;
+  const strokeOn = p.stroke;
+  const sexStroke = p.sexStroke;
+  const strokeMetsHR = p.strokeMetsHR;
+  const strokeSevSD = p.strokeSevSD;
+  const lewyOn = p.lewy;
+  const sexLewy = p.sexLewy;
+  const lewyAD = p.lewyAD;
+  const ftldOn = p.ftld;
+  const ftldRisk = p.ftldRisk;
+  const ftldPeakAge = p.ftldPeakAge;
+  const ftldPeakSD = p.ftldPeakSD;
+  const termRate = p.termRate || 0;
+
+  const kChildCal = k.childCalibration;
+  const kEduNB = k.eduNB;
+  const kEduT = k.eduT;
+  const kRvT = k.rvT;
+  const kRvCut0 = k.rvCut[0];
+  const kRvCut1 = k.rvCut[1];
+  const kLam = k.lam;
+  const kLamE = k.lamE;
+  const kSM = k.sM;
+  const kSQ = k.sQ;
+  const kSR = k.sR;
+  const kAC = k.aC;
+  const kSC = k.sC;
+  const kCrNorm = k.crNorm;
+  const kBufB = k.bufB;
+  const kEngRes = k.engRes;
+  const kES = k.eS;
+  const kEA = k.eA;
+  const kEduRes = k.eduRes;
+  const kACd = k.aCd;
+  const kSCd = k.sCd;
+  const kEduB = k.eduB;
+  const kSdU = k.sdU;
+  const kSdS = k.sdS;
+  const kAgingOn = k.agingOn;
+  const kHipAbilE = k.hipAbilE;
+  const kHip20 = k.hip20;
+  const kCtxHipE = k.ctxHipE;
+  const kBpfHipE = k.bpfHipE;
+  const kH70 = k.h70;
+  const kLnE4 = k.lnE4;
+  const kLnE2 = k.lnE2;
+  const kLnPRS = k.lnPRS;
+  const kLnSleepAmy = k.lnSleepAmy;
+  const kAlphaA = k.alphaA;
+  const kExpA0 = k.expA0;
+  const kANu = k.aNu;
+  const kANuE = k.aNuE;
+  const kTLag = k.tLag;
+  const kH85 = k.h85;
+  const kAlphaL = k.alphaL;
+  const kExpL0 = k.expL0;
+  const kLnMetsSES = k.lnMetsSES;
+  const kLnEngCV = k.lnEngCV;
+  const kLnSleepCV = k.lnSleepCV;
+  const kLamMS = k.lamMS;
+  const kHW85 = k.hW85;
+  const kAlphaW = k.alphaW;
+  const kHStroke75 = k.hStroke75;
+  const kAlphaStroke = k.alphaStroke;
+  const kHLewy78 = k.hLewy78;
+  const kAlphaLewy = k.alphaLewy;
+  const lnFem = k.mortality.lnFem;
+  const lnSes = k.mortality.lnSes;
+  const lnImp = k.mortality.lnImp;
 
   const onsetEntries: {
     readonly plugin: CausalChainPlugin<WorldParams>;
@@ -657,40 +810,39 @@ export function initializeBaselinePopulation(
     // 1. Birth year, day of year & sex
     const yb = uniform01(seed, StreamId.BIRTH_YEAR, i, 0) * birthSpan;
     const ybFloor = Math.floor(yb);
-    const birthYear = Math.min(p.birthMax, p.birthMin + ybFloor);
+    const birthYear = Math.min(birthMax, birthMin + ybFloor);
     const doy = Math.min(364, Math.floor((yb - ybFloor) * 365));
-    const jb = clamp(birthYear - p.birthMin, 0, k.eduNB - 1);
+    const jb = clamp(birthYear - birthMin, 0, kEduNB - 1);
     const coh = (birthYear - 1950) / 10;
 
-    const femaleProb = k.childCalibration
-      ? (k.childCalibration.chPF[jb] ?? defaultFemaleProb)
-      : defaultFemaleProb;
+    const femaleProb = kChildCal ? (kChildCal.chPF[jb] ?? defaultFemaleProb) : defaultFemaleProb;
     const female: SexCode = uniform01(seed, StreamId.SEX, i, 0) < femaleProb ? 1 : 0;
 
     store.birthYear[i] = birthYear;
     store.dayOfYear[i] = doy;
     store.sex[i] = female;
 
-    const fxA = female === 1 ? p.sexAging : 1;
-    const fxC = female === 1 ? p.sexCV : 1;
-    const fxD = female === 1 ? p.sexAD : 1;
-    const fxS = female === 1 ? p.sexSleep : 1;
-    const fxE = female === 1 ? p.sexEng : 1;
+    const fxA = female === 1 ? sexAging : 1;
+    const fxC = female === 1 ? sexCV : 1;
+    const fxD = female === 1 ? sexAD : 1;
+    const fxS = female === 1 ? sexSleep : 1;
+    const fxE = female === 1 ? sexEng : 1;
 
     // 2. Family SES & childhood ability
-    const ses = normal01(seed, StreamId.RESERVE, i, 0);
-    const abil = rr * ses + abilResidualScale * normal01(seed, StreamId.RESERVE, i, 1);
+    const reserveBase = prepareStreamPersonBase(seed, StreamId.RESERVE, i);
+    const ses = normal01FromBase(reserveBase, 0);
+    const abil = rr * ses + abilResidualScale * normal01FromBase(reserveBase, 1);
     store.familySes[i] = ses;
     store.childhoodAbility[i] = abil;
 
     // 3. Childhood mortality (`child` toggle)
-    if (k.childCalibration) {
+    if (kChildCal) {
       const childOutcome = evaluateChildhoodMortality(
         female,
         ses,
         abil,
         birthYear,
-        k.childCalibration,
+        kChildCal,
         seed,
         i,
       );
@@ -701,8 +853,8 @@ export function initializeBaselinePopulation(
     }
 
     // 4. Genetics (APOE, PRS, rare autosomal dominant variants)
-    const a1 = drawApoeAllele(uniform01(seed, StreamId.APOE, i, 0), p.e4Freq);
-    const a2 = drawApoeAllele(uniform01(seed, StreamId.APOE, i, 1), p.e4Freq);
+    const a1 = drawApoeAllele(uniform01(seed, StreamId.APOE, i, 0), e4Freq);
+    const a2 = drawApoeAllele(uniform01(seed, StreamId.APOE, i, 1), e4Freq);
     const n4 = (a1 === 4 ? 1 : 0) + (a2 === 4 ? 1 : 0);
     const n2 = (a1 === 2 ? 1 : 0) + (a2 === 2 ? 1 : 0);
     const geno = n2 === 2 ? 0 : n2 === 1 ? (n4 > 0 ? 2 : 1) : n4 === 0 ? 3 : n4 === 1 ? 4 : 5;
@@ -715,10 +867,11 @@ export function initializeBaselinePopulation(
 
     let rv: RareVariantCode = 0;
     let rvX = Number.NaN;
-    if (p.rare && normal01(seed, StreamId.RARE_VARIANT, i, 0) < k.rvT) {
-      const zRvGene = normal01(seed, StreamId.RARE_VARIANT, i, 1);
-      rv = zRvGene < k.rvCut[0] ? 1 : zRvGene < k.rvCut[1] ? 2 : 3;
-      const zRvOnset = normal01(seed, StreamId.RARE_VARIANT, i, 2);
+    if (rareOn && normal01(seed, StreamId.RARE_VARIANT, i, 0) < kRvT) {
+      const rvBase = prepareStreamPersonBase(seed, StreamId.RARE_VARIANT, i);
+      const zRvGene = normal01FromBase(rvBase, 1);
+      rv = zRvGene < kRvCut0 ? 1 : zRvGene < kRvCut1 ? 2 : 3;
+      const zRvOnset = normal01FromBase(rvBase, 2);
       const meanOnset = RARE_VARIANT_ONSET_MEAN[rv - 1] ?? 43.6;
       const sdOnset = RARE_VARIANT_ONSET_SD[rv - 1] ?? 7.2;
       rvX = meanOnset + sdOnset * zRvOnset;
@@ -727,14 +880,15 @@ export function initializeBaselinePopulation(
     store.rareVariantOnsetAge[i] = rvX;
 
     // 5. Resistance, resilience, maintenance & cognitive reserve
-    const zShared = normal01(seed, StreamId.RESILIENCE, i, 0);
-    const R = k.lam * zShared + k.lamE * normal01(seed, StreamId.RESILIENCE, i, 1);
-    const Q = k.lam * zShared + k.lamE * normal01(seed, StreamId.RESILIENCE, i, 2);
-    const M = normal01(seed, StreamId.RESILIENCE, i, 3);
-    const mfac = meanOneLogNormal(-k.sM, M);
-    const bBrain = meanOneLogNormal(-k.sQ, Q);
-    const crz = k.crNorm > 1e-6 ? (k.aC * abil + k.sC * ses) / k.crNorm : 0;
-    const bRes = meanOneLogNormal(-k.bufB, crz);
+    const resilBase = prepareStreamPersonBase(seed, StreamId.RESILIENCE, i);
+    const zShared = normal01FromBase(resilBase, 0);
+    const R = kLam * zShared + kLamE * normal01FromBase(resilBase, 1);
+    const Q = kLam * zShared + kLamE * normal01FromBase(resilBase, 2);
+    const M = normal01FromBase(resilBase, 3);
+    const mfac = meanOneLogNormal(-kSM, M);
+    const bBrain = meanOneLogNormal(-kSQ, Q);
+    const crz = kCrNorm > 1e-6 ? (kAC * abil + kSC * ses) / kCrNorm : 0;
+    const bRes = meanOneLogNormal(-kBufB, crz);
     const bCog = bBrain * bRes;
 
     store.resistance[i] = R;
@@ -748,18 +902,16 @@ export function initializeBaselinePopulation(
     // 6. Sleep & engagement baseline traits
     const sT = normal01(seed, StreamId.SLEEP_TRAIT, i, 0);
     const eT =
-      p.engSES * ses +
-      p.engAbil * abil +
-      k.engRes * normal01(seed, StreamId.ENGAGEMENT_TRAIT, i, 0);
+      engSES * ses + engAbil * abil + kEngRes * normal01(seed, StreamId.ENGAGEMENT_TRAIT, i, 0);
     store.sleepTrait[i] = sT;
     store.engagementTrait[i] = eT;
 
     // 7. Schooling attainment
-    const eduS = k.eS * ses + k.eA * abil + k.eduRes * normal01(seed, StreamId.EDU_NOISE, i, 0);
-    const tBase = ((female === 1 ? 0 : 1) * k.eduNB + jb) * 3;
-    const t0 = k.eduT[tBase] ?? 0;
-    const t1 = k.eduT[tBase + 1] ?? 0;
-    const t2 = k.eduT[tBase + 2] ?? 0;
+    const eduS = kES * ses + kEA * abil + kEduRes * normal01(seed, StreamId.EDU_NOISE, i, 0);
+    const tBase = ((female === 1 ? 0 : 1) * kEduNB + jb) * 3;
+    const t0 = kEduT[tBase] ?? 0;
+    const t1 = kEduT[tBase + 1] ?? 0;
+    const t2 = kEduT[tBase + 2] ?? 0;
     const eduLevel = eduS < t0 ? 0 : eduS < t1 ? 1 : eduS < t2 ? 2 : 3;
     const eduY = eduYearsTable[eduLevel] ?? 12;
     store.educationPropensity[i] = eduS;
@@ -767,18 +919,19 @@ export function initializeBaselinePopulation(
     store.educationYears[i] = eduY;
 
     // 8. Age-40 cognitive & motivation baselines
-    const mCoh = p.cohortCog * coh;
-    const mAbil = k.aCd * abil;
-    const mSes = k.sCd * ses;
-    const mEdu = k.eduB * (eduY - EDU_REF);
-    const mSex = (female === 1 ? 0.5 : -0.5) * p.sexMem;
+    const mCoh = cohortCog * coh;
+    const mAbil = kACd * abil;
+    const mSes = kSCd * ses;
+    const mEdu = kEduB * (eduY - EDU_REF);
+    const mSex = (female === 1 ? 0.5 : -0.5) * sexMem;
     const sharedCog = mCoh + mAbil + mSes + mEdu;
 
-    const mem0 = sharedCog + mSex + k.sdU * normal01(seed, StreamId.BASELINE_COG, i, 0);
-    const exe0 = sharedCog + k.sdU * normal01(seed, StreamId.BASELINE_COG, i, 1);
-    const spd0 = sharedCog + k.sdU * normal01(seed, StreamId.BASELINE_COG, i, 2);
-    const sem0 = k.aC * abil + k.sC * ses + k.sdS * normal01(seed, StreamId.BASELINE_COG, i, 3);
-    const mot0 = normal01(seed, StreamId.BASELINE_COG, i, 4);
+    const baseCogBase = prepareStreamPersonBase(seed, StreamId.BASELINE_COG, i);
+    const mem0 = sharedCog + mSex + kSdU * normal01FromBase(baseCogBase, 0);
+    const exe0 = sharedCog + kSdU * normal01FromBase(baseCogBase, 1);
+    const spd0 = sharedCog + kSdU * normal01FromBase(baseCogBase, 2);
+    const sem0 = kAC * abil + kSC * ses + kSdS * normal01FromBase(baseCogBase, 3);
+    const mot0 = normal01FromBase(baseCogBase, 4);
 
     store.episodic40[i] = mem0;
     store.executive40[i] = exe0;
@@ -789,41 +942,41 @@ export function initializeBaselinePopulation(
 
     // 9. Age-20/40 structural & biomarker baselines
     const etiv =
-      (female === 1 ? p.etivF : p.etivM) +
-      p.etivSD * (ta * abil + tivResidualScale * normal01(seed, StreamId.RESERVE, i, 2));
+      (female === 1 ? etivF : etivM) +
+      etivSD * (ta * abil + tivResidualScale * normal01FromBase(reserveBase, 2));
     const hs = etiv / ETIV_REF;
-    const zh = p.hipAbil * abil + k.hipAbilE * normal01(seed, StreamId.RESERVE, i, 3);
-    const hipRate = k.agingOn * (p.hipLoss - p.hipLossSD * zh);
-    const hipRef40 = Math.max(0.5, k.hip20 * Math.exp((-20 * hipRate) / 100));
-    const knee = p.hipKnee + p.hipKneeSD * normal01(seed, StreamId.AGING_RATE, i, 0);
-    const zc = p.ctxHipR * zh + k.ctxHipE * normal01(seed, StreamId.RESERVE, i, 4);
-    const ctx0 = Math.max(0.5, p.ctxMean + p.ctxSD * zc);
-    const zb = p.bpfHipR * zh + k.bpfHipE * normal01(seed, StreamId.RESERVE, i, 5);
-    const wbSlope = Math.max(0, k.agingOn * (p.wbAge * mfac * fxA - p.wbSD * zb));
-    const bpf0 = clamp(p.bpf20 * (1 - (20 * wbSlope) / 100), 0.4, 0.95);
+    const zh = hipAbil * abil + kHipAbilE * normal01FromBase(reserveBase, 3);
+    const hipRate = kAgingOn * (hipLoss - hipLossSD * zh);
+    const hipRef40 = Math.max(0.5, kHip20 * Math.exp((-20 * hipRate) / 100));
+    const agingBase = prepareStreamPersonBase(seed, StreamId.AGING_RATE, i);
+    const knee = hipKnee + hipKneeSD * normal01FromBase(agingBase, 0);
+    const zc = ctxHipR * zh + kCtxHipE * normal01FromBase(reserveBase, 4);
+    const ctx0 = Math.max(0.5, ctxMean + ctxSD * zc);
+    const zb = bpfHipR * zh + kBpfHipE * normal01FromBase(reserveBase, 5);
+    const wbSlope = Math.max(0, kAgingOn * (wbAge * mfac * fxA - wbSD * zb));
+    const bpf0 = clamp(bpf20 * (1 - (20 * wbSlope) / 100), 0.4, 0.95);
 
     store.tivMl[i] = etiv;
-    store.hipp20Ml[i] = k.hip20 * hs;
+    store.hipp20Ml[i] = kHip20 * hs;
     store.hipp40Ml[i] = hipRef40 * hs;
     store.hippRef40Ml[i] = hipRef40;
     store.hippLossRatePct[i] = hipRate;
     store.hippKneeAge[i] = knee;
-    store.wb20Ml[i] = p.bpf20 * etiv;
+    store.wb20Ml[i] = bpf20 * etiv;
     store.wb40Ml[i] = bpf0 * etiv;
     store.wb40Fraction[i] = bpf0;
     store.wbLossRatePct[i] = wbSlope;
     store.cortex40Mm[i] = ctx0;
 
-    store.wmh50Ml[i] = p.wmh50 * Math.exp(p.wmhSD * normal01(seed, StreamId.EARLY_WMH, i, 0));
-    store.tauBaseSuvr[i] =
-      p.tauBase + p.tauBaseSD * normal01(seed, StreamId.TAU_SUSCEPTIBILITY, i, 0);
-    store.partRateSuvr[i] =
-      p.partRate * meanOneLogNormal(p.partSD, normal01(seed, StreamId.AGING_RATE, i, 1));
-    store.ptauBasePgMl[i] =
-      p.ptauBase * Math.exp(p.ptauSD * normal01(seed, StreamId.TAU_SUSCEPTIBILITY, i, 1));
+    store.wmh50Ml[i] = wmh50P * Math.exp(wmhSD * normal01(seed, StreamId.EARLY_WMH, i, 0));
+    const tauSuscBase = prepareStreamPersonBase(seed, StreamId.TAU_SUSCEPTIBILITY, i);
+    store.tauBaseSuvr[i] = tauBase + tauBaseSD * normal01FromBase(tauSuscBase, 0);
+    store.partRateSuvr[i] = partRate * meanOneLogNormal(partSD, normal01FromBase(agingBase, 1));
+    store.ptauBasePgMl[i] = ptauBase * Math.exp(ptauSD * normal01FromBase(tauSuscBase, 1));
 
-    const clb = p.amyBase + p.amyBaseSD * normal01(seed, StreamId.AMYLOID_SEED, i, 0);
-    const clmax = p.amyMax * Math.exp(p.amyMaxSD * normal01(seed, StreamId.AMYLOID_SEED, i, 1));
+    const amySeedBase = prepareStreamPersonBase(seed, StreamId.AMYLOID_SEED, i);
+    const clb = amyBase + amyBaseSD * normal01FromBase(amySeedBase, 0);
+    const clmax = amyMax * Math.exp(amyMaxSD * normal01FromBase(amySeedBase, 1));
     store.amyloidBaseCl[i] = clb;
     store.amyloidMaxCl[i] = clmax;
 
@@ -881,40 +1034,40 @@ export function initializeBaselinePopulation(
     if (adActive) {
       if (rv > 0) {
         aOn = Math.max(AGE_MIN, rvX - RARE_VARIANT_LEAD_YEARS);
-      } else if (k.h70 > 0 && amyHookMult > 0) {
-        const fE4 = n4 === 2 && p.gen && p.e44HR > 0 ? p.e44HR : Math.exp(k.lnE4 * n4);
-        const fE2 = Math.exp(k.lnE2 * n2);
-        const fPRS = meanOneLogNormal(k.lnPRS, prs);
-        const fRes = meanOneLogNormal(-k.sR, R);
-        const fSleep = meanOneLogNormal(k.lnSleepAmy * fxS, sT);
+      } else if (kH70 > 0 && amyHookMult > 0) {
+        const fE4 = n4 === 2 && genOn && e44HR > 0 ? e44HR : Math.exp(kLnE4 * n4);
+        const fE2 = Math.exp(kLnE2 * n2);
+        const fPRS = meanOneLogNormal(kLnPRS, prs);
+        const fRes = meanOneLogNormal(-kSR, R);
+        const fSleep = meanOneLogNormal(kLnSleepAmy * fxS, sT);
         const eAmy = exponential(1, seed, StreamId.AMYLOID_SUSCEPTIBILITY, i, 0);
         aOn =
           70 +
           Math.log(
-            (eAmy * k.alphaA) / (k.h70 * fE4 * fE2 * fPRS * fRes * fSleep * amyHookMult) + k.expA0,
+            (eAmy * kAlphaA) / (kH70 * fE4 * fE2 * fPRS * fRes * fSleep * amyHookMult) + kExpA0,
           ) /
-            k.alphaA;
+            kAlphaA;
       }
     }
     store.amyloidOnsetAge[i] = aOn;
 
     if (Number.isFinite(aOn)) {
       const f0 = clamp((A_POS_CL - clb) / clmax, 0.02, 0.9);
-      const aMid = aOn + Math.log((f0 ** -k.aNu - 1) / k.aNuE) / p.amyK;
+      const aMid = aOn + Math.log((f0 ** -kANu - 1) / kANuE) / amyK;
       const dA = clamp(aOn - 70, -30, 40);
-      const zLag = normal01(seed, StreamId.TAU_RATE, i, 0);
-      const zTauK = normal01(seed, StreamId.TAU_RATE, i, 1);
-      const zTauMax = normal01(seed, StreamId.TAU_RATE, i, 2);
-      const tOn = aOn + p.lag * Math.exp(p.lagSD * zLag - (p.lagAge / 100) * dA);
+      const tauRateBase = prepareStreamPersonBase(seed, StreamId.TAU_RATE, i);
+      const zLag = normal01FromBase(tauRateBase, 0);
+      const zTauK = normal01FromBase(tauRateBase, 1);
+      const zTauMax = normal01FromBase(tauRateBase, 2);
+      const tOn = aOn + lag * Math.exp(lagSD * zLag - (lagAge / 100) * dA);
       const kT =
-        p.tauK *
-        Math.exp(p.tauKSD * zTauK - 0.5 * k.sR * R) *
-        (p.gen ? p.tauE4 ** n4 : 1) *
-        (female === 1 ? p.tauFem : 1) *
+        tauK *
+        Math.exp(tauKSD * zTauK - 0.5 * kSR * R) *
+        (genOn ? tauE4 ** n4 : 1) *
+        (female === 1 ? tauFem : 1) *
         (rv > 0 ? RARE_VARIANT_TAU_K_MULT : 1);
-      const tmax =
-        p.tauMax * Math.exp(p.tauMaxSD * zTauMax) * (rv > 0 ? RARE_VARIANT_TAU_MAX_MULT : 1);
-      const tMid = tOn + Math.log(Math.max(1.0001, tmax / k.tLag) - 1) / kT;
+      const tmax = tauMax * Math.exp(tauMaxSD * zTauMax) * (rv > 0 ? RARE_VARIANT_TAU_MAX_MULT : 1);
+      const tMid = tOn + Math.log(Math.max(1.0001, tmax / kTLag) - 1) / kT;
 
       store.amyloidMidAge[i] = aMid;
       store.tauCurveOnsetAge[i] = tOn;
@@ -924,86 +1077,87 @@ export function initializeBaselinePopulation(
     }
 
     // 12. LATE onset
-    const h85Eff = k.h85 * lateHookMult;
-    if (p.late && h85Eff > 0) {
+    const h85Eff = kH85 * lateHookMult;
+    if (lateOn && h85Eff > 0) {
       const eLate = exponential(1, seed, StreamId.LATE_ONSET, i, 0);
       const aOnForLate = Number.isFinite(aOn) ? aOn : 999;
-      const ea = Math.exp(k.alphaL * (clamp(aOnForLate, ADULT_ANCHOR_AGE, 130) - 85));
-      const h1 = (h85Eff / k.alphaL) * (ea - k.expL0);
+      const ea = Math.exp(kAlphaL * (clamp(aOnForLate, ADULT_ANCHOR_AGE, 130) - 85));
+      const h1 = (h85Eff / kAlphaL) * (ea - kExpL0);
       if (eLate <= h1) {
-        store.lateOnsetAge[i] = 85 + Math.log((eLate * k.alphaL) / h85Eff + k.expL0) / k.alphaL;
+        store.lateOnsetAge[i] = 85 + Math.log((eLate * kAlphaL) / h85Eff + kExpL0) / kAlphaL;
       } else {
-        const lateMult = fxD === 1 ? p.lateAD : p.lateAD ** fxD;
+        const lateMult = fxD === 1 ? lateAD : lateAD ** fxD;
         store.lateOnsetAge[i] =
-          85 + Math.log(((eLate - h1) * k.alphaL) / (h85Eff * lateMult) + ea) / k.alphaL;
+          85 + Math.log(((eLate - h1) * kAlphaL) / (h85Eff * lateMult) + ea) / kAlphaL;
       }
     }
 
     // 13. Cardiovascular risk & WMH onset
-    const fCvSES = meanOneLogNormal(-k.lnMetsSES, ses);
-    const fCvEng = meanOneLogNormal(k.lnEngCV * fxE, eT);
-    const fCvSleep = meanOneLogNormal(k.lnSleepCV * fxS, sT);
+    const fCvSES = meanOneLogNormal(-kLnMetsSES, ses);
+    const fCvEng = meanOneLogNormal(kLnEngCV * fxE, eT);
+    const fCvSleep = meanOneLogNormal(kLnSleepCV * fxS, sT);
     let msOn = Number.NaN;
-    if (p.mets && k.lamMS > 0 && cvHookMult > 0) {
+    if (metsOn && kLamMS > 0 && cvHookMult > 0) {
       const eMets = exponential(1, seed, StreamId.VASCULAR_RISK, i, 0);
-      msOn = 25 + eMets / (k.lamMS * fCvSES * fCvEng * fCvSleep * cvHookMult);
+      msOn = 25 + eMets / (kLamMS * fCvSES * fCvEng * fCvSleep * cvHookMult);
     }
     store.cvRiskOnsetAge[i] = msOn;
 
+    const cvdTrajBase = prepareStreamPersonBase(seed, StreamId.CVD_TRAJECTORY, i);
     store.wmhGrowthRate[i] =
-      (p.wmhGrow / 100) * Math.exp(p.wmhGrowSD * normal01(seed, StreamId.CVD_TRAJECTORY, i, 0));
+      (wmhGrow / 100) * Math.exp(wmhGrowSD * normal01FromBase(cvdTrajBase, 0));
     store.wmhTopMl[i] = Math.max(
-      2 * p.wmhSeed,
-      p.wmhCap * Math.exp(p.wmhCapSD * normal01(seed, StreamId.CVD_TRAJECTORY, i, 1)),
+      2 * wmhSeed,
+      wmhCap * Math.exp(wmhCapSD * normal01FromBase(cvdTrajBase, 1)),
     );
 
-    const hW85Eff = k.hW85 * wmhHookMult;
-    if (p.mets && hW85Eff > 0) {
-      const fWv = p.wmhHR ** fxC;
-      const fWa = p.amyWMH ** fxD;
+    const hW85Eff = kHW85 * wmhHookMult;
+    if (metsOn && hW85Eff > 0) {
+      const fWv = wmhHR ** fxC;
+      const fWa = amyWMH ** fxD;
       const wE = exponential(1, seed, StreamId.CVD_ONSET, i, 0);
-      store.wmhOnsetAge[i] = computeWmhOnsetAge(msOn, aOn, fWv, fWa, k.alphaW, hW85Eff, wE);
+      store.wmhOnsetAge[i] = computeWmhOnsetAge(msOn, aOn, fWv, fWa, kAlphaW, hW85Eff, wE);
     }
 
     // 14. Acute Clinical Stroke onset & severity (v20)
-    if (p.stroke && k.hStroke75 > 0) {
-      const strokeSexMult = female === 1 ? p.sexStroke : 1;
+    if (strokeOn && kHStroke75 > 0) {
+      const strokeSexMult = female === 1 ? sexStroke : 1;
       const eStroke = exponential(1, seed, StreamId.STROKE_ONSET, i, 0);
       store.strokeOnsetAge[i] = computeStrokeOnsetAge(
         msOn,
         strokeSexMult,
-        p.strokeMetsHR,
-        k.alphaStroke,
-        k.hStroke75,
+        strokeMetsHR,
+        kAlphaStroke,
+        kHStroke75,
         eStroke,
       );
       store.strokeSeverity[i] = meanOneLogNormal(
-        p.strokeSevSD,
+        strokeSevSD,
         normal01(seed, StreamId.STROKE_SEVERITY, i, 0),
       );
     }
 
     // 15. Lewy Body / Alpha-Synuclein onset (v20)
-    if (p.lewy && k.hLewy78 > 0) {
-      const lewySexMult = female === 1 ? p.sexLewy : 1;
+    if (lewyOn && kHLewy78 > 0) {
+      const lewySexMult = female === 1 ? sexLewy : 1;
       const eLewy = exponential(1, seed, StreamId.LEWY_ONSET, i, 0);
       store.lewyOnsetAge[i] = computeLewyOnsetAge(
         aOn,
         lewySexMult,
-        p.lewyAD,
-        k.alphaLewy,
-        k.hLewy78,
+        lewyAD,
+        kAlphaLewy,
+        kHLewy78,
         eLewy,
       );
     }
 
     // 16. Frontotemporal & Early-Onset Non-AD Dementia onset (v20)
-    if (p.ftld && p.ftldRisk > 0) {
+    if (ftldOn && ftldRisk > 0) {
       const uFtld = uniform01(seed, StreamId.EARLY_NON_AD_ONSET, i, 0);
-      if (uFtld < p.ftldRisk / 100) {
+      if (uFtld < ftldRisk / 100) {
         const zFtld = normal01(seed, StreamId.EARLY_NON_AD_TRAJECTORY, i, 0);
         store.earlyNonAdOnsetAge[i] = clamp(
-          p.ftldPeakAge + p.ftldPeakSD * zFtld,
+          ftldPeakAge + ftldPeakSD * zFtld,
           FTLD_MIN_ONSET_AGE,
           FTLD_MAX_ONSET_AGE,
         );
@@ -1012,8 +1166,8 @@ export function initializeBaselinePopulation(
 
     // 17. Terminal decline pace & fixed mortality hazard multiplier
     const tPace = meanOneLogNormal(tsd, normal01(seed, StreamId.TERMINAL_DECLINE, i, 0));
-    store.terminalPace[i] = (p.termRate || 0) * tPace;
-    store.mortalityFixHr[i] = computeFixedAdultMortalityMultiplier(female, ses, birthYear, p);
+    store.terminalPace[i] = termRate * tPace;
+    store.mortalityFixHr[i] = Math.exp((female === 1 ? lnFem : 0) + lnSes * ses + lnImp * coh);
   }
 
   if (chainRegistry) {

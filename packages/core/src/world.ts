@@ -20,7 +20,6 @@ import {
 } from "./chains/ad-cascade.ts";
 import {
   evaluateBackgroundWmh,
-  evaluateDriftGrowthFactor,
   evaluateHippocampalAgingRatePct,
   evaluatePartTau,
 } from "./chains/aging.ts";
@@ -32,7 +31,6 @@ import {
   FTLD_WB_PCT_YR,
 } from "./chains/early-non-ad.ts";
 import { evaluateEngagementBase } from "./chains/engagement.ts";
-import { evaluateFallingResilienceMultiplier } from "./chains/falling-resilience.ts";
 import { evaluateLateFraction } from "./chains/late.ts";
 import { evaluateLewyFraction, LEWY_HIPP_RATIO, LEWY_WB_RATIO } from "./chains/lewy-body.ts";
 import {
@@ -68,7 +66,7 @@ import {
 } from "./population.ts";
 import {
   exponential,
-  normal01,
+  exponentialFromBase,
   normal01FromBase,
   prepareStreamPersonBase,
   StreamId,
@@ -202,6 +200,8 @@ export interface ReplayCohortSlotsOptions {
   readonly precomputed?: WorldDerivatives;
   readonly intervention?: InterventionModifier | null;
   readonly chainRegistry?: ChainRegistry<WorldParams>;
+  readonly minAgeFn?: number | ((personId: number, cohortIndex: number) => number);
+  readonly realityChecksFastPath?: boolean;
 }
 
 interface HookStepEntry {
@@ -463,6 +463,7 @@ function simulatePersonLife(
   i: number,
   store: PopulationStore,
   config: WorldConfig,
+  p: WorldParams,
   k: WorldDerivatives,
   scratch: SimulationScratch,
   snapshot: StudyYearSnapshot | null,
@@ -473,8 +474,9 @@ function simulatePersonLife(
   iv: InterventionModifier | null | undefined,
   outcomes: MutableOutcomeSink,
   hookRuntime: ChainHookRuntime | null,
+  minSlotAge = AGE_MIN,
+  lightweightCheckSlots = false,
 ): void {
-  const p = config.p;
   const seed = p.seed;
   const female = store.sex[i] === 1;
   const md = k.mortality;
@@ -602,17 +604,107 @@ function simulatePersonLife(
   const slOn = k.slOn;
   const enOn = k.enOn;
 
-  const dN =
-    adActive && adOn && p.nLag > 0
-      ? p.nLag * Math.exp(p.nLagSD * normal01(seed, StreamId.TAU_RATE, i, 3))
-      : 0;
-  const dC =
-    adActive && adOn && p.cLag > 0
-      ? p.cLag * Math.exp(p.cLagSD * normal01(seed, StreamId.TAU_RATE, i, 4))
-      : 0;
+  const amyK = p.amyK;
+  const cogCap = p.cogCap;
+  const wmhSeed = p.wmhSeed;
+  const sleepSD = p.sleepSD;
+  const sleepAge = p.sleepAge;
+  const sleepCV = p.sleepCV;
+  const sleepAD = p.sleepAD;
+  const engAge = p.engAge;
+  const engRetire = p.engRetire;
+  const engDem = p.engDem;
+  const engCVill = p.engCVill;
+  const tauMemFxD = p.tauMem * fxD;
+  const amyMemFxD = p.amyMem * fxD;
+  const tauSpdFxD = p.tauSpd * fxD;
+  const amySpdFxD = p.amySpd * fxD;
+  const tauExeFxD = p.tauExe * fxD;
+  const amyExeFxD = p.amyExe * fxD;
+  const tauMotFxD = p.tauMot * fxD;
+  const tauSem = p.tauSem;
+  const lateMem = p.lateMem;
+  const lateSpd = p.lateSpd;
+  const lateExe = p.lateExe;
+  const strokeMem = p.strokeMem;
+  const strokeSpd = p.strokeSpd;
+  const strokeExe = p.strokeExe;
+  const strokeMot = p.strokeMot;
+  const lewyMem = p.lewyMem;
+  const lewySpd = p.lewySpd;
+  const lewyExe = p.lewyExe;
+  const lewyMot = p.lewyMot;
+  const ftldMem = p.ftldMem;
+  const ftldSpd = p.ftldSpd;
+  const ftldExe = p.ftldExe;
+  const ftldMot = p.ftldMot;
+  const ftldSem = p.ftldSem;
+  const wmhMemFxC = p.wmhMem * fxC;
+  const wmhSpdFxC = p.wmhSpd * fxC;
+  const wmhExeFxC = p.wmhExe * fxC;
+  const wmhMotFxC = p.wmhMot * fxC;
+  const sleepMemFxS = p.sleepMem * fxS;
+  const sleepSpdFxS = p.sleepSpd * fxS;
+  const sleepExeFxS = p.sleepExe * fxS;
+  const sleepMotFxS = p.sleepMot * fxS;
+  const engMotFxE = p.engMot * fxE;
+  const termOn = p.term;
+  const hipMem = p.hipMem;
+  const demThresh = p.demThresh;
+  const demDecline = p.demDecline;
+  const semCdr = p.semCdr;
+  const mmseMid = p.mmseMid;
+  const cogFloor = p.cogFloor;
+  const strokeMortHR = p.strokeMortHR;
+  const lewyMortHR = p.lewyMortHR;
+  const ftldMortHR = p.ftldMortHR;
+  const linAge = p.linAge;
+  const spdLinAge = p.spdLinAge;
+  const driftAge = p.driftAge;
+  const lewyCtx = p.lewyCtx;
+  const tauHipp = p.tauHipp;
+  const tauHippFxD = tauHipp * fxD;
+  const amyHippFxD = p.amyHipp * fxD;
+  const tauCtx = p.tauCtx;
+  const tauCtxFxD = tauCtx * fxD;
+  const amyCtxFxD = p.amyCtx * fxD;
+  const tauWB = p.tauWB;
+  const tauWBFxD = tauWB * fxD;
+  const amyWBFxD = p.amyWB * fxD;
+  const lateHipp = p.lateHipp;
+  const lateCtx = p.lateCtx;
+  const lateWB = p.lateWB;
+  const metsAtrophyFxC = p.metsAtrophy * fxC;
+  const metsCtxFxC = p.metsCtx * fxC;
+  const cvWBFxC = p.cvWB * fxC;
 
-  const eYoung = exponential(1, seed, StreamId.MORTALITY_ADULT, i, 1);
-  const eDeath = exponential(1, seed, StreamId.MORTALITY_ADULT, i, 0);
+  const aNuE = k.aNuE;
+  const aNuI = k.aNuI;
+  const pAK = k.pAK;
+  const pAKn = k.pAKn;
+  const lnPA = k.lnPA;
+  const lnPT = k.lnPT;
+  const cTY3 = k.cTY3;
+  const bEngCog = k.bEngCog;
+  const bEngBrain = k.bEngBrain;
+  const cdrW = k.cdrW;
+  const cdrS = k.cdrS;
+  const cdrL = k.cdrL;
+  const cdrLin = k.cdrLin;
+  const driftGrowth = k.driftGrowth;
+  const resFallMult = k.resFallMult;
+
+  let dN = 0;
+  let dC = 0;
+  if (adActive && adOn && (p.nLag > 0 || p.cLag > 0)) {
+    const tauLagBase = prepareStreamPersonBase(seed, StreamId.TAU_RATE, i);
+    if (p.nLag > 0) dN = p.nLag * Math.exp(p.nLagSD * normal01FromBase(tauLagBase, 3));
+    if (p.cLag > 0) dC = p.cLag * Math.exp(p.cLagSD * normal01FromBase(tauLagBase, 4));
+  }
+
+  const mortBase = prepareStreamPersonBase(seed, StreamId.MORTALITY_ADULT, i);
+  const eYoung = exponentialFromBase(1, mortBase, 1);
+  const eDeath = exponentialFromBase(1, mortBase, 0);
   const eTerm = exponential(1, seed, StreamId.TERMINAL_ONSET, i, 0);
 
   const hasIv = iv != null;
@@ -642,10 +734,12 @@ function simulatePersonLife(
   let dCum = 0;
   let dSem = 0;
 
-  const needYoungValues =
-    recordAllSlots ||
-    (snapshot !== null && studyYearAge >= AGE_MIN && studyYearAge < ADULT_ANCHOR_AGE);
   const needPre40Ad = adActive && aOn < 45;
+  const canSkipPre40Slots =
+    minSlotAge >= ADULT_ANCHOR_AGE && !needPre40Ad && demDecline > 0 && sleepAge >= 0;
+  const needYoungValues =
+    (recordAllSlots && !canSkipPre40Slots) ||
+    (snapshot !== null && studyYearAge >= AGE_MIN && studyYearAge < ADULT_ANCHOR_AGE);
 
   // --------------------------------------------------------------------------
   // Phase 1: Young Adulthood (`18..39`) survival + optional pre-40 state
@@ -681,7 +775,7 @@ function simulatePersonLife(
     let gC = 0;
 
     if (needPre40Ad) {
-      const clC = evaluateRichardsAmyloidCl(clb, clmax, p.amyK, k.aNuE, k.aNuI, aMid, a);
+      const clC = evaluateRichardsAmyloidCl(clb, clmax, amyK, aNuE, aNuI, aMid, a);
       cl = clC;
       af = evaluateAmyloidLoad(cl);
       const tadC = evaluateTauLogistic(tmax, kT, tMid, a);
@@ -705,7 +799,9 @@ function simulatePersonLife(
       tPrevN = tau;
       gC = adOn ? (Number.isFinite(cOn) ? clamp(a - cOn, 0, 1) : 0) : 1;
       tadW = (wL + wC + wA) * tad;
-      ptau = evaluatePTau217(ptau0, pAgeRate, a, cl, af, k.pAK, k.pAKn, k.lnPA, k.lnPT, tad, tmax);
+      ptau = lightweightCheckSlots
+        ? 0
+        : evaluatePTau217(ptau0, pAgeRate, a, cl, af, pAK, pAKn, lnPA, lnPT, tad, tmax);
     } else if (tau >= T_POS_SUVR && !Number.isFinite(tauOnset)) {
       tauOnset = a;
       tPrev = tau;
@@ -725,24 +821,24 @@ function simulatePersonLife(
       scratch.pre40Ptau[slot] = ptau;
       scratch.pre40Gc[slot] = gC;
 
-      const dMem = rMem * (cogRate[a] ?? 0) + (a >= p.linAge ? lMem : 0);
-      const dSpd = rSpd * (cogRate[a] ?? 0) + (a >= p.spdLinAge ? lSpd : 0);
-      const dExe = rExe * (cogRate[a] ?? 0) + (a >= p.linAge ? lExe : 0);
+      const dMem = rMem * (cogRate[a] ?? 0) + (a >= linAge ? lMem : 0);
+      const dSpd = rSpd * (cogRate[a] ?? 0) + (a >= spdLinAge ? lSpd : 0);
+      const dExe = rExe * (cogRate[a] ?? 0) + (a >= linAge ? lExe : 0);
       const dMot = rMot * (accelRate[a] ?? 0);
       const er = evaluateEngagementBase(
         enOn,
         eT,
         a,
-        p.engAge,
-        p.engRetire,
+        engAge,
+        engRetire,
         false,
-        p.engDem,
+        engDem,
         ms,
-        p.engCVill,
+        engCVill,
         fxC,
         1,
       );
-      const pc = 1 - Math.exp(-k.bEngCog * er);
+      const pc = 1 - Math.exp(-bEngCog * er);
 
       scratch.yMem[slot + 1] = (scratch.yMem[slot] ?? 0) + dMem;
       scratch.ySpd[slot + 1] = (scratch.ySpd[slot] ?? 0) + dSpd;
@@ -792,24 +888,24 @@ function simulatePersonLife(
         enOn,
         eT,
         u,
-        p.engAge,
-        p.engRetire,
+        engAge,
+        engRetire,
         false,
-        p.engDem,
+        engDem,
         ms,
-        p.engCVill,
+        engCVill,
         fxC,
         1,
       );
-      const fB = Math.exp(-k.bEngBrain * er);
+      const fB = Math.exp(-bEngBrain * er);
       const wK = 1 / (1 + Math.exp(-(u - knee) / 2));
       const pk = u > knee ? u - knee : 0;
       const hAPre = (1 - wK) * hPre * fB;
       const hAPost = wK * hipSlope * (1 + hipAcc * pk) * hipAt40 * fB;
-      const hM = ms ? p.metsAtrophy * fxC : 0;
+      const hM = ms ? metsAtrophyFxC : 0;
       const cA = rCtx * (accelRate[u] ?? 0) * fB;
-      const cM = ms ? p.metsCtx * fxC : 0;
-      const wM = ms ? p.cvWB * fxC : 0;
+      const cM = ms ? metsCtxFxC : 0;
+      const wM = ms ? cvWBFxC : 0;
 
       let hD = 0;
       let cD = 0;
@@ -823,14 +919,11 @@ function simulatePersonLife(
         const tadE = wL * tadVal;
         const tadX = tadWVal - tadE;
         hD =
-          bBrain * gN * (p.tauHipp * fxD * tadE + p.amyHipp * fxD * afVal) +
-          bBrain * gNn * p.tauHipp * fxD * tadX;
+          bBrain * gN * (tauHippFxD * tadE + amyHippFxD * afVal) +
+          bBrain * gNn * tauHipp * fxD * tadX;
         cD =
-          bBrain * gN * (p.tauCtx * fxD * tadE + p.amyCtx * fxD * afVal) +
-          bBrain * gNn * p.tauCtx * fxD * tadX;
-        wD =
-          bBrain * gN * (p.tauWB * fxD * tadE + p.amyWB * fxD * afVal) +
-          bBrain * gNn * p.tauWB * fxD * tadX;
+          bBrain * gN * (tauCtxFxD * tadE + amyCtxFxD * afVal) + bBrain * gNn * tauCtx * fxD * tadX;
+        wD = bBrain * gN * (tauWBFxD * tadE + amyWBFxD * afVal) + bBrain * gNn * tauWB * fxD * tadX;
       }
 
       const hipNext = scratch.hipB[slot + 1] ?? hipAt40;
@@ -866,22 +959,22 @@ function simulatePersonLife(
   const s40 = evaluateSleepDisruption(
     slOn,
     sT,
-    p.sleepSD,
-    p.sleepAge,
+    sleepSD,
+    sleepAge,
     ADULT_ANCHOR_AGE,
     ms40,
-    p.sleepCV,
+    sleepCV,
     fxC,
     1,
-    p.sleepAD,
+    sleepAD,
     fxD,
     tadW40,
     false,
     0,
   );
-  const mem40Base = mem0 - p.wmhMem * fxC * lbp40 - p.sleepMem * fxS * s40;
-  const spd40Base = spd0 - p.wmhSpd * fxC * lbp40 - p.sleepSpd * fxS * s40;
-  const exe40Base = exe0 - p.wmhExe * fxC * lbp40 - p.sleepExe * fxS * s40;
+  const mem40Base = mem0 - wmhMemFxC * lbp40 - sleepMemFxS * s40;
+  const spd40Base = spd0 - wmhSpdFxC * lbp40 - sleepSpdFxS * s40;
+  const exe40Base = exe0 - wmhExeFxC * lbp40 - sleepExeFxS * s40;
   const g0 = (mem40Base + spd40Base + exe40Base) / 3;
   outcomes.g0 = g0;
 
@@ -906,174 +999,190 @@ function simulatePersonLife(
       const aMemY = (scratch.yMem[slot] ?? 0) - yMemTot;
       const aSpdY = (scratch.ySpd[slot] ?? 0) - ySpdTot;
       const aExeY = (scratch.yExe[slot] ?? 0) - yExeTot;
-      const aMotY = (scratch.yMot[slot] ?? 0) - yMotTot;
       const eMemY = (scratch.yEMem[slot] ?? 0) - yEMemTot;
       const eSpdY = (scratch.yESpd[slot] ?? 0) - yESpdTot;
       const eExeY = (scratch.yEExe[slot] ?? 0) - yEExeTot;
-      const eMotY = (scratch.yEMot[slot] ?? 0) - yEMotTot;
 
       const hipY = scratch.hipB[slot] ?? hipAt40;
-      const ctxY = scratch.ctxB[slot] ?? ctx40;
-      const wbaY = (scratch.bpfB[slot] ?? bpf40) * etiv;
       const wBgY = evaluateBackgroundWmh(wmh50, gW, a);
       const lbpY = wBgY > 1 ? Math.log2(wBgY) : 0;
 
       const clY = scratch.pre40Cl[slot] ?? clb;
       const afY = scratch.pre40Af[slot] ?? 0;
-      const tauY = scratch.pre40Tau[slot] ?? tb;
-      const ptauY = scratch.pre40Ptau[slot] ?? ptau0;
       const tadWY = scratch.pre40TadW[slot] ?? 0;
       const dPre = scratch.pre40D[slot] ?? 0;
       const gCY = scratch.pre40Gc[slot] ?? 0;
-      const cTY = adActive ? evaluateTauTollSaturation(dPre, p.cogCap, k.cTY3) : 0;
+      const cTY = adActive ? evaluateTauTollSaturation(dPre, cogCap, cTY3) : 0;
 
       const sY = evaluateSleepDisruption(
         slOn,
         sT,
-        p.sleepSD,
-        p.sleepAge,
+        sleepSD,
+        sleepAge,
         a,
         ms,
-        p.sleepCV,
+        sleepCV,
         fxC,
         1,
-        p.sleepAD,
+        sleepAD,
         fxD,
         tadWY,
         false,
         0,
       );
-      const eY = evaluateEngagementBase(
-        enOn,
-        eT,
-        a,
-        p.engAge,
-        p.engRetire,
-        youngDem,
-        p.engDem,
-        ms,
-        p.engCVill,
-        fxC,
-        1,
-      );
 
-      const adMY = bCog * (p.tauMem * fxD * cTY + p.amyMem * fxD * afY * gCY);
-      const adSY = bCog * (p.tauSpd * fxD * cTY + p.amySpd * fxD * afY * gCY);
-      const adEY = bCog * (p.tauExe * fxD * cTY + p.amyExe * fxD * afY * gCY);
-      const adOY = bCog * (p.tauMot * fxD * cTY);
+      const adMY = bCog * (tauMemFxD * cTY + amyMemFxD * afY * gCY);
+      const adSY = bCog * (tauSpdFxD * cTY + amySpdFxD * afY * gCY);
+      const adEY = bCog * (tauExeFxD * cTY + amyExeFxD * afY * gCY);
 
       const memRawY =
         mem0 -
         aMemY -
-        p.wmhMem * fxC * lbpY +
+        wmhMemFxC * lbpY +
         eMemY -
         adMY -
-        p.sleepMem * fxS * sY +
-        p.hipMem * (hipY - hipAt40);
-      const spdRawY = spd0 - aSpdY - p.wmhSpd * fxC * lbpY + eSpdY - adSY - p.sleepSpd * fxS * sY;
-      const exeRawY = exe0 - aExeY - p.wmhExe * fxC * lbpY + eExeY - adEY - p.sleepExe * fxS * sY;
-      const motRawY =
-        mot0 -
-        aMotY -
-        p.wmhMot * fxC * lbpY +
-        eMotY +
-        p.engMot * fxE * eY -
-        adOY -
-        p.sleepMot * fxS * sY;
-      const semRawY = sem0 + semAgeRate * (a - ADULT_ANCHOR_AGE);
+        sleepMemFxS * sY +
+        hipMem * (hipY - hipAt40);
+      const spdRawY = spd0 - aSpdY - wmhSpdFxC * lbpY + eSpdY - adSY - sleepSpdFxS * sY;
+      const exeRawY = exe0 - aExeY - wmhExeFxC * lbpY + eExeY - adEY - sleepExeFxS * sY;
 
       const gY = (memRawY + spdRawY + exeRawY) / 3;
-      if (!youngDem && gY <= p.demThresh && g0 - gY >= p.demDecline) {
+      if (!youngDem && gY <= demThresh && g0 - gY >= demDecline) {
         youngDem = true;
         if (!Number.isFinite(outcomes.dementiaOnsetAge)) outcomes.dementiaOnsetAge = a;
       }
-      const mmseY = computeMmse(gY, p.mmseMid);
       const cdrY = computeCdrSbScalar(
         gY,
         g0,
         youngDem,
-        k.cdrW,
-        k.cdrS,
-        k.cdrL,
-        k.cdrLin,
-        p.demThresh,
-        p.demDecline,
+        cdrW,
+        cdrS,
+        cdrL,
+        cdrLin,
+        demThresh,
+        demDecline,
       );
       if (!youngMciRecorded && !youngDem && cdrY > 0) {
         youngMciRecorded = true;
         outcomes.mciOnsetAge = a;
       }
 
-      const memOutY = applyBehavioralFloor(mem0, memRawY, p.cogFloor);
-      const spdOutY = applyBehavioralFloor(spd0, spdRawY, p.cogFloor);
-      const exeOutY = applyBehavioralFloor(exe0, exeRawY, p.cogFloor);
-      const motOutY = applyBehavioralFloor(mot0, motRawY, p.cogFloor);
-      const semOutY = applyBehavioralFloor(sem0, semRawY, p.cogFloor);
-
-      if (recordAllSlots) {
-        scratch.slotValid[slot] = 1;
-        scratch.slotMemRaw[slot] = memRawY;
-        scratch.slotSpdRaw[slot] = spdRawY;
-        scratch.slotExeRaw[slot] = exeRawY;
-        scratch.slotMotRaw[slot] = motRawY;
-        scratch.slotSemRaw[slot] = semRawY;
-        scratch.slotCl[slot] = clY;
-        scratch.slotPtau[slot] = ptauY;
-        scratch.slotTau[slot] = tauY;
-        scratch.slotHip[slot] = hipY;
-        scratch.slotWba[slot] = wbaY;
-        scratch.slotCtx[slot] = ctxY;
-        scratch.slotWmh[slot] = wBgY;
-        scratch.slotDem[slot] = youngDem ? 1 : 0;
-        scratch.slotMs[slot] = ms ? 1 : 0;
-        scratch.slotLate[slot] = 0;
-        scratch.slotMmse[slot] = mmseY;
-        scratch.slotCdr[slot] = cdrY;
-        scratch.slotG[slot] = gY;
-        scratch.slotMemOut[slot] = memOutY;
-        scratch.slotSpdOut[slot] = spdOutY;
-        scratch.slotExeOut[slot] = exeOutY;
-        scratch.slotMotOut[slot] = motOutY;
-        scratch.slotSemOut[slot] = semOutY;
-        if (hookRuntime !== null) {
-          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
-            const chId = hookRuntime.extraChannelIds[chIdx];
-            if (!chId) continue;
-            const buf = scratch.slotExtraChannels[chId];
-            if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+      const captureYoungSlot = recordAllSlots && a >= minSlotAge;
+      const captureYoungSnap = snapshot !== null && a === studyYearAge;
+      if (captureYoungSlot || captureYoungSnap) {
+        const memOutY = applyBehavioralFloor(mem0, memRawY, cogFloor);
+        if (lightweightCheckSlots && captureYoungSlot && !captureYoungSnap) {
+          scratch.slotValid[slot] = 1;
+          scratch.slotCl[slot] = clY;
+          scratch.slotHip[slot] = hipY;
+          scratch.slotDem[slot] = youngDem ? 1 : 0;
+          scratch.slotCdr[slot] = cdrY;
+          scratch.slotG[slot] = gY;
+          scratch.slotMemOut[slot] = memOutY;
+          if (hookRuntime !== null) {
+            for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+              const chId = hookRuntime.extraChannelIds[chIdx];
+              if (!chId) continue;
+              const buf = scratch.slotExtraChannels[chId];
+              if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+            }
           }
-        }
-      }
+        } else {
+          const aMotY = (scratch.yMot[slot] ?? 0) - yMotTot;
+          const eMotY = (scratch.yEMot[slot] ?? 0) - yEMotTot;
+          const ctxY = scratch.ctxB[slot] ?? ctx40;
+          const wbaY = (scratch.bpfB[slot] ?? bpf40) * etiv;
+          const tauY = scratch.pre40Tau[slot] ?? tb;
+          const ptauY = scratch.pre40Ptau[slot] ?? ptau0;
+          const eY = evaluateEngagementBase(
+            enOn,
+            eT,
+            a,
+            engAge,
+            engRetire,
+            youngDem,
+            engDem,
+            ms,
+            engCVill,
+            fxC,
+            1,
+          );
+          const adOY = bCog * (tauMotFxD * cTY);
+          const motRawY =
+            mot0 - aMotY - wmhMotFxC * lbpY + eMotY + engMotFxE * eY - adOY - sleepMotFxS * sY;
+          const semRawY = sem0 + semAgeRate * (a - ADULT_ANCHOR_AGE);
+          const mmseY = computeMmse(gY, mmseMid);
+          const spdOutY = applyBehavioralFloor(spd0, spdRawY, cogFloor);
+          const exeOutY = applyBehavioralFloor(exe0, exeRawY, cogFloor);
+          const motOutY = applyBehavioralFloor(mot0, motRawY, cogFloor);
+          const semOutY = applyBehavioralFloor(sem0, semRawY, cogFloor);
 
-      if (snapshot !== null && a === studyYearAge) {
-        snapshot.aliveAtStudyYear[i] = 1;
-        snapshot.clinicalStage[i] = youngDem ? 2 : cdrY > 0 ? 1 : 0;
-        snapshot.cdrStage[i] = getCdrStageCode(cdrY);
-        snapshot.dementiaFlag[i] = youngDem ? 1 : 0;
-        snapshot.vascularRiskFlag[i] = ms ? 1 : 0;
-        snapshot.lateFlag[i] = 0;
-        snapshot.globalCog[i] = gY;
-        snapshot.amyloidCl[i] = clY;
-        snapshot.ptau217[i] = ptauY;
-        snapshot.tauSuvr[i] = tauY;
-        snapshot.hippocampusMl[i] = hipY;
-        snapshot.wholeBrainMl[i] = wbaY;
-        snapshot.cortexMm[i] = ctxY;
-        snapshot.wmhMl[i] = wBgY;
-        snapshot.tivMl[i] = etiv;
-        snapshot.episodic[i] = memOutY;
-        snapshot.semantic[i] = semOutY;
-        snapshot.speed[i] = spdOutY;
-        snapshot.executive[i] = exeOutY;
-        snapshot.motivation[i] = motOutY;
-        snapshot.mmse[i] = mmseY;
-        snapshot.cdrSb[i] = cdrY;
-        if (hookRuntime !== null) {
-          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
-            const chId = hookRuntime.extraChannelIds[chIdx];
-            if (!chId) continue;
-            const snapBuf = snapshot.extraChannels[chId];
-            if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+          if (captureYoungSlot) {
+            scratch.slotValid[slot] = 1;
+            scratch.slotMemRaw[slot] = memRawY;
+            scratch.slotSpdRaw[slot] = spdRawY;
+            scratch.slotExeRaw[slot] = exeRawY;
+            scratch.slotMotRaw[slot] = motRawY;
+            scratch.slotSemRaw[slot] = semRawY;
+            scratch.slotCl[slot] = clY;
+            scratch.slotPtau[slot] = ptauY;
+            scratch.slotTau[slot] = tauY;
+            scratch.slotHip[slot] = hipY;
+            scratch.slotWba[slot] = wbaY;
+            scratch.slotCtx[slot] = ctxY;
+            scratch.slotWmh[slot] = wBgY;
+            scratch.slotDem[slot] = youngDem ? 1 : 0;
+            scratch.slotMs[slot] = ms ? 1 : 0;
+            scratch.slotLate[slot] = 0;
+            scratch.slotMmse[slot] = mmseY;
+            scratch.slotCdr[slot] = cdrY;
+            scratch.slotG[slot] = gY;
+            scratch.slotMemOut[slot] = memOutY;
+            scratch.slotSpdOut[slot] = spdOutY;
+            scratch.slotExeOut[slot] = exeOutY;
+            scratch.slotMotOut[slot] = motOutY;
+            scratch.slotSemOut[slot] = semOutY;
+            if (hookRuntime !== null) {
+              for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+                const chId = hookRuntime.extraChannelIds[chIdx];
+                if (!chId) continue;
+                const buf = scratch.slotExtraChannels[chId];
+                if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+              }
+            }
+          }
+
+          if (captureYoungSnap && snapshot !== null) {
+            snapshot.aliveAtStudyYear[i] = 1;
+            snapshot.clinicalStage[i] = youngDem ? 2 : cdrY > 0 ? 1 : 0;
+            snapshot.cdrStage[i] = getCdrStageCode(cdrY);
+            snapshot.dementiaFlag[i] = youngDem ? 1 : 0;
+            snapshot.vascularRiskFlag[i] = ms ? 1 : 0;
+            snapshot.lateFlag[i] = 0;
+            snapshot.globalCog[i] = gY;
+            snapshot.amyloidCl[i] = clY;
+            snapshot.ptau217[i] = ptauY;
+            snapshot.tauSuvr[i] = tauY;
+            snapshot.hippocampusMl[i] = hipY;
+            snapshot.wholeBrainMl[i] = wbaY;
+            snapshot.cortexMm[i] = ctxY;
+            snapshot.wmhMl[i] = wBgY;
+            snapshot.tivMl[i] = etiv;
+            snapshot.episodic[i] = memOutY;
+            snapshot.semantic[i] = semOutY;
+            snapshot.speed[i] = spdOutY;
+            snapshot.executive[i] = exeOutY;
+            snapshot.motivation[i] = motOutY;
+            snapshot.mmse[i] = mmseY;
+            snapshot.cdrSb[i] = cdrY;
+            if (hookRuntime !== null) {
+              for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+                const chId = hookRuntime.extraChannelIds[chIdx];
+                if (!chId) continue;
+                const snapBuf = snapshot.extraChannels[chId];
+                if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+              }
+            }
           }
         }
       }
@@ -1130,6 +1239,13 @@ function simulatePersonLife(
   let cumHookSem = 0;
 
   const loopEnd = recordAllSlots ? Math.min(AGE_MAX + 1, maxAgeStop + 1) : AGE_MAX;
+  const maxSemOutputAge = lightweightCheckSlots
+    ? -1
+    : recordAllSlots
+      ? loopEnd
+      : snapshot !== null && studyYearAge >= ADULT_ANCHOR_AGE
+        ? studyYearAge
+        : -1;
 
   for (let a = ADULT_ANCHOR_AGE; a <= loopEnd; a++) {
     const on = hasIv && a >= ivA0;
@@ -1142,7 +1258,9 @@ function simulatePersonLife(
 
     // 1. AD Cascade
     const captureSnap = !diedAdult && snapshot !== null && a === studyYearAge;
-    const needOutputs = recordAllSlots || captureSnap;
+    const captureSlot = recordAllSlots && a >= minSlotAge;
+    const needOutputs = captureSlot || captureSnap;
+    const needFullOutputs = needOutputs && !lightweightCheckSlots;
     const tPart = evaluatePartTau(ag, part, aAG);
     let cl = clb;
     let af = 0;
@@ -1156,10 +1274,10 @@ function simulatePersonLife(
     let gNn = 0;
     let gCn = 0;
     let cT = 0;
-    let ptau = needOutputs ? ptau0 * Math.exp(aAG > 60 ? pAgeRate * (aAG - 60) : 0) : 0;
+    let ptau = needFullOutputs ? ptau0 * Math.exp(aAG > 60 ? pAgeRate * (aAG - 60) : 0) : 0;
 
     if (adActive) {
-      const clC = evaluateRichardsAmyloidCl(clb, clmax, p.amyK, k.aNuE, k.aNuI, aMid, aAD);
+      const clC = evaluateRichardsAmyloidCl(clb, clmax, amyK, aNuE, aNuI, aMid, aAD);
       cl = ivAM && onL ? clb + ivS * (clC - clb) : clC;
       af = evaluateAmyloidLoad(cl);
 
@@ -1228,21 +1346,9 @@ function simulatePersonLife(
       tadX = (wC * rCx + wA * rAx) * tadC;
       tadW = tadE + tadX;
 
-      cT = dCum > 0 ? evaluateTauTollSaturation(dCum, p.cogCap, k.cTY3) : 0;
-      if (needOutputs) {
-        ptau = evaluatePTau217(
-          ptau0,
-          pAgeRate,
-          aAG,
-          cl,
-          af,
-          k.pAK,
-          k.pAKn,
-          k.lnPA,
-          k.lnPT,
-          tad,
-          tmax,
-        );
+      cT = dCum > 0 ? evaluateTauTollSaturation(dCum, cogCap, cTY3) : 0;
+      if (needFullOutputs) {
+        ptau = evaluatePTau217(ptau0, pAgeRate, aAG, cl, af, pAK, pAKn, lnPA, lnPT, tad, tmax);
       }
     } else {
       if (!diedAdult && !Number.isFinite(tauOnset) && tau >= T_POS_SUVR) {
@@ -1264,35 +1370,24 @@ function simulatePersonLife(
     // 3. Cardiovascular & WMH
     const ms = metsActive && Number.isFinite(msOn) && a >= msOn;
     const wBg = evaluateBackgroundWmh(wmh50, gW, aAG);
-    const wLes = evaluateWmhLesion(
-      metsActive,
-      wOn,
-      a,
-      wGrow,
-      wTop,
-      wRat,
-      p.wmhSeed,
-      ivCV,
-      ivA0,
-      ivS,
-    );
+    const wLes = evaluateWmhLesion(metsActive, wOn, a, wGrow, wTop, wRat, wmhSeed, ivCV, ivA0, ivS);
     let wmh = wBg + wLes;
-    let lwp = wmh > 1 ? Math.log2(wmh) : 0;
     const lbp = wBg > 1 ? Math.log2(wBg) : 0;
+    let lwp = wLes === 0 ? lbp : wmh > 1 ? Math.log2(wmh) : 0;
     let lsp = lwp - lbp;
 
     // 4. Sleep
     const sleepVal = evaluateSleepDisruption(
       slOn,
       sT,
-      p.sleepSD,
-      p.sleepAge,
+      sleepSD,
+      sleepAge,
       a,
       ms,
-      p.sleepCV,
+      sleepCV,
       fxC,
       cvL,
-      p.sleepAD,
+      sleepAD,
       fxD,
       tadW,
       ivSL && onL,
@@ -1304,12 +1399,12 @@ function simulatePersonLife(
       enOn,
       eT,
       a,
-      p.engAge,
-      p.engRetire,
+      engAge,
+      engRetire,
       dem,
-      p.engDem,
+      engDem,
       ms,
-      p.engCVill,
+      engCVill,
       fxC,
       cvL,
     );
@@ -1317,7 +1412,7 @@ function simulatePersonLife(
     const engRate = e0Val + (enOn && ivEN && on ? ivX : 0);
 
     // 6. Falling resilience multiplier
-    const vm = evaluateFallingResilienceMultiplier(a, p.resil, p.resFallAge, p.resFallDbl);
+    const vm = resFallMult[a] ?? 1;
     const bC = bCog * vm;
 
     let yearHookHippPct = 0;
@@ -1397,45 +1492,38 @@ function simulatePersonLife(
     }
 
     // 7. Domain cognition & motivation (unfloored)
-    const adM = bC * (p.tauMem * fxD * cT + p.amyMem * fxD * af * gC);
-    const adS = bC * (p.tauSpd * fxD * cT + p.amySpd * fxD * af * gC);
-    const adE = bC * (p.tauExe * fxD * cT + p.amyExe * fxD * af * gC);
-    const adO = bC * (p.tauMot * fxD * cT);
+    const adM = bC * (tauMemFxD * cT + amyMemFxD * af * gC);
+    const adS = bC * (tauSpdFxD * cT + amySpdFxD * af * gC);
+    const adE = bC * (tauExeFxD * cT + amyExeFxD * af * gC);
 
-    const ltM = bC * p.lateMem * fxL * lf;
-    const ltS = bC * p.lateSpd * fxL * lf;
-    const ltE = bC * p.lateExe * fxL * lf;
+    const ltM = bC * lateMem * fxL * lf;
+    const ltS = bC * lateSpd * fxL * lf;
+    const ltE = bC * lateExe * fxL * lf;
 
     const stScale = sf > 0 ? bC * sSev * sf : 0;
-    const stM = stScale * p.strokeMem;
-    const stS = stScale * p.strokeSpd;
-    const stE = stScale * p.strokeExe;
-    const stO = stScale * p.strokeMot;
+    const stM = stScale * strokeMem;
+    const stS = stScale * strokeSpd;
+    const stE = stScale * strokeExe;
 
     const lbScale = lbf > 0 ? bC * lbf : 0;
-    const lbM = lbScale * p.lewyMem;
-    const lbS = lbScale * p.lewySpd;
-    const lbE = lbScale * p.lewyExe;
-    const lbO = lbScale * p.lewyMot;
+    const lbM = lbScale * lewyMem;
+    const lbS = lbScale * lewySpd;
+    const lbE = lbScale * lewyExe;
 
     const ftScale = ftf > 0 ? bC * ftf : 0;
-    const ftM = ftScale * p.ftldMem;
-    const ftS = ftScale * p.ftldSpd;
-    const ftE = ftScale * p.ftldExe;
-    const ftO = ftScale * p.ftldMot;
-    const ftSem = ftScale * p.ftldSem;
+    const ftM = ftScale * ftldMem;
+    const ftS = ftScale * ftldSpd;
+    const ftE = ftScale * ftldExe;
 
-    const cvM = p.wmhMem * fxC * lsp * vm;
-    const wkM = p.wmhMem * fxC * lbp * vm;
-    const cvS = p.wmhSpd * fxC * lsp * vm;
-    const wkS = p.wmhSpd * fxC * lbp * vm;
-    const cvE = p.wmhExe * fxC * lsp * vm;
-    const wkE = p.wmhExe * fxC * lbp * vm;
-    const cvO = p.wmhMot * fxC * lsp * vm;
-    const wkO = p.wmhMot * fxC * lbp * vm;
+    const cvM = wmhMemFxC * lsp * vm;
+    const wkM = wmhMemFxC * lbp * vm;
+    const cvS = wmhSpdFxC * lsp * vm;
+    const wkS = wmhSpdFxC * lbp * vm;
+    const cvE = wmhExeFxC * lsp * vm;
+    const wkE = wmhExeFxC * lbp * vm;
 
-    const tq = p.term && tR > 0 && Number.isFinite(tmOn) && a > tmOn ? tR * (a - tmOn) : 0;
-    const brainMem = p.hipMem * (hip - hipAt40);
+    const tq = termOn && tR > 0 && Number.isFinite(tmOn) && a > tmOn ? tR * (a - tmOn) : 0;
+    const brainMem = hipMem * (hip - hipAt40);
 
     const memRaw =
       mem0 -
@@ -1450,7 +1538,7 @@ function simulatePersonLife(
       lbM -
       ftM -
       cvM -
-      p.sleepMem * fxS * sleepVal +
+      sleepMemFxS * sleepVal +
       brainMem -
       tq +
       cumHookMem;
@@ -1467,7 +1555,7 @@ function simulatePersonLife(
       lbS -
       ftS -
       cvS -
-      p.sleepSpd * fxS * sleepVal -
+      sleepSpdFxS * sleepVal -
       tq +
       cumHookSpd;
     const exeRaw =
@@ -1483,33 +1571,9 @@ function simulatePersonLife(
       lbE -
       ftE -
       cvE -
-      p.sleepExe * fxS * sleepVal -
+      sleepExeFxS * sleepVal -
       tq +
       cumHookExe;
-    const motRaw =
-      mot0 -
-      aMot -
-      wkO +
-      eMot +
-      p.engMot * fxE * engDisplay -
-      adO -
-      stO -
-      lbO -
-      ftO -
-      cvO -
-      p.sleepMot * fxS * sleepVal +
-      cumHookMot;
-    const cSem =
-      adActive && needOutputs && dSem > 0 ? evaluateTauTollSaturation(dSem, p.cogCap, k.cTY3) : 0;
-    const semRaw = needOutputs
-      ? sem0 +
-        semAgeRate * (aAG - ADULT_ANCHOR_AGE) +
-        oSm -
-        bC * p.tauSem * fxD * cSem -
-        ftSem -
-        tq +
-        cumHookSem
-      : 0;
 
     // 8. Clinical staging (uses unfloored domain scores)
     const g = (memRaw + spdRaw + exeRaw) / 3;
@@ -1518,26 +1582,16 @@ function simulatePersonLife(
     }
     const curG0 = outcomes.g0;
 
-    if (!dem && g <= p.demThresh && curG0 - g >= p.demDecline) {
+    if (!dem && g <= demThresh && curG0 - g >= demDecline) {
       dem = true;
       if (!diedAdult && !Number.isFinite(outcomes.dementiaOnsetAge)) {
         outcomes.dementiaOnsetAge = a;
       }
     }
 
-    const needCdr = needOutputs || dem || !mciRecorded || p.semCdr <= 2.5;
+    const needCdr = needOutputs || dem || !mciRecorded || (!lightweightCheckSlots && semCdr <= 2.5);
     const cdrSb = needCdr
-      ? computeCdrSbScalar(
-          g,
-          curG0,
-          dem,
-          k.cdrW,
-          k.cdrS,
-          k.cdrL,
-          k.cdrLin,
-          p.demThresh,
-          p.demDecline,
-        )
+      ? computeCdrSbScalar(g, curG0, dem, cdrW, cdrS, cdrL, cdrLin, demThresh, demDecline)
       : 0;
     if (!diedAdult && !mciRecorded && !dem && cdrSb > 0) {
       mciRecorded = true;
@@ -1546,42 +1600,16 @@ function simulatePersonLife(
 
     // 9. Behavioral floor & outputs (only computed when capturing snapshot or replay slots)
     if (needOutputs) {
-      const mmse = computeMmse(g, p.mmseMid);
-      const clinStage = dem ? 2 : cdrSb > 0 ? 1 : 0;
-      const cdrCode = getCdrStageCode(cdrSb);
-      const memOut = applyBehavioralFloor(mem0, memRaw, p.cogFloor);
-      const spdOut = applyBehavioralFloor(spd0, spdRaw, p.cogFloor);
-      const exeOut = applyBehavioralFloor(exe0, exeRaw, p.cogFloor);
-      const motOut = applyBehavioralFloor(mot0, motRaw, p.cogFloor);
-      const semOut = applyBehavioralFloor(sem0, semRaw, p.cogFloor);
-      const wba = bpf * etiv;
-
-      if (recordAllSlots) {
+      const memOut = applyBehavioralFloor(mem0, memRaw, cogFloor);
+      if (lightweightCheckSlots && captureSlot && !captureSnap) {
         const slot = a - AGE_MIN;
         scratch.slotValid[slot] = 1;
-        scratch.slotMemRaw[slot] = memRaw;
-        scratch.slotSpdRaw[slot] = spdRaw;
-        scratch.slotExeRaw[slot] = exeRaw;
-        scratch.slotMotRaw[slot] = motRaw;
-        scratch.slotSemRaw[slot] = semRaw;
         scratch.slotCl[slot] = cl;
-        scratch.slotPtau[slot] = ptau;
-        scratch.slotTau[slot] = tau;
         scratch.slotHip[slot] = hip;
-        scratch.slotWba[slot] = wba;
-        scratch.slotCtx[slot] = ctx;
-        scratch.slotWmh[slot] = wmh;
         scratch.slotDem[slot] = dem ? 1 : 0;
-        scratch.slotMs[slot] = ms ? 1 : 0;
-        scratch.slotLate[slot] = lateFlagVal;
-        scratch.slotMmse[slot] = mmse;
         scratch.slotCdr[slot] = cdrSb;
         scratch.slotG[slot] = g;
         scratch.slotMemOut[slot] = memOut;
-        scratch.slotSpdOut[slot] = spdOut;
-        scratch.slotExeOut[slot] = exeOut;
-        scratch.slotMotOut[slot] = motOut;
-        scratch.slotSemOut[slot] = semOut;
         if (hookRuntime !== null) {
           for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
             const chId = hookRuntime.extraChannelIds[chIdx];
@@ -1590,40 +1618,115 @@ function simulatePersonLife(
             if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
           }
         }
-      }
+      } else {
+        const adO = bC * (tauMotFxD * cT);
+        const stO = stScale * strokeMot;
+        const lbO = lbScale * lewyMot;
+        const ftO = ftScale * ftldMot;
+        const ftSem = ftScale * ftldSem;
+        const cvO = wmhMotFxC * lsp * vm;
+        const wkO = wmhMotFxC * lbp * vm;
+        const motRaw =
+          mot0 -
+          aMot -
+          wkO +
+          eMot +
+          engMotFxE * engDisplay -
+          adO -
+          stO -
+          lbO -
+          ftO -
+          cvO -
+          sleepMotFxS * sleepVal +
+          cumHookMot;
+        const cSem = adActive && dSem > 0 ? evaluateTauTollSaturation(dSem, cogCap, cTY3) : 0;
+        const semRaw =
+          sem0 +
+          semAgeRate * (aAG - ADULT_ANCHOR_AGE) +
+          oSm -
+          bC * tauSem * fxD * cSem -
+          ftSem -
+          tq +
+          cumHookSem;
 
-      if (captureSnap && snapshot !== null) {
-        snapshot.aliveAtStudyYear[i] = 1;
-        snapshot.clinicalStage[i] = clinStage;
-        snapshot.cdrStage[i] = cdrCode;
-        snapshot.dementiaFlag[i] = dem ? 1 : 0;
-        snapshot.vascularRiskFlag[i] = ms ? 1 : 0;
-        snapshot.lateFlag[i] = lateFlagVal;
-        snapshot.strokeFlag[i] = strokeFlagVal;
-        snapshot.lewyFlag[i] = lewyFlagVal;
-        snapshot.earlyNonAdFlag[i] = ftldFlagVal;
-        snapshot.globalCog[i] = g;
-        snapshot.amyloidCl[i] = cl;
-        snapshot.ptau217[i] = ptau;
-        snapshot.tauSuvr[i] = tau;
-        snapshot.hippocampusMl[i] = hip;
-        snapshot.wholeBrainMl[i] = wba;
-        snapshot.cortexMm[i] = ctx;
-        snapshot.wmhMl[i] = wmh;
-        snapshot.tivMl[i] = etiv;
-        snapshot.episodic[i] = memOut;
-        snapshot.semantic[i] = semOut;
-        snapshot.speed[i] = spdOut;
-        snapshot.executive[i] = exeOut;
-        snapshot.motivation[i] = motOut;
-        snapshot.mmse[i] = mmse;
-        snapshot.cdrSb[i] = cdrSb;
-        if (hookRuntime !== null) {
-          for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
-            const chId = hookRuntime.extraChannelIds[chIdx];
-            if (!chId) continue;
-            const snapBuf = snapshot.extraChannels[chId];
-            if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+        const mmse = computeMmse(g, mmseMid);
+        const clinStage = dem ? 2 : cdrSb > 0 ? 1 : 0;
+        const cdrCode = getCdrStageCode(cdrSb);
+        const spdOut = applyBehavioralFloor(spd0, spdRaw, cogFloor);
+        const exeOut = applyBehavioralFloor(exe0, exeRaw, cogFloor);
+        const motOut = applyBehavioralFloor(mot0, motRaw, cogFloor);
+        const semOut = applyBehavioralFloor(sem0, semRaw, cogFloor);
+        const wba = bpf * etiv;
+
+        if (captureSlot) {
+          const slot = a - AGE_MIN;
+          scratch.slotValid[slot] = 1;
+          scratch.slotMemRaw[slot] = memRaw;
+          scratch.slotSpdRaw[slot] = spdRaw;
+          scratch.slotExeRaw[slot] = exeRaw;
+          scratch.slotMotRaw[slot] = motRaw;
+          scratch.slotSemRaw[slot] = semRaw;
+          scratch.slotCl[slot] = cl;
+          scratch.slotPtau[slot] = ptau;
+          scratch.slotTau[slot] = tau;
+          scratch.slotHip[slot] = hip;
+          scratch.slotWba[slot] = wba;
+          scratch.slotCtx[slot] = ctx;
+          scratch.slotWmh[slot] = wmh;
+          scratch.slotDem[slot] = dem ? 1 : 0;
+          scratch.slotMs[slot] = ms ? 1 : 0;
+          scratch.slotLate[slot] = lateFlagVal;
+          scratch.slotMmse[slot] = mmse;
+          scratch.slotCdr[slot] = cdrSb;
+          scratch.slotG[slot] = g;
+          scratch.slotMemOut[slot] = memOut;
+          scratch.slotSpdOut[slot] = spdOut;
+          scratch.slotExeOut[slot] = exeOut;
+          scratch.slotMotOut[slot] = motOut;
+          scratch.slotSemOut[slot] = semOut;
+          if (hookRuntime !== null) {
+            for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+              const chId = hookRuntime.extraChannelIds[chIdx];
+              if (!chId) continue;
+              const buf = scratch.slotExtraChannels[chId];
+              if (buf) buf[slot] = scratch.currentExtraValues[chId] ?? Number.NaN;
+            }
+          }
+        }
+
+        if (captureSnap && snapshot !== null) {
+          snapshot.aliveAtStudyYear[i] = 1;
+          snapshot.clinicalStage[i] = clinStage;
+          snapshot.cdrStage[i] = cdrCode;
+          snapshot.dementiaFlag[i] = dem ? 1 : 0;
+          snapshot.vascularRiskFlag[i] = ms ? 1 : 0;
+          snapshot.lateFlag[i] = lateFlagVal;
+          snapshot.strokeFlag[i] = strokeFlagVal;
+          snapshot.lewyFlag[i] = lewyFlagVal;
+          snapshot.earlyNonAdFlag[i] = ftldFlagVal;
+          snapshot.globalCog[i] = g;
+          snapshot.amyloidCl[i] = cl;
+          snapshot.ptau217[i] = ptau;
+          snapshot.tauSuvr[i] = tau;
+          snapshot.hippocampusMl[i] = hip;
+          snapshot.wholeBrainMl[i] = wba;
+          snapshot.cortexMm[i] = ctx;
+          snapshot.wmhMl[i] = wmh;
+          snapshot.tivMl[i] = etiv;
+          snapshot.episodic[i] = memOut;
+          snapshot.semantic[i] = semOut;
+          snapshot.speed[i] = spdOut;
+          snapshot.executive[i] = exeOut;
+          snapshot.motivation[i] = motOut;
+          snapshot.mmse[i] = mmse;
+          snapshot.cdrSb[i] = cdrSb;
+          if (hookRuntime !== null) {
+            for (let chIdx = 0; chIdx < hookRuntime.extraChannelIds.length; chIdx++) {
+              const chId = hookRuntime.extraChannelIds[chIdx];
+              if (!chId) continue;
+              const snapBuf = snapshot.extraChannels[chId];
+              if (snapBuf) snapBuf[i] = scratch.currentExtraValues[chId] ?? Number.NaN;
+            }
           }
         }
       }
@@ -1655,15 +1758,15 @@ function simulatePersonLife(
       tmOn = mortStep.terminalOnsetAge;
       ht = mortStep.nextTerminalCumulativeHazard;
       let extraMortMult = yearHookMortMult;
-      if (strokeFlagVal === 1 && p.strokeMortHR > 1) {
-        const strokeHrEff = ivCV && sOn >= ivA0 ? 1 + (p.strokeMortHR - 1) * ivS : p.strokeMortHR;
+      if (strokeFlagVal === 1 && strokeMortHR > 1) {
+        const strokeHrEff = ivCV && sOn >= ivA0 ? 1 + (strokeMortHR - 1) * ivS : strokeMortHR;
         extraMortMult *= strokeHrEff;
       }
-      if (lbf >= 0.25 && p.lewyMortHR > 1) {
-        extraMortMult *= p.lewyMortHR;
+      if (lbf >= 0.25 && lewyMortHR > 1) {
+        extraMortMult *= lewyMortHR;
       }
-      if (ftldFlagVal === 1 && p.ftldMortHR > 1) {
-        extraMortMult *= p.ftldMortHR;
+      if (ftldFlagVal === 1 && ftldMortHR > 1) {
+        extraMortMult *= ftldMortHR;
       }
       if (extraMortMult !== 1) {
         mortStep.hazard *= extraMortMult;
@@ -1693,16 +1796,16 @@ function simulatePersonLife(
     // 11. Advance annual accumulators to `a + 1`
     if (adActive) {
       dCum += tadE * gC + tadX * gCn;
-      if (cdrSb >= p.semCdr) dSem += tadW;
+      if (!lightweightCheckSlots && cdrSb >= semCdr) dSem += tadW;
     }
 
-    const fC = Math.exp(-k.bEngCog * engRate);
-    const fB = Math.exp(-k.bEngBrain * engRate);
+    const fC = Math.exp(-bEngCog * engRate);
+    const fB = Math.exp(-bEngBrain * engRate);
     const pc = 1 - fC;
 
-    const dMem = (rMem * (cogRate[a] ?? 0) + (a >= p.linAge ? lMem : 0)) * agF;
-    const dSpd = (rSpd * (cogRate[a] ?? 0) + (a >= p.spdLinAge ? lSpd : 0)) * agF;
-    const dExe = (rExe * (cogRate[a] ?? 0) + (a >= p.linAge ? lExe : 0)) * agF;
+    const dMem = (rMem * (cogRate[a] ?? 0) + (a >= linAge ? lMem : 0)) * agF;
+    const dSpd = (rSpd * (cogRate[a] ?? 0) + (a >= spdLinAge ? lSpd : 0)) * agF;
+    const dExe = (rExe * (cogRate[a] ?? 0) + (a >= linAge ? lExe : 0)) * agF;
     const dMot = rMot * (accelRate[a] ?? 0) * agF;
 
     aMem += dMem;
@@ -1714,13 +1817,15 @@ function simulatePersonLife(
     eExe += dExe * pc;
     eMot += dMot * pc;
 
-    if (hasDrift && a >= p.driftAge) {
-      const grw = evaluateDriftGrowthFactor(a, p.driftDbl, p.driftTop);
+    if (hasDrift && a >= driftAge) {
+      const grw = driftGrowth[a] ?? 1;
       const scale = (agF === 1 ? 1 : Math.sqrt(agF)) * grw;
       if (mDrMem > 0) oM += mDrMem * scale * normal01FromBase(driftBase, 100 + a);
       if (mDrSpd > 0) oS += mDrSpd * scale * normal01FromBase(driftBase, 300 + a);
       if (mDrExe > 0) oE += mDrExe * scale * normal01FromBase(driftBase, 500 + a);
-      if (mDrSem > 0) oSm += mDrSem * scale * normal01FromBase(driftBase, 700 + a);
+      if (mDrSem > 0 && a < maxSemOutputAge) {
+        oSm += mDrSem * scale * normal01FromBase(driftBase, 700 + a);
+      }
       if (mDrG > 0) oG += mDrG * scale * normal01FromBase(driftBase, 900 + a);
     }
 
@@ -1730,7 +1835,7 @@ function simulatePersonLife(
     const cSt = stAcute * STROKE_ACUTE_CTX_PCT;
     const wSt = stAcute * STROKE_ACUTE_WB_PCT;
 
-    const cLb = lbf > 0 ? bBrain * p.lewyCtx * lbf : 0;
+    const cLb = lbf > 0 ? bBrain * lewyCtx * lbf : 0;
     const hLb = cLb * LEWY_HIPP_RATIO;
     const wLb = cLb * LEWY_WB_RATIO;
 
@@ -1741,10 +1846,9 @@ function simulatePersonLife(
     const hA = evaluateHippocampalAgingRatePct(a, knee, hPre, hipSlope, hipAcc, hipAt40, hip, agF);
     const hE = hA * (fB - 1);
     const hD =
-      bBrain * gN * (p.tauHipp * fxD * tadE + p.amyHipp * fxD * af) +
-      bBrain * gNn * p.tauHipp * fxD * tadX;
-    const hL = bBrain * p.lateHipp * fxL * lf;
-    const hM = ms ? p.metsAtrophy * fxC * cvF : 0;
+      bBrain * gN * (tauHippFxD * tadE + amyHippFxD * af) + bBrain * gNn * tauHipp * fxD * tadX;
+    const hL = bBrain * lateHipp * fxL * lf;
+    const hM = ms ? metsAtrophyFxC * cvF : 0;
     const rH = Math.min(
       50,
       Math.max(0, hA + hE + hD + hL + hM + hSt + hLb + hFt + yearHookHippPct),
@@ -1753,19 +1857,16 @@ function simulatePersonLife(
     const cA = rCtx * (accelRate[a] ?? 0) * agF;
     const cE = cA * (fB - 1);
     const cD =
-      bBrain * gN * (p.tauCtx * fxD * tadE + p.amyCtx * fxD * af) +
-      bBrain * gNn * p.tauCtx * fxD * tadX;
-    const cL = bBrain * p.lateCtx * fxL * lf;
-    const cM = ms ? p.metsCtx * fxC * cvF : 0;
+      bBrain * gN * (tauCtxFxD * tadE + amyCtxFxD * af) + bBrain * gNn * tauCtx * fxD * tadX;
+    const cL = bBrain * lateCtx * fxL * lf;
+    const cM = ms ? metsCtxFxC * cvF : 0;
     const rC = Math.min(50, Math.max(0, cA + cE + cD + cL + cM + cSt + cLb + cFt + yearHookCtxPct));
 
     const wAgePct = (wbAbs / bpf) * agF;
     const wEng = wAgePct * (fB - 1);
-    const wAd =
-      bBrain * gN * (p.tauWB * fxD * tadE + p.amyWB * fxD * af) +
-      bBrain * gNn * p.tauWB * fxD * tadX;
-    const wLate = bBrain * p.lateWB * fxL * lf;
-    const wCv = ms ? p.cvWB * fxC * cvF : 0;
+    const wAd = bBrain * gN * (tauWBFxD * tadE + amyWBFxD * af) + bBrain * gNn * tauWB * fxD * tadX;
+    const wLate = bBrain * lateWB * fxL * lf;
+    const wCv = ms ? cvWBFxC * cvF : 0;
     const rW = Math.min(
       50,
       Math.max(0, wAgePct + wEng + wAd + wLate + wCv + wSt + wLb + wFt + yearHookWbPct),
@@ -1840,7 +1941,7 @@ export function runWorld(
     ? (options?.mortality ?? config.mortality ?? DEFAULT_MORTALITY_TABLE)
     : (mortalityTableArg ?? options?.mortality ?? config.mortality ?? DEFAULT_MORTALITY_TABLE);
 
-  const p = config.p;
+  const p: WorldParams = { ...config.p };
   const registry = options?.chainRegistry;
   const k = options?.precomputed ?? prepareWorldDerivatives(p, curves, mortalityTable);
   const hookRuntime = prepareChainHookRuntime(registry, config);
@@ -1871,6 +1972,7 @@ export function runWorld(
       i,
       store,
       config,
+      p,
       k,
       scratch,
       snapshot,
@@ -1986,6 +2088,7 @@ function replaySinglePerson(
   world: WorldState,
   personId: number,
   ages: readonly number[],
+  fastP: WorldParams,
   k: WorldDerivatives,
   scratch: SimulationScratch,
   outcomes: MutableOutcomeSink,
@@ -1996,7 +2099,7 @@ function replaySinglePerson(
     throw new RangeError(`personId ${personId} out of bounds [0, ${world.count - 1}]`);
   }
 
-  const p = world.config.p;
+  const p = fastP;
   const store = world.population;
   const traj = createEmptyLifeTrajectory(
     personId,
@@ -2020,6 +2123,7 @@ function replaySinglePerson(
     personId,
     store,
     world.config,
+    p,
     k,
     scratch,
     null,
@@ -2177,10 +2281,11 @@ export function evaluateLife(
   ages: readonly number[],
   options?: EvaluateLifeOptions,
 ): LifeTrajectory {
+  const fastP: WorldParams = { ...world.config.p };
   const k =
     options?.precomputed ??
     prepareWorldDerivatives(
-      world.config.p,
+      fastP,
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
@@ -2203,6 +2308,7 @@ export function evaluateLife(
     world,
     personId,
     ages,
+    fastP,
     k,
     scratch,
     outcomes,
@@ -2221,10 +2327,11 @@ export function evaluateCohort(
   ages: readonly number[] | ((personId: number, cohortIndex: number) => readonly number[]),
   options?: EvaluateCohortOptions,
 ): CohortTrajectories {
+  const fastP: WorldParams = { ...world.config.p };
   const k =
     options?.precomputed ??
     prepareWorldDerivatives(
-      world.config.p,
+      fastP,
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
@@ -2260,6 +2367,7 @@ export function evaluateCohort(
       world,
       personId,
       personAges,
+      fastP,
       k,
       scratch,
       outcomes,
@@ -2287,10 +2395,11 @@ export function replayCohortSlots(
   visitor: (slots: SimulatedLifeSlots) => void,
   options?: ReplayCohortSlotsOptions,
 ): void {
+  const fastP: WorldParams = { ...world.config.p };
   const k =
     options?.precomputed ??
     prepareWorldDerivatives(
-      world.config.p,
+      fastP,
       world.config.cohort,
       world.config.mortality ?? DEFAULT_MORTALITY_TABLE,
     );
@@ -2337,6 +2446,10 @@ export function replayCohortSlots(
 
   const store = world.population;
   const maxIsFn = typeof maxAgeFn === "function";
+  const minAgeOpt = options?.minAgeFn;
+  const minIsFn = typeof minAgeOpt === "function";
+  const minConst = !minIsFn && typeof minAgeOpt === "number" ? minAgeOpt : AGE_MIN;
+  const lightweightCheckSlots = options?.realityChecksFastPath === true;
   const iv = options?.intervention ?? null;
   const count = personIds.length;
 
@@ -2347,11 +2460,14 @@ export function replayCohortSlots(
     }
     const reqMax = maxIsFn ? maxAgeFn(personId, idx) : maxAgeFn;
     const maxAgeStop = clamp(Math.ceil(reqMax), AGE_MIN, AGE_MAX);
+    const reqMin = minIsFn ? minAgeOpt(personId, idx) : minConst;
+    const minSlotAge = clamp(Math.floor(reqMin), AGE_MIN, maxAgeStop);
     scratch.slotValid.fill(0);
     simulatePersonLife(
       personId,
       store,
       world.config,
+      fastP,
       k,
       scratch,
       null,
@@ -2362,6 +2478,8 @@ export function replayCohortSlots(
       iv,
       outcomes,
       hookRuntime,
+      minSlotAge,
+      lightweightCheckSlots,
     );
     slotView.personId = personId;
     slotView.maxAgeSimulated = maxAgeStop;

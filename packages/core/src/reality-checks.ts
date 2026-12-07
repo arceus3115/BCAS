@@ -6,8 +6,9 @@
  */
 
 import { A_POS_CL } from "./baseline.ts";
+import { clamp } from "./math.ts";
 import { computePeriodLifeTable } from "./mortality.ts";
-import { normal01, StreamId } from "./prng.ts";
+import { normal01FromBase, prepareStreamPersonBase, StreamId } from "./prng.ts";
 import { AGE_MAX, AGE_MIN, createDefaultMeasurementConfig } from "./schema.ts";
 import type {
   MeasurementConfig,
@@ -560,42 +561,55 @@ function evaluateCoreRealityChecks(
   const memErr = measureConfig.mem.err;
   const hipErr = measureConfig.hip.err;
 
-  // Build union of personIds that need historical replay + per-person maxAge required
+  // Build union of personIds that need historical replay + per-person [minAge, maxAge] required
   const replayIds: number[] = [];
   const maxAgeByPerson = new Uint8Array(count);
+  const minAgeByPerson = new Uint8Array(count);
 
   const betulaYear = SRC_WINDOWS.betula;
   const betulaMinRealBirth = betulaYear - 85;
   const betulaMaxRealBirth = betulaYear - 35;
+  const firstMissingBaseAge = betulaYear - earlyMin + 1;
+  const earlyMinNeed = Math.min(
+    77,
+    firstMissingBaseAge >= 35 && firstMissingBaseAge <= 85 ? firstMissingBaseAge : 77,
+  );
 
   for (let i = 0; i < count; i++) {
     if (pop.diedInChildhood[i] === 1) continue;
     const b = pop.birthYear[i] ?? 2000;
     let maxNeed = 0;
+    let minNeed = AGE_MAX;
 
     // #1 ab5059: 2008..2017 ages 50..59
     if (b >= SRC_WINDOWS.mayo[0] - 59 && b <= SRC_WINDOWS.mayo[1] - 50) {
       maxNeed = Math.max(maxNeed, Math.min(59, SRC_WINDOWS.mayo[1] - b));
+      minNeed = Math.min(minNeed, Math.max(50, SRC_WINDOWS.mayo[0] - b));
     }
     // #2 ab8089: 2008..2017 ages 80..89
     if (b >= SRC_WINDOWS.mayo[0] - 89 && b <= SRC_WINDOWS.mayo[1] - 80) {
       maxNeed = Math.max(maxNeed, Math.min(89, SRC_WINDOWS.mayo[1] - b));
+      minNeed = Math.min(minNeed, Math.max(80, SRC_WINDOWS.mayo[0] - b));
     }
     // #3 dem6569: 2016 ages 65..69 (1947..1951)
     if (b >= SRC_WINDOWS.hrs - 69 && b <= SRC_WINDOWS.hrs - 65) {
       maxNeed = Math.max(maxNeed, SRC_WINDOWS.hrs - b);
+      minNeed = Math.min(minNeed, SRC_WINDOWS.hrs - b);
     }
     // #4, #5, #6: earliest 10 birth years (`1926..1935`) up to 110
     if (b >= earlyMin && b <= earlyMax) {
       maxNeed = Math.max(maxNeed, AGE_MAX);
+      minNeed = Math.min(minNeed, earlyMinNeed);
     }
-    // #7 hip3545: 1995..2012 ages 35..45
+    // #7 hip3545: 1995..2012 ages 35..45 (reads a - 1)
     if (b >= SRC_WINDOWS.fraser[0] - 45 && b <= SRC_WINDOWS.fraser[1] - 35) {
       maxNeed = Math.max(maxNeed, Math.min(45, SRC_WINDOWS.fraser[1] - b));
+      minNeed = Math.min(minNeed, Math.max(35, SRC_WINDOWS.fraser[0] - b) - 1);
     }
-    // #8 hip7079: 1995..2012 ages 70..79
+    // #8 hip7079: 1995..2012 ages 70..79 (reads a - 1)
     if (b >= SRC_WINDOWS.fraser[0] - 79 && b <= SRC_WINDOWS.fraser[1] - 70) {
       maxNeed = Math.max(maxNeed, Math.min(79, SRC_WINDOWS.fraser[1] - b));
+      minNeed = Math.min(minNeed, Math.max(70, SRC_WINDOWS.fraser[0] - b) - 1);
     }
     // #10 maint15: 1990 ages 35..85 (+ early stand-ins already covered up to AGE_MAX above)
     if (b >= betulaMinRealBirth && b <= betulaMaxRealBirth) {
@@ -603,6 +617,7 @@ function evaluateCoreRealityChecks(
         maxNeed,
         Math.min(AGE_MAX, betulaYear - b + REALITY_CHECK_CONSTANTS.josSpanYears),
       );
+      minNeed = Math.min(minNeed, betulaYear - b);
     }
     // #11 & #12 hmE4p / hmE4n: 2010 & 2014, ages 55..90 in 2010
     if (b >= SRC_WINDOWS.lifebrain - 90 && b <= SRC_WINDOWS.lifebrain - 55) {
@@ -610,10 +625,13 @@ function evaluateCoreRealityChecks(
         maxNeed,
         Math.min(AGE_MAX, SRC_WINDOWS.lifebrain - b + REALITY_CHECK_CONSTANTS.gorSpanYears),
       );
+      minNeed = Math.min(minNeed, SRC_WINDOWS.lifebrain - b);
     }
 
     if (maxNeed >= AGE_MIN) {
-      maxAgeByPerson[i] = Math.min(AGE_MAX, maxNeed);
+      const clampedMax = Math.min(AGE_MAX, maxNeed);
+      maxAgeByPerson[i] = clampedMax;
+      minAgeByPerson[i] = clamp(minNeed, AGE_MIN, clampedMax);
       replayIds.push(i);
     }
   }
@@ -641,7 +659,6 @@ function evaluateCoreRealityChecks(
   );
   // Precompute which baseline ages each birth year in `earlyMin..earlyMax` stands in for
   const josStandInAgesByOffset: number[][] = Array.from({ length: earlyCount }, () => []);
-  const firstMissingBaseAge = betulaYear - earlyMin + 1;
   for (let a0 = firstMissingBaseAge; a0 <= 85; a0++) {
     if (a0 < 35) continue;
     const offset = (a0 - firstMissingBaseAge) % earlyCount;
@@ -667,34 +684,38 @@ function evaluateCoreRealityChecks(
     if (!bucket) return;
 
     const sid = personId + standInSlot * REALITY_CHECK_CONSTANTS.josSidStride;
+    const sidBase = memErr > 0 ? prepareStreamPersonBase(seed, StreamId.REALITY_CHECKS, sid) : 0;
     const y0 =
-      (slots.episodicOut[s0] ?? 0) +
-      (memErr > 0 ? memErr * normal01(seed, StreamId.REALITY_CHECKS, sid, 0) : 0);
+      (slots.episodicOut[s0] ?? 0) + (memErr > 0 ? memErr * normal01FromBase(sidBase, 0) : 0);
 
     bucket.y0SumAll += y0;
     bucket.nAll++;
 
-    const ys: number[] = [y0];
+    let nw = 1;
+    let y1 = y0;
+    let y2 = y0;
+    let y3 = y0;
     for (let w = 1; w <= 3; w++) {
       const aw = a0 + w * REALITY_CHECK_CONSTANTS.josWaveStepYears;
       if (!isAliveAtIntegerAge(slots, aw)) break;
       const sw = aw - AGE_MIN;
       const yw =
-        (slots.episodicOut[sw] ?? 0) +
-        (memErr > 0 ? memErr * normal01(seed, StreamId.REALITY_CHECKS, sid, w) : 0);
-      ys.push(yw);
+        (slots.episodicOut[sw] ?? 0) + (memErr > 0 ? memErr * normal01FromBase(sidBase, w) : 0);
+      if (w === 1) y1 = yw;
+      else if (w === 2) y2 = yw;
+      else y3 = yw;
+      nw++;
     }
 
-    const nw = ys.length;
     if (nw < 2) return;
 
     let slope = 0;
     if (nw === 2) {
-      slope = ((ys[1] ?? y0) - y0) / 5;
+      slope = (y1 - y0) / 5;
     } else if (nw === 3) {
-      slope = ((ys[2] ?? y0) - y0) / 10;
+      slope = (y2 - y0) / 10;
     } else {
-      slope = (-7.5 * y0 - 2.5 * (ys[1] ?? y0) + 2.5 * (ys[2] ?? y0) + 7.5 * (ys[3] ?? y0)) / 125;
+      slope = (-7.5 * y0 - 2.5 * y1 + 2.5 * y2 + 7.5 * y3) / 125;
     }
 
     const fs = y0 + REALITY_CHECK_CONSTANTS.josSpanYears * slope;
@@ -846,24 +867,30 @@ function evaluateCoreRealityChecks(
         const s0 = age2010 - AGE_MIN;
         const s1 = age2014 - AGE_MIN;
         if (slots.dementiaFlag[s0] !== 1 && slots.dementiaFlag[s1] !== 1) {
+          const rcBase =
+            memErr > 0 || hipErr > 0
+              ? prepareStreamPersonBase(seed, StreamId.REALITY_CHECKS, i)
+              : 0;
           const m0 =
-            (slots.episodicOut[s0] ?? 0) +
-            (memErr > 0 ? memErr * normal01(seed, StreamId.REALITY_CHECKS, i, 10) : 0);
+            (slots.episodicOut[s0] ?? 0) + (memErr > 0 ? memErr * normal01FromBase(rcBase, 10) : 0);
           const m1 =
-            (slots.episodicOut[s1] ?? 0) +
-            (memErr > 0 ? memErr * normal01(seed, StreamId.REALITY_CHECKS, i, 11) : 0);
+            (slots.episodicOut[s1] ?? 0) + (memErr > 0 ? memErr * normal01FromBase(rcBase, 11) : 0);
           const h0 =
             (slots.hippocampusMl[s0] ?? 0) +
-            (hipErr > 0 ? hipErr * normal01(seed, StreamId.REALITY_CHECKS, i, 12) : 0);
+            (hipErr > 0 ? hipErr * normal01FromBase(rcBase, 12) : 0);
           const h1 =
             (slots.hippocampusMl[s1] ?? 0) +
-            (hipErr > 0 ? hipErr * normal01(seed, StreamId.REALITY_CHECKS, i, 13) : 0);
+            (hipErr > 0 ? hipErr * normal01FromBase(rcBase, 13) : 0);
           const dMem = (m1 - m0) / REALITY_CHECK_CONSTANTS.gorSpanYears;
           const dHip = (h1 - h0) / REALITY_CHECK_CONSTANTS.gorSpanYears;
           const targetAcc = (pop.apoeE4[i] ?? 0) > 0 ? gorE4Pos : gorE4Neg;
           addPartialObs(targetAcc, dMem, dHip, age2010, pop.sex[i] ?? 0);
         }
       }
+    },
+    {
+      minAgeFn: (id) => minAgeByPerson[id] ?? AGE_MIN,
+      realityChecksFastPath: true,
     },
   );
 
