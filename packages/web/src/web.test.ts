@@ -29,6 +29,7 @@ import {
   createWorkerSessionState,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
+  getAdCascadeMode,
   getAllWebStageDescriptors,
   getCustomStageConfig,
   getMeasurementControlSections,
@@ -64,6 +65,7 @@ import {
   renderWorldPrevalenceByAgeSvg,
   renderWorldSurvivalSvg,
   revertSettingsDiffEntry,
+  setAdCascadeMode,
   setCohortCurveKnot,
   setCustomStageParamValue,
   setSelectionCriteriaValue,
@@ -122,12 +124,28 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     const settings = createDefaultSettings();
     assert.equal(settings.world.p.ad, true);
     assert.equal(settings.world.p.adx, false);
+    assert.equal(getAdCascadeMode(settings.world.p), "basic");
     setWorldParamValue(settings, "adx", true);
     assert.equal(settings.world.p.adx, true);
     assert.equal(settings.world.p.ad, false);
-    setWorldParamValue(settings, "ad", true);
+    assert.equal(getAdCascadeMode(settings.world.p), "expanded");
+    setAdCascadeMode(settings, "off");
+    assert.equal(settings.world.p.ad, false);
+    assert.equal(settings.world.p.adx, false);
+    assert.equal(getAdCascadeMode(settings.world.p), "off");
+    setAdCascadeMode(settings, "expanded");
+    assert.equal(settings.world.p.ad, false);
+    assert.equal(settings.world.p.adx, true);
+    setAdCascadeMode(settings, "basic");
     assert.equal(settings.world.p.ad, true);
     assert.equal(settings.world.p.adx, false);
+
+    // Ensure AD Mode & Pathways and AD Shared Kinetics cards split cleanly without overlap
+    const chainSec = worldSections.find((s) => s.id === "chains");
+    const adModeGrp = chainSec?.groups.find((g) => g.id === "ad");
+    const adKinGrp = chainSec?.groups.find((g) => g.id === "ad_kinetics");
+    assert.ok(adModeGrp?.params.some((d) => d.key === "xwL"));
+    assert.ok(adKinGrp?.params.some((d) => d.key === "amyK"));
   });
 
   it("round-trips versioned JSON settings, migrates legacy v14, and normalizes insights.json", () => {

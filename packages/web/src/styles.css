@@ -1005,6 +1005,60 @@ select {
   font-weight: 700;
 }
 
+.ad-mode-badge {
+  display: inline-block;
+  padding: 0.06rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.ad-mode-badge-basic {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
+  color: var(--accent);
+}
+
+.ad-mode-badge-expanded {
+  border-color: color-mix(in srgb, var(--cb-teal) 50%, var(--border));
+  background: color-mix(in srgb, var(--cb-teal) 14%, var(--surface));
+  color: var(--cb-teal);
+}
+
+.ad-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem 0.6rem;
+  margin-block-end: 0.55rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.45rem;
+  background: var(--surface);
+}
+
+.ad-mode-switch {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ad-mode-hint,
+.ad-kinetics-hint {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.ad-kinetics-hint {
+  margin-block-end: 0.55rem;
+}
+
+.control-item-inactive-mode {
+  opacity: 0.58;
+}
+
 details::details-content {
   interpolate-size: allow-keywords;
   overflow: clip;

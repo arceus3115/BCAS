@@ -71,8 +71,11 @@ import {
   registerWebStagePlugin,
 } from "./stage-registry.ts";
 import {
+  AD_EXPANDED_ONLY_KEYS,
+  type AdCascadeMode,
   computeSettingsDiff,
   exportSettingsToJsonText,
+  getAdCascadeMode,
   getCanonicalSelectionStrategyId,
   getCustomStageConfig,
   getMeasurementControlSections,
@@ -91,6 +94,7 @@ import {
   resetWorldGroup,
   resetWorldParam,
   revertSettingsDiffEntry,
+  setAdCascadeMode,
   setAnalysisParamValue,
   setCohortCurveKnot,
   setCustomStageParamValue,
@@ -2478,10 +2482,16 @@ class BcasWebApp {
           return getWorldParamValue(curP, k) !== getWorldParamValue(baseP, k);
         }).length;
 
-        const toggleKey =
-          grp.toggleKey ?? (grp.id === "adx" ? ("adx" as keyof WorldParams) : undefined);
+        const isAdModeGroup = grp.id === "ad";
+        const isAdKineticsGroup = grp.id === "ad_kinetics";
+        const adMode = getAdCascadeMode(curP);
+        const toggleKey = grp.toggleKey;
         const isGroupEnabled =
-          toggleKey !== undefined ? Boolean(getWorldParamValue(curP, toggleKey)) : true;
+          isAdModeGroup || isAdKineticsGroup
+            ? adMode !== "off"
+            : toggleKey !== undefined
+              ? Boolean(getWorldParamValue(curP, toggleKey))
+              : true;
 
         const card = createEl("div", "group-card");
         card.dataset.groupId = grp.id;
@@ -2503,6 +2513,21 @@ class BcasWebApp {
 
         const summary = createEl("summary");
         summary.appendChild(createEl("span", undefined, grp.label));
+        if (isAdModeGroup || isAdKineticsGroup) {
+          const modeLabel =
+            adMode === "expanded" ? "Expanded" : adMode === "basic" ? "Basic" : "Off";
+          summary.appendChild(
+            createEl(
+              "span",
+              `ad-mode-badge ad-mode-badge-${adMode}`,
+              isAdKineticsGroup
+                ? adMode === "off"
+                  ? "Inactive (AD Off)"
+                  : `Active (${modeLabel})`
+                : modeLabel,
+            ),
+          );
+        }
         const metaSpan = createEl("span", "summary-meta", `${matchingParams.length}`);
         if (modCount > 0) {
           const dot = createEl("span", "summary-diff-dot", `${modCount} edited`);
@@ -2520,13 +2545,8 @@ class BcasWebApp {
           masterInput.setAttribute("aria-label", `Enable ${grp.label}`);
           masterInput.addEventListener("change", () => {
             setWorldParamValue(this.settings, toggleKey, masterInput.checked);
-            // Sync any mirrored checkbox inside the group body & mutual ad/adx sibling
+            // Sync any mirrored checkbox inside the group body
             this.syncWorldToggleInDom(toggleKey, masterInput.checked);
-            if (toggleKey === "ad" && masterInput.checked) {
-              this.syncWorldToggleInDom("adx", false);
-            } else if (toggleKey === "adx" && masterInput.checked) {
-              this.syncWorldToggleInDom("ad", false);
-            }
             this.syncHudBadges();
             this.scheduleEquationRefresh();
           });
@@ -2535,6 +2555,52 @@ class BcasWebApp {
         }
 
         const body = createEl("div", "group-body");
+        if (isAdModeGroup) {
+          const modeBox = createEl("div", "ad-mode-panel");
+          const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
+          const modeLegend = createEl("legend", "visually-hidden", "Alzheimer's cascade mode");
+          modeSwitch.appendChild(modeLegend);
+
+          const modeChoices: readonly { readonly id: AdCascadeMode; readonly label: string }[] = [
+            { id: "off", label: "Off" },
+            { id: "basic", label: "Basic" },
+            { id: "expanded", label: "Expanded" },
+          ];
+          for (const choice of modeChoices) {
+            const btn = createEl("button", "scope-btn", choice.label);
+            btn.type = "button";
+            btn.setAttribute("aria-pressed", adMode === choice.id ? "true" : "false");
+            btn.addEventListener("click", () => {
+              if (getAdCascadeMode(this.settings.world.p) === choice.id) return;
+              setAdCascadeMode(this.settings, choice.id);
+              this.renderWorldControls();
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            });
+            modeSwitch.appendChild(btn);
+          }
+
+          const modeExplain =
+            adMode === "expanded"
+              ? "Expanded: plaque drives tau rise (xDrv) and AD toll splits across tau level (xwL), tau rise (xwC), and amyloid (xwA). Untreated lives match Basic bit-for-bit at weights (1, 0, 0)."
+              : adMode === "basic"
+                ? "Basic (v104 default): amyloid triggers tau after a lag; 100% of AD toll comes from tau level present (plaqueDrive = 0%). Shared kinetics below apply to both Basic and Expanded."
+                : "Off: Alzheimer's amyloid/tau cascade disabled (ad = false, adx = false).";
+
+          modeBox.append(modeSwitch, createEl("p", "control-hint ad-mode-hint", modeExplain));
+          body.appendChild(modeBox);
+        } else if (isAdKineticsGroup) {
+          body.appendChild(
+            createEl(
+              "p",
+              "control-hint ad-kinetics-hint",
+              adMode === "off"
+                ? "Shared AD onset, PET curve, pTau217, atrophy, and cognitive effect parameters (inactive while AD Cascade mode is Off)."
+                : `Shared AD onset, PET curve, pTau217, atrophy, and cognitive effect parameters — active under ${adMode === "expanded" ? "Expanded" : "Basic"} mode.`,
+            ),
+          );
+        }
+
         if (modCount > 0) {
           const actionsBar = createEl("div", "group-actions-bar");
           actionsBar.appendChild(createEl("span", "control-hint", `${modCount} modified in group`));
@@ -2553,6 +2619,10 @@ class BcasWebApp {
         const grid = createEl("div", "control-grid");
         for (const def of matchingParams) {
           const key = def.key as keyof WorldParams;
+          // `ad` and `adx` are controlled by the unified 3-way Off / Basic / Expanded selector above
+          if (isAdModeGroup && (key === "ad" || key === "adx")) {
+            continue;
+          }
           const val = getWorldParamValue(curP, key);
           const baseVal = getWorldParamValue(baseP, key);
           const node = this.buildControlNode(
@@ -2565,11 +2635,6 @@ class BcasWebApp {
               if (key === toggleKey) {
                 this.syncWorldToggleInDom(key, Boolean(nextVal));
               }
-              if (key === "ad" && nextVal === true) {
-                this.syncWorldToggleInDom("adx", false);
-              } else if (key === "adx" && nextVal === true) {
-                this.syncWorldToggleInDom("ad", false);
-              }
               this.syncHudBadges();
               this.scheduleEquationRefresh();
             },
@@ -2580,6 +2645,10 @@ class BcasWebApp {
               this.scheduleEquationRefresh();
             },
           );
+          if (isAdModeGroup && AD_EXPANDED_ONLY_KEYS.has(key) && adMode !== "expanded") {
+            node.classList.add("control-item-inactive-mode");
+            node.title = "Applied when AD Cascade mode is set to Expanded";
+          }
           grid.appendChild(node);
         }
 

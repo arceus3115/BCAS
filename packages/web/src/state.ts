@@ -83,6 +83,48 @@ export interface NormalizedInsightsDocument {
   readonly entries: readonly NormalizedInsightEntry[];
 }
 
+export type AdCascadeMode = "off" | "basic" | "expanded";
+
+export const AD_MODE_PARAM_KEYS: readonly (keyof WorldParams)[] = [
+  "ad",
+  "adx",
+  "xDrv",
+  "xwL",
+  "xwC",
+  "xwA",
+  "lagPos",
+  "adOnsets",
+  "cogTY",
+];
+
+export const AD_EXPANDED_ONLY_KEYS: ReadonlySet<keyof WorldParams> = new Set<keyof WorldParams>([
+  "xDrv",
+  "xwL",
+  "xwC",
+  "xwA",
+]);
+
+const AD_MODE_PARAM_KEY_SET: ReadonlySet<string> = new Set<string>(AD_MODE_PARAM_KEYS);
+
+export function getAdCascadeMode(params: WorldParams): AdCascadeMode {
+  if (params.adx && !params.ad) return "expanded";
+  if (params.ad) return "basic";
+  return "off";
+}
+
+export function setAdCascadeMode(settings: SettingsDocument, mode: AdCascadeMode): void {
+  if (mode === "off") {
+    settings.world.p.ad = false;
+    settings.world.p.adx = false;
+  } else if (mode === "basic") {
+    settings.world.p.ad = true;
+    settings.world.p.adx = false;
+  } else {
+    settings.world.p.ad = false;
+    settings.world.p.adx = true;
+  }
+}
+
 const WORLD_GROUP_META: Readonly<
   Record<
     string,
@@ -103,8 +145,8 @@ const WORLD_GROUP_META: Readonly<
   resil: { section: "baseline", label: "Resistance & Resilience", toggleKey: "resil" },
   exc: { section: "baseline", label: "Exceptional Aging Thresholds" },
   aging: { section: "chains", label: "Aging & Personal Drift", toggleKey: "aging" },
-  ad: { section: "chains", label: "AD Cascade (Basic)", toggleKey: "ad" },
-  adx: { section: "chains", label: "AD Cascade (Expanded & Kinetics)" },
+  ad: { section: "chains", label: "AD Cascade (Mode & Pathways)" },
+  ad_kinetics: { section: "chains", label: "AD Cascade — Shared Kinetics & Effects" },
   cv: { section: "chains", label: "Cardiovascular / WMH", toggleKey: "mets" },
   stroke: { section: "chains", label: "Clinical Stroke", toggleKey: "stroke" },
   lewy: { section: "chains", label: "Lewy Body (α-Synuclein)", toggleKey: "lewy" },
@@ -140,17 +182,26 @@ const SECTION_META: readonly {
   },
 ];
 
+/** Resolve the UI control group ID for a `WorldParams` definition. */
+function resolveWorldUiGroupId(def: ParamDef): string {
+  if (def.group === "ad" || def.group === "adx") {
+    return AD_MODE_PARAM_KEY_SET.has(def.key) ? "ad" : "ad_kinetics";
+  }
+  return def.group;
+}
+
 /**
  * Derive grouped UI control sections directly from `WORLD_PARAM_DEFS` (zero manual schema duplication).
  */
 export function getWorldControlSections(): readonly WorldControlSectionDescriptor[] {
   const grouped = new Map<string, ParamDef[]>();
   for (const def of WORLD_PARAM_DEFS) {
-    const existing = grouped.get(def.group);
+    const uiGroup = resolveWorldUiGroupId(def);
+    const existing = grouped.get(uiGroup);
     if (existing) {
       existing.push(def);
     } else {
-      grouped.set(def.group, [def]);
+      grouped.set(uiGroup, [def]);
     }
   }
 
@@ -426,14 +477,14 @@ export function resetWorldParam(
   }
 }
 
-/** Reset all parameters in a `WorldParams` group (e.g. `ad`, `aging`, `late`) back to baseline. */
+/** Reset all parameters in a `WorldParams` UI group (e.g. `ad`, `ad_kinetics`, `aging`, `late`) back to baseline. */
 export function resetWorldGroup(
   settings: SettingsDocument,
   baseline: SettingsDocument,
   groupId: string,
 ): void {
   for (const def of WORLD_PARAM_DEFS) {
-    if (def.group === groupId) {
+    if (resolveWorldUiGroupId(def) === groupId || def.group === groupId) {
       resetWorldParam(settings, baseline, def.key as keyof WorldParams);
     }
   }
