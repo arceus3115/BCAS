@@ -1141,6 +1141,16 @@ select {
   background: var(--surface-alt);
 }
 
+.essential-card-hypothesis {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.essential-study-link {
+  align-self: flex-start;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
 .essential-card-hdr {
   display: flex;
   align-items: center;

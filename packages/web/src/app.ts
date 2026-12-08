@@ -61,7 +61,12 @@ import type {
   WorkspaceLoadedPayload,
   WorkspaceManifest,
 } from "./protocol.ts";
-import { GUIDED_SCENARIOS, type GuidedScenarioSpec } from "./scenarios.ts";
+import {
+  deriveScenarioHypothesisLevers,
+  GUIDED_SCENARIOS,
+  type GuidedScenarioSpec,
+  type HypothesisLeverRef,
+} from "./scenarios.ts";
 import {
   buildWebStagePluginDescriptor,
   getRegisteredWebStagePlugins,
@@ -215,6 +220,8 @@ class BcasWebApp {
   private inspectorScope: "world" | "study" = "world";
   private inspectorTier: "essential" | "all" = "essential";
   private activeScenarioId: string | null = "v104_baseline";
+  private readonly pinnedWorldKeys = new Set<keyof WorldParams>();
+  private openCommandPalette: (() => void) | null = null;
   private inspectorAutoFollow = true;
   private activeTabId = "tab-world";
   private worldCategory: WorldCategory = "all";
@@ -1032,6 +1039,7 @@ class BcasWebApp {
 
   private async applyGuidedScenario(sc: GuidedScenarioSpec): Promise<void> {
     this.activeScenarioId = sc.id;
+    this.pinnedWorldKeys.clear();
     this.settings = sc.apply(this.baselineSettings);
     if (sc.targetPreset) {
       this.selectionPreset = sc.targetPreset as SelectionPresetId;
@@ -1130,14 +1138,17 @@ class BcasWebApp {
               keywords: `${def.key} ${def.label} ${def.description} ${grp.label}`,
               run: () => {
                 this.setInspectorCollapsed(false);
-                if (!isWorldParamEssential(def) && this.inspectorTier !== "all") {
-                  this.setInspectorTier("all");
-                }
                 this.setInspectorScope("world");
-                const filter = byId<HTMLInputElement>("param-filter");
-                filter.value = def.key;
-                this.renderInspectorByScope();
-                filter.focus();
+                if (this.inspectorTier === "essential") {
+                  this.pinnedWorldKeys.add(def.key as keyof WorldParams);
+                  byId<HTMLInputElement>("param-filter").value = "";
+                  this.renderInspectorByScope();
+                } else {
+                  const filter = byId<HTMLInputElement>("param-filter");
+                  filter.value = def.key;
+                  this.renderInspectorByScope();
+                  filter.focus();
+                }
               },
             });
           }
@@ -1263,6 +1274,7 @@ class BcasWebApp {
       if (!dlg.open) dlg.showModal();
       input.focus();
     };
+    this.openCommandPalette = openPalette;
 
     byId<HTMLButtonElement>("btn-open-cmdk").addEventListener("click", openPalette);
     closeBtn.addEventListener("click", () => dlg.close());
@@ -3087,11 +3099,117 @@ class BcasWebApp {
       return out;
     };
 
-    // Card 1: Causal Chains & Baseline Determinants (AD + built-in chains + custom workspace chains)
     const adMode = getAdCascadeMode(curP);
     const chainPills = deriveTogglePills("chains");
     const detPills = deriveTogglePills("baseline");
     const customChains = this.workspaceLoaded?.customChains ?? [];
+
+    const runKeys = new Set<keyof WorldParams>(["N", "seed", "studyYear"]);
+    const chainAndDetKeys = new Set<keyof WorldParams>([
+      "ad",
+      "adx",
+      ...chainPills.map((c) => c.key),
+      ...detPills.map((d) => d.key),
+      ...(adMode === "expanded" ? (["xDrv", "xwL", "xwC", "xwA"] as const) : []),
+    ]);
+
+    const activeScenario = GUIDED_SCENARIOS.find((s) => s.id === this.activeScenarioId) ?? null;
+    const scenarioLevers = activeScenario
+      ? deriveScenarioHypothesisLevers(activeScenario, this.baselineSettings)
+      : [];
+    const diff = computeSettingsDiff(this.settings, this.baselineSettings);
+
+    // Card 1: Hypothesis-Driven Levers — dynamically exposes ONLY values varied or probed by the active hypothesis
+    const hypothesisWorldKeys: (keyof WorldParams)[] = [];
+    const seenHypWorld = new Set<keyof WorldParams>();
+    const addHypWorldKey = (k: keyof WorldParams): void => {
+      if (seenHypWorld.has(k) || chainAndDetKeys.has(k) || runKeys.has(k)) return;
+      if (!paramMap.has(k)) return;
+      seenHypWorld.add(k);
+      hypothesisWorldKeys.push(k);
+    };
+    for (const ref of scenarioLevers) {
+      if (ref.scope === "world") addHypWorldKey(ref.key);
+    }
+    for (const entry of diff.entries) {
+      if (entry.revertKind === "worldParam") {
+        addHypWorldKey(entry.revertTarget as keyof WorldParams);
+      }
+    }
+    for (const pinned of this.pinnedWorldKeys) {
+      addHypWorldKey(pinned);
+    }
+
+    const scenarioStudyLevers = scenarioLevers.filter((r) => r.scope !== "world");
+    const hypCard = createEl("section", "essential-card essential-card-hypothesis");
+    const hypHdr = createEl("div", "essential-card-hdr");
+    const hypTitle =
+      activeScenario && activeScenario.id !== "v104_baseline"
+        ? `Hypothesis · ${activeScenario.title}`
+        : "Active Hypothesis Levers";
+    hypHdr.appendChild(createEl("span", "essential-card-title", hypTitle));
+    const hypHdrActions = createEl("div", "btn-group");
+    const pinBtn = createEl("button", "mini-btn", "+ Vary param (⌘K)");
+    pinBtn.type = "button";
+    pinBtn.addEventListener("click", () => this.openCommandPalette?.());
+    hypHdrActions.appendChild(pinBtn);
+    hypHdr.appendChild(hypHdrActions);
+    hypCard.appendChild(hypHdr);
+
+    if (hypothesisWorldKeys.length > 0) {
+      const hypGrid = createEl("div", "control-grid");
+      for (const key of hypothesisWorldKeys) {
+        shownWorldKeys.add(key);
+        const def = paramMap.get(key);
+        if (!def) continue;
+        hypGrid.appendChild(
+          this.buildControlNode(
+            "world",
+            def,
+            getWorldParamValue(curP, key),
+            getWorldParamValue(baseP, key),
+            (nextVal) => {
+              setWorldParamValue(this.settings, key, nextVal as number | boolean);
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+            () => {
+              resetWorldParam(this.settings, this.baselineSettings, key);
+              this.pinnedWorldKeys.delete(key);
+              this.renderWorldControls();
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+          ),
+        );
+      }
+      hypCard.appendChild(hypGrid);
+    } else if (scenarioStudyLevers.length === 0) {
+      hypCard.appendChild(
+        createEl(
+          "p",
+          "control-hint",
+          "At locked v104 baseline. Pick a Guided Hypothesis above, toggle a Causal Chain below, or click + Vary param (⌘K) to test any parameter.",
+        ),
+      );
+    }
+
+    if (scenarioStudyLevers.length > 0) {
+      const studyJumpBtn = createEl(
+        "button",
+        "mini-btn essential-study-link",
+        `${scenarioStudyLevers.length} Study Pipeline hypothesis lever${scenarioStudyLevers.length === 1 ? "" : "s"} active →`,
+      );
+      studyJumpBtn.type = "button";
+      studyJumpBtn.addEventListener("click", () => {
+        this.setInspectorScope("study");
+        this.renderInspectorByScope();
+      });
+      hypCard.appendChild(studyJumpBtn);
+    }
+    root.appendChild(hypCard);
+
+    // Card 2: Causal Chains & Baseline Determinants (AD + built-in chains + custom workspace chains)
 
     const resolveCustomToggleDef = (ch: (typeof customChains)[number]): ParamDef | undefined =>
       ch.paramsSchema.find((d) => d.key === "enabled" && d.type === "boolean") ??
@@ -3300,26 +3418,39 @@ class BcasWebApp {
     chainsCard.appendChild(buildPillGrid(detPills));
     root.appendChild(chainsCard);
 
-    // Card 2: Cohort & Core Thresholds
-    const coreKeys: readonly (keyof WorldParams)[] = [
-      "N",
-      "seed",
-      "studyYear",
-      "resFallDbl",
-      "demThresh",
-      "cogFloor",
-    ];
-    const coreCard = createEl("section", "essential-card");
-    const coreHdr = createEl("div", "essential-card-hdr");
-    coreHdr.appendChild(createEl("span", "essential-card-title", "Cohort & Core Thresholds"));
-    coreCard.appendChild(coreHdr);
+    // Card 3: Simulation Run (compact collapsible envelope — N, seed, studyYear)
+    const runKeyList: readonly (keyof WorldParams)[] = ["N", "seed", "studyYear"];
+    const runModified = runKeyList.some(
+      (k) => getWorldParamValue(curP, k) !== getWorldParamValue(baseP, k),
+    );
+    const runCard = createEl("div", "group-card");
+    const runDetails = createEl("details", "group-details");
+    runDetails.dataset.groupId = "essential-run";
+    if (runModified || this.openGroupIds.has("essential-run")) {
+      runDetails.open = true;
+    }
+    runDetails.addEventListener("toggle", () => {
+      if (runDetails.open) this.openGroupIds.add("essential-run");
+      else this.openGroupIds.delete("essential-run");
+    });
+    const runSummary = createEl("summary");
+    runSummary.appendChild(createEl("span", undefined, "Simulation Run"));
+    runSummary.appendChild(
+      createEl(
+        "span",
+        "summary-meta",
+        `N=${(curP.N / 1000).toFixed(0)}k · Seed ${curP.seed} · ${curP.studyYear}`,
+      ),
+    );
+    runDetails.appendChild(runSummary);
 
-    const coreGrid = createEl("div", "control-grid");
-    for (const key of coreKeys) {
+    const runBody = createEl("div", "group-body");
+    const runGrid = createEl("div", "control-grid");
+    for (const key of runKeyList) {
       shownWorldKeys.add(key);
       const def = paramMap.get(key);
       if (!def) continue;
-      coreGrid.appendChild(
+      runGrid.appendChild(
         this.buildControlNode(
           "world",
           def,
@@ -3339,11 +3470,12 @@ class BcasWebApp {
         ),
       );
     }
-    coreCard.appendChild(coreGrid);
-    root.appendChild(coreCard);
+    runBody.appendChild(runGrid);
+    runDetails.appendChild(runBody);
+    runCard.appendChild(runDetails);
+    root.appendChild(runCard);
 
     // Bottom expand bar with hidden calibration edit indicator
-    const diff = computeSettingsDiff(this.settings, this.baselineSettings);
     const hiddenWorldEdits = diff.entries.filter(
       (e) => e.scope === "world" && !shownWorldKeys.has(e.key),
     ).length;
@@ -3353,8 +3485,8 @@ class BcasWebApp {
         "span",
         undefined,
         hiddenWorldEdits > 0
-          ? `Essential cockpit · ${hiddenWorldEdits} calibration/cohort edit${hiddenWorldEdits === 1 ? "" : "s"} active in All (412).`
-          : "Essential hypothesis cockpit · Kinetics, 21 groups & cohort curves in All (412).",
+          ? `Hypothesis cockpit · ${hiddenWorldEdits} additional calibration/cohort edit${hiddenWorldEdits === 1 ? "" : "s"} in All (412).`
+          : "Hypothesis cockpit · All 412 calibration kinetics & cohort curves in All (412).",
       ),
     );
     const showAllBtn = createEl("button", "mini-btn", "Open All (412)");
@@ -3539,6 +3671,179 @@ class BcasWebApp {
     root.appendChild(card);
   }
 
+  private renderStudyHypothesisCard(
+    root: HTMLElement,
+    sections: ReturnType<typeof getStageControlSections>,
+    measSections: ReturnType<typeof getMeasurementControlSections>,
+  ): void {
+    const activeScenario = GUIDED_SCENARIOS.find((s) => s.id === this.activeScenarioId) ?? null;
+    const scenarioLevers = activeScenario
+      ? deriveScenarioHypothesisLevers(activeScenario, this.baselineSettings)
+      : [];
+    const diff = computeSettingsDiff(this.settings, this.baselineSettings);
+
+    const studyLevers: HypothesisLeverRef[] = [];
+    const seen = new Set<string>();
+    const pushRef = (ref: HypothesisLeverRef): void => {
+      if (ref.scope === "world") return;
+      const id =
+        ref.scope === "stage" ? `stage:${ref.stageId}:${ref.key}` : `${ref.scope}:${ref.key}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      studyLevers.push(ref);
+    };
+
+    for (const ref of scenarioLevers) pushRef(ref);
+    for (const entry of diff.entries) {
+      if (entry.scope !== "study") continue;
+      if (entry.revertKind === "measureRule") {
+        pushRef({ scope: "measure", key: entry.revertTarget });
+      } else if (entry.revertKind === "dropout") {
+        pushRef({ scope: "dropout", key: entry.revertTarget });
+      } else if (entry.revertKind === "enroll") {
+        pushRef({ scope: "stage", stageId: "enrollment", key: entry.revertTarget });
+      } else if (entry.revertKind === "selectTop") {
+        pushRef({ scope: "stage", stageId: "selection", key: entry.revertTarget });
+      } else if (entry.revertKind === "analysis") {
+        pushRef({ scope: "stage", stageId: "analysis", key: entry.revertTarget });
+      } else if (entry.revertKind === "followup") {
+        pushRef({ scope: "stage", stageId: "followup", key: entry.revertTarget });
+      } else if (entry.revertKind === "intervention") {
+        pushRef({ scope: "stage", stageId: "intervention", key: entry.revertTarget });
+      }
+    }
+
+    if (studyLevers.length === 0) return;
+
+    const card = createEl("section", "essential-card essential-card-hypothesis");
+    const hdr = createEl("div", "essential-card-hdr");
+    const title =
+      activeScenario && activeScenario.id !== "v104_baseline"
+        ? `Hypothesis Study Levers · ${activeScenario.title}`
+        : "Active Hypothesis Study Levers";
+    hdr.appendChild(createEl("span", "essential-card-title", title));
+    hdr.appendChild(createEl("span", "summary-meta", `${studyLevers.length}`));
+    card.appendChild(hdr);
+
+    const grid = createEl("div", "control-grid");
+    for (const ref of studyLevers) {
+      if (ref.scope === "measure") {
+        const pheno = ref.key.split(".")[0] as PhenotypeId;
+        const def = measSections.byPhenotype.get(pheno)?.find((d) => d.key === ref.key);
+        if (!def) continue;
+        const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
+        const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
+        grid.appendChild(
+          this.buildControlNode("hyp-meas", def, val, baseVal, (nextVal) => {
+            setMeasurementParamValue(this.settings, def.key, Number(nextVal));
+            this.syncHudBadges();
+          }),
+        );
+      } else if (ref.scope === "dropout") {
+        const def = measSections.dropout.find((d) => d.key === ref.key);
+        if (!def) continue;
+        const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
+        const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
+        grid.appendChild(
+          this.buildControlNode("hyp-drop", def, val, baseVal, (nextVal) => {
+            setMeasurementParamValue(
+              this.settings,
+              def.key,
+              typeof nextVal === "boolean" ? nextVal : Number(nextVal),
+            );
+            this.syncHudBadges();
+          }),
+        );
+      } else if (ref.scope === "stage") {
+        const sec = sections.find((s) => s.stageId === ref.stageId);
+        let def = sec?.params.find((d) => d.key === ref.key);
+        if (!sec || !def) continue;
+        if (sec.stageId === "intervention" && def.key === "x") {
+          const kind = this.settings.interv.kind;
+          const range = INTERVENTION_RANGES[kind];
+          const isSd = kind === "sleep" || kind === "eng";
+          def = { ...def, max: range.max, step: isSd ? 0.1 : 1, unit: isSd ? "SD" : "%" };
+        }
+        let curVal: number | boolean | string = def.default;
+        let baseVal: number | boolean | string = def.default;
+        if (sec.stageId === "enrollment") {
+          curVal = this.settings.enroll[def.key as keyof EnrollmentConfig];
+          baseVal = this.baselineSettings.enroll[def.key as keyof EnrollmentConfig];
+        } else if (sec.stageId === "selection") {
+          if (def.key === "strat") {
+            curVal = this.selectionPreset;
+            baseVal = this.baselineSettings.select.strat;
+          } else if (def.key === "seed") {
+            curVal = this.settings.select.seed;
+            baseVal = this.baselineSettings.select.seed;
+          } else if (def.key === "meas") {
+            curVal = this.settings.select.meas;
+            baseVal = this.baselineSettings.select.meas;
+          }
+        } else if (sec.stageId === "analysis" || sec.stageId === "followup") {
+          const v = this.settings.analysis[def.key as keyof AnalysisConfig];
+          const bv = this.baselineSettings.analysis[def.key as keyof AnalysisConfig];
+          if (typeof v === "number" || typeof v === "boolean" || typeof v === "string") curVal = v;
+          if (typeof bv === "number" || typeof bv === "boolean" || typeof bv === "string")
+            baseVal = bv;
+        } else if (sec.stageId === "intervention") {
+          curVal = this.settings.interv[def.key as keyof InterventionConfig];
+          baseVal = this.baselineSettings.interv[def.key as keyof InterventionConfig];
+        }
+        const stageId = sec.stageId;
+        const paramKey = def.key;
+        grid.appendChild(
+          this.buildControlNode(`hyp-${stageId}`, def, curVal, baseVal, (nextVal) => {
+            if (stageId === "enrollment") {
+              setEnrollmentParamValue(
+                this.settings.enroll,
+                paramKey as keyof EnrollmentConfig,
+                nextVal as string | number,
+              );
+            } else if (stageId === "selection") {
+              if (paramKey === "strat") {
+                this.selectionPreset = String(nextVal) as SelectionPresetId;
+                const canonical = getCanonicalSelectionStrategyId(this.selectionPreset);
+                this.settings.select.strat = canonical;
+                this.settings.select.y = this.defaultYForSelectionStrategy(canonical);
+                this.renderStageControls();
+                this.scheduleSelectionRefresh();
+              } else if (paramKey === "seed") {
+                this.settings.select.seed = Number(nextVal);
+                this.scheduleSelectionRefresh();
+              } else if (paramKey === "meas") {
+                this.settings.select.meas = Boolean(nextVal);
+                this.scheduleSelectionRefresh();
+              }
+            } else if (stageId === "analysis" || stageId === "followup") {
+              setAnalysisParamValue(
+                this.settings.analysis,
+                paramKey as keyof AnalysisConfig,
+                nextVal,
+              );
+            } else if (stageId === "intervention") {
+              setInterventionParamValue(
+                this.settings.interv,
+                paramKey as keyof InterventionConfig,
+                nextVal,
+              );
+              if (paramKey === "kind") {
+                const nextKind = String(nextVal) as InterventionConfig["kind"];
+                this.settings.interv.x = INTERVENTION_RANGES[nextKind].d;
+                this.renderStageControls();
+              }
+            }
+            this.syncHudBadges();
+          }),
+        );
+      }
+    }
+
+    if (grid.childElementCount === 0) return;
+    card.appendChild(grid);
+    root.appendChild(card);
+  }
+
   private renderStageControls(): void {
     const root = byId<HTMLElement>("stage-controls-root");
     clearElement(root);
@@ -3557,6 +3862,12 @@ class BcasWebApp {
     )[] = ["enrollment", "selection", "measurement", "analysis", "followup", "intervention"];
 
     const isGlobal = Boolean(filterText) || this.editedOnly;
+
+    // Hypothesis-Driven Study Levers card in Essential mode (surfaces exact Study params varied by the active hypothesis)
+    if (!isGlobal && this.inspectorTier === "essential") {
+      this.renderStudyHypothesisCard(root, sections, measSections);
+    }
+
     for (const catId of orderedOrder) {
       if (!isGlobal && this.studyCategory !== "all" && this.studyCategory !== catId) continue;
 
@@ -4553,7 +4864,10 @@ class BcasWebApp {
   }
 
   private async resetBaselineAction(): Promise<void> {
+    this.pinnedWorldKeys.clear();
+    this.activeScenarioId = "v104_baseline";
     await this.loadBaselineFromDist();
+    this.renderGuidedScenarios();
     this.renderAllControls();
     await this.refreshEquations();
     await this.runWorldAction();
