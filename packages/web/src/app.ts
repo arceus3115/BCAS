@@ -958,6 +958,7 @@ class BcasWebApp {
       "aria-pressed",
       tier === "all" ? "true" : "false",
     );
+    this.renderCategoryPills();
     this.renderAllControls();
   }
 
@@ -1290,7 +1291,17 @@ class BcasWebApp {
 
   private renderCategoryPills(): void {
     const bar = byId<HTMLElement>("inspector-category-bar");
+    const toggleAllBtn = byId<HTMLButtonElement>("btn-toggle-all-groups");
     clearElement(bar);
+    const hideForEssentialWorld =
+      !this.isGlobalInspectorFilter() &&
+      this.inspectorScope === "world" &&
+      this.inspectorTier === "essential";
+    bar.hidden = hideForEssentialWorld;
+    toggleAllBtn.hidden = hideForEssentialWorld;
+    if (hideForEssentialWorld) {
+      return;
+    }
     const items: readonly { readonly id: string; readonly label: string }[] =
       this.inspectorScope === "world"
         ? [
@@ -2130,6 +2141,7 @@ class BcasWebApp {
   }
 
   private renderInspectorByScope(): void {
+    this.renderCategoryPills();
     if (this.isGlobalInspectorFilter()) {
       this.renderWorldControls();
       this.renderCohortControls();
@@ -2620,6 +2632,10 @@ class BcasWebApp {
 
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
     const isGlobal = Boolean(filterText) || this.editedOnly;
+    if (!isGlobal && this.inspectorTier === "essential") {
+      this.renderWorldEssentialCockpit(root);
+      return;
+    }
     if (!isGlobal && this.worldCategory === "cohorts") return;
 
     const sections = getWorldControlSections();
@@ -2641,14 +2657,6 @@ class BcasWebApp {
           const key = d.key as keyof WorldParams;
           const isMod = getWorldParamValue(curP, key) !== getWorldParamValue(baseP, key);
           if (this.editedOnly && !isMod) return false;
-          if (
-            !isGlobal &&
-            this.inspectorTier === "essential" &&
-            !isWorldParamEssential(d) &&
-            !isMod
-          ) {
-            return false;
-          }
           if (!filterText) return true;
           const hay = `${d.key} ${d.label} ${d.description} ${d.citation ?? ""}`.toLowerCase();
           return hay.includes(filterText);
@@ -2925,17 +2933,256 @@ class BcasWebApp {
         root.appendChild(wsBlock);
       }
     }
-    if (!isGlobal && this.inspectorTier === "essential" && this.worldCategory !== "cohorts") {
-      const expandBar = createEl("div", "tier-expand-bar");
-      expandBar.appendChild(
-        createEl("span", undefined, "Showing Essential levers. Calibration & kinetics hidden."),
-      );
-      const showAllBtn = createEl("button", "mini-btn", "Show All (412)");
-      showAllBtn.type = "button";
-      showAllBtn.addEventListener("click", () => this.setInspectorTier("all"));
-      expandBar.appendChild(showAllBtn);
-      root.appendChild(expandBar);
+  }
+
+  private renderWorldEssentialCockpit(root: HTMLElement): void {
+    const curP = this.settings.world.p;
+    const baseP = this.baselineSettings.world.p;
+    const paramMap = new Map<string, ParamDef>();
+    for (const sec of getWorldControlSections()) {
+      for (const grp of sec.groups) {
+        for (const def of grp.params) {
+          paramMap.set(def.key, def);
+        }
+      }
     }
+
+    const shownWorldKeys = new Set<string>(["ad", "adx"]);
+
+    // Card 1: Alzheimer's Cascade Mode
+    const adMode = getAdCascadeMode(curP);
+    const adCard = createEl("section", "essential-card");
+    const adHdr = createEl("div", "essential-card-hdr");
+    adHdr.appendChild(createEl("span", "essential-card-title", "Alzheimer's Cascade Mode"));
+    const adModeLabel = adMode === "expanded" ? "Expanded" : adMode === "basic" ? "Basic" : "Off";
+    adHdr.appendChild(createEl("span", `ad-mode-badge ad-mode-badge-${adMode}`, adModeLabel));
+    adCard.appendChild(adHdr);
+
+    const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
+    modeSwitch.appendChild(createEl("legend", "visually-hidden", "Alzheimer's cascade mode"));
+    const modeChoices: readonly { readonly id: AdCascadeMode; readonly label: string }[] = [
+      { id: "off", label: "Off" },
+      { id: "basic", label: "Basic" },
+      { id: "expanded", label: "Expanded" },
+    ];
+    for (const choice of modeChoices) {
+      const btn = createEl("button", "scope-btn", choice.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", adMode === choice.id ? "true" : "false");
+      btn.addEventListener("click", () => {
+        if (getAdCascadeMode(this.settings.world.p) === choice.id) return;
+        setAdCascadeMode(this.settings, choice.id);
+        this.renderWorldControls();
+        this.syncHudBadges();
+        this.scheduleEquationRefresh();
+      });
+      modeSwitch.appendChild(btn);
+    }
+    adCard.appendChild(modeSwitch);
+
+    const modeExplain =
+      adMode === "expanded"
+        ? "Plaque drives tau rise (xDrv) and AD toll splits across tau level (xwL), tau rise (xwC), and amyloid (xwA)."
+        : adMode === "basic"
+          ? "v104 default: amyloid triggers tau after a lag; 100% of AD toll comes from tau level."
+          : "Alzheimer's amyloid/tau cascade disabled.";
+    adCard.appendChild(createEl("p", "control-hint ad-mode-hint", modeExplain));
+
+    if (adMode === "expanded") {
+      const expGrid = createEl("div", "control-grid");
+      for (const k of ["xDrv", "xwL", "xwC", "xwA"] as const) {
+        shownWorldKeys.add(k);
+        const def = paramMap.get(k);
+        if (!def) continue;
+        expGrid.appendChild(
+          this.buildControlNode(
+            "world",
+            def,
+            getWorldParamValue(curP, k),
+            getWorldParamValue(baseP, k),
+            (nextVal) => {
+              setWorldParamValue(this.settings, k, nextVal as number | boolean);
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+            () => {
+              resetWorldParam(this.settings, this.baselineSettings, k);
+              this.renderWorldControls();
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+          ),
+        );
+      }
+      adCard.appendChild(expGrid);
+    }
+    root.appendChild(adCard);
+
+    // Card 2: Causal Chains & Baseline Determinants
+    const chainPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
+      { key: "aging", label: "Aging" },
+      { key: "mets", label: "Cardiometabolic" },
+      { key: "stroke", label: "Stroke" },
+      { key: "late", label: "LATE" },
+      { key: "lewy", label: "Lewy" },
+      { key: "ftld", label: "FTLD" },
+      { key: "sleep", label: "Sleep" },
+      { key: "engage", label: "Engagement" },
+      { key: "term", label: "Terminal" },
+    ];
+    const detPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
+      { key: "edu", label: "Education" },
+      { key: "gen", label: "APOE & PRS" },
+      { key: "rare", label: "Rare Genetics" },
+      { key: "reserve", label: "Reserve" },
+      { key: "resil", label: "Resilience" },
+      { key: "child", label: "Childhood" },
+    ];
+
+    const chainsCard = createEl("section", "essential-card");
+    const chainsHdr = createEl("div", "essential-card-hdr");
+    chainsHdr.appendChild(createEl("span", "essential-card-title", "Causal Chains & Determinants"));
+    const onCount = chainPills.filter((c) => Boolean(getWorldParamValue(curP, c.key))).length;
+    chainsHdr.appendChild(createEl("span", "summary-meta", `${onCount} / ${chainPills.length} ON`));
+    chainsCard.appendChild(chainsHdr);
+
+    const buildPillGrid = (
+      items: readonly { readonly key: keyof WorldParams; readonly label: string }[],
+    ): HTMLElement => {
+      const grid = createEl("div", "essential-pill-grid");
+      for (const item of items) {
+        shownWorldKeys.add(item.key);
+        const def = paramMap.get(item.key);
+        const active = Boolean(getWorldParamValue(curP, item.key));
+        const baseActive = Boolean(getWorldParamValue(baseP, item.key));
+        const btn = createEl("button", "essential-chain-pill", item.label);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        btn.classList.toggle("is-modified", active !== baseActive);
+        if (def?.description) {
+          btn.title = `${def.label} — ${def.description}`;
+        }
+        btn.addEventListener("click", () => {
+          const next = !getWorldParamValue(this.settings.world.p, item.key);
+          setWorldParamValue(this.settings, item.key, next);
+          this.renderWorldControls();
+          this.syncHudBadges();
+          this.scheduleEquationRefresh();
+        });
+        grid.appendChild(btn);
+      }
+      return grid;
+    };
+
+    chainsCard.appendChild(createEl("div", "essential-sub-label", "Pathology & Aging Chains"));
+    chainsCard.appendChild(buildPillGrid(chainPills));
+    chainsCard.appendChild(createEl("div", "essential-sub-label", "Baseline Determinants"));
+    chainsCard.appendChild(buildPillGrid(detPills));
+    root.appendChild(chainsCard);
+
+    // Card 3: Cohort & Core Thresholds
+    const coreKeys: readonly (keyof WorldParams)[] = [
+      "N",
+      "seed",
+      "studyYear",
+      "resFallDbl",
+      "demThresh",
+      "cogFloor",
+    ];
+    const coreCard = createEl("section", "essential-card");
+    const coreHdr = createEl("div", "essential-card-hdr");
+    coreHdr.appendChild(createEl("span", "essential-card-title", "Cohort & Core Thresholds"));
+    coreCard.appendChild(coreHdr);
+
+    const coreGrid = createEl("div", "control-grid");
+    for (const key of coreKeys) {
+      shownWorldKeys.add(key);
+      const def = paramMap.get(key);
+      if (!def) continue;
+      coreGrid.appendChild(
+        this.buildControlNode(
+          "world",
+          def,
+          getWorldParamValue(curP, key),
+          getWorldParamValue(baseP, key),
+          (nextVal) => {
+            setWorldParamValue(this.settings, key, nextVal as number | boolean);
+            this.syncHudBadges();
+            this.scheduleEquationRefresh();
+          },
+          () => {
+            resetWorldParam(this.settings, this.baselineSettings, key);
+            this.renderWorldControls();
+            this.syncHudBadges();
+            this.scheduleEquationRefresh();
+          },
+        ),
+      );
+    }
+    coreCard.appendChild(coreGrid);
+    root.appendChild(coreCard);
+
+    // Custom Lab Workspace Chains (if loaded) stay directly accessible in Essential mode
+    if (this.workspaceLoaded && this.workspaceLoaded.customChains.length > 0) {
+      for (const ch of this.workspaceLoaded.customChains) {
+        const wsCard = createEl("section", "essential-card");
+        const wsHdr = createEl("div", "essential-card-hdr");
+        wsHdr.appendChild(createEl("span", "essential-card-title", ch.label));
+        wsHdr.appendChild(createEl("span", "summary-meta", `ext.${ch.id}`));
+        wsCard.appendChild(wsHdr);
+        const curBag = this.settings.world.ext?.[ch.id] ?? {};
+        const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
+        const wsGrid = createEl("div", "control-grid");
+        for (const def of ch.paramsSchema) {
+          const curVal = curBag[def.key] ?? def.default;
+          const baseVal = baseBag[def.key] ?? def.default;
+          wsGrid.appendChild(
+            this.buildControlNode(
+              `world-ext-${ch.id}`,
+              def,
+              curVal,
+              baseVal,
+              (nextVal) => {
+                const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: nextVal };
+                this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+                this.syncHudBadges();
+                this.scheduleEquationRefresh();
+              },
+              () => {
+                const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: baseVal };
+                this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+                this.renderWorldControls();
+                this.syncHudBadges();
+                this.scheduleEquationRefresh();
+              },
+            ),
+          );
+        }
+        wsCard.appendChild(wsGrid);
+        root.appendChild(wsCard);
+      }
+    }
+
+    // Bottom expand bar with hidden calibration edit indicator
+    const diff = computeSettingsDiff(this.settings, this.baselineSettings);
+    const hiddenWorldEdits = diff.entries.filter(
+      (e) => e.section === "World Rules" && !shownWorldKeys.has(e.key),
+    ).length;
+    const expandBar = createEl("div", "tier-expand-bar");
+    expandBar.appendChild(
+      createEl(
+        "span",
+        undefined,
+        hiddenWorldEdits > 0
+          ? `Essential cockpit · ${hiddenWorldEdits} calibration/cohort edit${hiddenWorldEdits === 1 ? "" : "s"} active in All (412).`
+          : "Essential hypothesis cockpit · Kinetics, 21 groups & cohort curves in All (412).",
+      ),
+    );
+    const showAllBtn = createEl("button", "mini-btn", "Open All (412)");
+    showAllBtn.type = "button";
+    showAllBtn.addEventListener("click", () => this.setInspectorTier("all"));
+    expandBar.appendChild(showAllBtn);
+    root.appendChild(expandBar);
   }
 
   private syncWorldToggleInDom(key: keyof WorldParams, checked: boolean): void {
@@ -2963,7 +3210,7 @@ class BcasWebApp {
 
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
     const isGlobal = Boolean(filterText) || this.editedOnly;
-    if (!isGlobal && this.inspectorTier === "essential" && this.worldCategory !== "cohorts") return;
+    if (!isGlobal && this.inspectorTier === "essential") return;
     if (!isGlobal && this.worldCategory !== "all" && this.worldCategory !== "cohorts") return;
     const curDef = COHORT_CURVE_MAP.get(this.selectedCohortKey) ?? COHORT_CURVE_DEFS[0];
     if (!curDef) return;
@@ -3563,9 +3810,16 @@ class BcasWebApp {
       this.syncExpandAllButton();
     });
 
+    const isEssentialMeas = !filterText && !this.editedOnly && this.inspectorTier === "essential";
     const summary = createEl("summary");
     summary.appendChild(createEl("span", undefined, "Measurement Error & Attrition"));
-    summary.appendChild(createEl("span", "summary-meta", "15 phenotypes + dropout"));
+    summary.appendChild(
+      createEl(
+        "span",
+        "summary-meta",
+        isEssentialMeas ? "Essential (7 knobs)" : "15 phenotypes + dropout",
+      ),
+    );
     details.appendChild(summary);
 
     const body = createEl("div", "group-body");
@@ -3598,12 +3852,18 @@ class BcasWebApp {
     phenoWrap.append(head, phenoSelect);
     body.appendChild(phenoWrap);
 
+    const essentialMeasFields = new Set(["err", "val", "p1"]);
     const measGrid = createEl("div", "control-grid");
     const phenoDefs = measSections.byPhenotype.get(this.selectedMeasurePheno) ?? [];
     for (const def of phenoDefs) {
       const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
       const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
-      if (this.editedOnly && val === baseVal) continue;
+      const isMod = val !== baseVal;
+      if (this.editedOnly && !isMod) continue;
+      if (isEssentialMeas && !isMod) {
+        const fieldSuffix = def.key.split(".")[1] ?? "";
+        if (!essentialMeasFields.has(fieldSuffix)) continue;
+      }
       if (
         filterText &&
         !`${def.key} ${def.label} ${def.description}`.toLowerCase().includes(filterText)
@@ -3630,11 +3890,14 @@ class BcasWebApp {
     dropBar.appendChild(rstDropBtn);
     body.appendChild(dropBar);
 
+    const essentialDropKeys = new Set(["miss", "drop", "fu", "iv"]);
     const dropGrid = createEl("div", "control-grid");
     for (const def of measSections.dropout) {
       const val = getMeasurementParamValue(this.settings, def.key) ?? def.default;
       const baseVal = getMeasurementParamValue(this.baselineSettings, def.key) ?? def.default;
-      if (this.editedOnly && val === baseVal) continue;
+      const isMod = val !== baseVal;
+      if (this.editedOnly && !isMod) continue;
+      if (isEssentialMeas && !isMod && !essentialDropKeys.has(def.key)) continue;
       if (
         filterText &&
         !`${def.key} ${def.label} ${def.description}`.toLowerCase().includes(filterText)
@@ -3652,6 +3915,22 @@ class BcasWebApp {
       );
     }
     if (dropGrid.childElementCount > 0) body.appendChild(dropGrid);
+
+    if (isEssentialMeas) {
+      const measExpandBar = createEl("div", "tier-expand-bar");
+      measExpandBar.appendChild(
+        createEl(
+          "span",
+          undefined,
+          "Essential reliability & attrition levers shown · Age/CDR/sex multipliers & attrition ORs in All (412).",
+        ),
+      );
+      const showAllMeasBtn = createEl("button", "mini-btn", "Open All (412)");
+      showAllMeasBtn.type = "button";
+      showAllMeasBtn.addEventListener("click", () => this.setInspectorTier("all"));
+      measExpandBar.appendChild(showAllMeasBtn);
+      body.appendChild(measExpandBar);
+    }
 
     if (
       measGrid.childElementCount === 0 &&
