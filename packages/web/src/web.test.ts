@@ -144,12 +144,16 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     assert.equal(settings.world.p.ad, true);
     assert.equal(settings.world.p.adx, false);
 
-    // Ensure AD Mode & Pathways and AD Shared Kinetics cards split cleanly without overlap
+    // Ensure Alzheimer's Cascade is unified into a single `ad` group containing both expanded weights and kinetics
     const chainSec = worldSections.find((s) => s.id === "chains");
-    const adModeGrp = chainSec?.groups.find((g) => g.id === "ad");
-    const adKinGrp = chainSec?.groups.find((g) => g.id === "ad_kinetics");
-    assert.ok(adModeGrp?.params.some((d) => d.key === "xwL"));
-    assert.ok(adKinGrp?.params.some((d) => d.key === "amyK"));
+    const adGrp = chainSec?.groups.find((g) => g.id === "ad");
+    assert.equal(
+      chainSec?.groups.find((g) => g.id === "ad_kinetics"),
+      undefined,
+      "AD kinetics must be unified into the single `ad` group",
+    );
+    assert.ok(adGrp?.params.some((d) => d.key === "xwL"));
+    assert.ok(adGrp?.params.some((d) => d.key === "amyK"));
 
     // Verify Essential tier is focused (~20-35 high-leverage controls) and Guided Scenarios produce valid configs
     const essentialWorldCount = WORLD_PARAM_DEFS.filter((d) => isWorldParamEssential(d)).length;

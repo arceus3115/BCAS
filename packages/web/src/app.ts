@@ -2768,16 +2768,14 @@ class BcasWebApp {
           return getWorldParamValue(curP, k) !== getWorldParamValue(baseP, k);
         }).length;
 
-        const isAdModeGroup = grp.id === "ad";
-        const isAdKineticsGroup = grp.id === "ad_kinetics";
+        const isAdGroup = grp.id === "ad";
         const adMode = getAdCascadeMode(curP);
         const toggleKey = grp.toggleKey;
-        const isGroupEnabled =
-          isAdModeGroup || isAdKineticsGroup
-            ? adMode !== "off"
-            : toggleKey !== undefined
-              ? Boolean(getWorldParamValue(curP, toggleKey))
-              : true;
+        const isGroupEnabled = isAdGroup
+          ? adMode !== "off"
+          : toggleKey !== undefined
+            ? Boolean(getWorldParamValue(curP, toggleKey))
+            : true;
 
         const card = createEl("div", "group-card");
         card.dataset.groupId = grp.id;
@@ -2799,20 +2797,10 @@ class BcasWebApp {
 
         const summary = createEl("summary");
         summary.appendChild(createEl("span", undefined, grp.label));
-        if (isAdModeGroup || isAdKineticsGroup) {
+        if (isAdGroup) {
           const modeLabel =
             adMode === "expanded" ? "Expanded" : adMode === "basic" ? "Basic" : "Off";
-          summary.appendChild(
-            createEl(
-              "span",
-              `ad-mode-badge ad-mode-badge-${adMode}`,
-              isAdKineticsGroup
-                ? adMode === "off"
-                  ? "Inactive (AD Off)"
-                  : `Active (${modeLabel})`
-                : modeLabel,
-            ),
-          );
+          summary.appendChild(createEl("span", `ad-mode-badge ad-mode-badge-${adMode}`, modeLabel));
         }
         const metaSpan = createEl("span", "summary-meta", `${matchingParams.length}`);
         if (modCount > 0) {
@@ -2841,7 +2829,7 @@ class BcasWebApp {
         }
 
         const body = createEl("div", "group-body");
-        if (isAdModeGroup) {
+        if (isAdGroup) {
           const modeBox = createEl("div", "ad-mode-panel");
           const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
           const modeLegend = createEl("legend", "visually-hidden", "Alzheimer's cascade mode");
@@ -2870,21 +2858,11 @@ class BcasWebApp {
             adMode === "expanded"
               ? "Expanded: plaque drives tau rise (xDrv) and AD toll splits across tau level (xwL), tau rise (xwC), and amyloid (xwA). Untreated lives match Basic bit-for-bit at weights (1, 0, 0)."
               : adMode === "basic"
-                ? "Basic (v104 default): amyloid triggers tau after a lag; 100% of AD toll comes from tau level present (plaqueDrive = 0%). Shared kinetics below apply to both Basic and Expanded."
+                ? "Basic (v104 default): amyloid triggers tau after a lag; 100% of AD toll comes from tau level present (plaqueDrive = 0%)."
                 : "Off: Alzheimer's amyloid/tau cascade disabled (ad = false, adx = false).";
 
           modeBox.append(modeSwitch, createEl("p", "control-hint ad-mode-hint", modeExplain));
           body.appendChild(modeBox);
-        } else if (isAdKineticsGroup) {
-          body.appendChild(
-            createEl(
-              "p",
-              "control-hint ad-kinetics-hint",
-              adMode === "off"
-                ? "Shared AD onset, PET curve, pTau217, atrophy, and cognitive effect parameters (inactive while AD Cascade mode is Off)."
-                : `Shared AD onset, PET curve, pTau217, atrophy, and cognitive effect parameters — active under ${adMode === "expanded" ? "Expanded" : "Basic"} mode.`,
-            ),
-          );
         }
 
         if (modCount > 0) {
@@ -2902,13 +2880,8 @@ class BcasWebApp {
           body.appendChild(actionsBar);
         }
 
-        const grid = createEl("div", "control-grid");
-        for (const def of matchingParams) {
+        const buildWorldParamControl = (def: ParamDef): HTMLElement => {
           const key = def.key as keyof WorldParams;
-          // `ad` and `adx` are controlled by the unified 3-way Off / Basic / Expanded selector above
-          if (isAdModeGroup && (key === "ad" || key === "adx")) {
-            continue;
-          }
           const val = getWorldParamValue(curP, key);
           const baseVal = getWorldParamValue(baseP, key);
           const node = this.buildControlNode(
@@ -2931,14 +2904,44 @@ class BcasWebApp {
               this.scheduleEquationRefresh();
             },
           );
-          if (isAdModeGroup && AD_EXPANDED_ONLY_KEYS.has(key) && adMode !== "expanded") {
+          if (isAdGroup && AD_EXPANDED_ONLY_KEYS.has(key) && adMode !== "expanded") {
             node.classList.add("control-item-inactive-mode");
             node.title = "Applied when AD Cascade mode is set to Expanded";
           }
-          grid.appendChild(node);
-        }
+          return node;
+        };
 
-        body.appendChild(grid);
+        if (isAdGroup) {
+          const expParams = matchingParams.filter((d) =>
+            AD_EXPANDED_ONLY_KEYS.has(d.key as keyof WorldParams),
+          );
+          const sharedParams = matchingParams.filter(
+            (d) =>
+              d.key !== "ad" &&
+              d.key !== "adx" &&
+              !AD_EXPANDED_ONLY_KEYS.has(d.key as keyof WorldParams),
+          );
+          if (expParams.length > 0 && (adMode === "expanded" || isGlobal)) {
+            body.appendChild(createEl("div", "essential-sub-label", "Expanded Pathway Weights"));
+            const expGrid = createEl("div", "control-grid");
+            for (const def of expParams) expGrid.appendChild(buildWorldParamControl(def));
+            body.appendChild(expGrid);
+          }
+          if (sharedParams.length > 0) {
+            body.appendChild(
+              createEl("div", "essential-sub-label", "Onset, Biomarker & Clinical Kinetics"),
+            );
+            const sharedGrid = createEl("div", "control-grid");
+            for (const def of sharedParams) sharedGrid.appendChild(buildWorldParamControl(def));
+            body.appendChild(sharedGrid);
+          }
+        } else {
+          const grid = createEl("div", "control-grid");
+          for (const def of matchingParams) {
+            grid.appendChild(buildWorldParamControl(def));
+          }
+          body.appendChild(grid);
+        }
         details.appendChild(body);
         card.appendChild(details);
         secBlock.appendChild(card);
@@ -3075,7 +3078,7 @@ class BcasWebApp {
       if (!sec) return [];
       const out: { readonly key: keyof WorldParams; readonly label: string }[] = [];
       for (const grp of sec.groups) {
-        if (!grp.toggleKey || grp.id === "ad" || grp.id === "ad_kinetics") continue;
+        if (!grp.toggleKey || grp.id === "ad") continue;
         out.push({
           key: grp.toggleKey,
           label: shortLabels[grp.toggleKey] ?? grp.label,
