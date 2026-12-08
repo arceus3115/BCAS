@@ -117,6 +117,13 @@ import {
   renderWorldPrevalenceByAgeSvg,
   renderWorldSurvivalSvg,
 } from "./svg.ts";
+import {
+  byId,
+  clearElement,
+  createEl,
+  mountSvgSafe as mountSvg,
+  renderKpiCards,
+} from "./ui-kit.ts";
 
 type RequestWithoutId =
   | {
@@ -164,57 +171,9 @@ type StudyCategory =
   | "followup"
   | "intervention";
 
-function byId<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) {
-    throw new Error(`Missing required DOM element #${id}`);
-  }
-  return el as T;
-}
-
-function clearElement(el: Element): void {
-  el.replaceChildren();
-}
-
-function createEl<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-function mountSvg(host: HTMLElement, svgMarkup: string): void {
-  clearElement(host);
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(svgMarkup, "image/svg+xml");
-  const svgRoot = doc.documentElement;
-  if (svgRoot && svgRoot.tagName.toLowerCase() === "svg") {
-    host.appendChild(document.importNode(svgRoot, true));
-    return;
-  }
-  host.appendChild(createEl("p", "placeholder-note", "Unable to render SVG chart."));
-}
-
 function fmtOpt(value: number | null | undefined, digits = 3, suffix = ""): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "N/A";
   return `${value.toFixed(digits)}${suffix}`;
-}
-
-function renderKpiCards(
-  host: HTMLElement,
-  cards: readonly { readonly label: string; readonly value: string }[],
-): void {
-  clearElement(host);
-  for (const item of cards) {
-    const card = createEl("div", "kpi-card");
-    card.appendChild(createEl("div", "kpi-label", item.label));
-    card.appendChild(createEl("div", "kpi-value", item.value));
-    host.appendChild(card);
-  }
 }
 
 function deriveStep(min: number, max: number, explicitStep?: number, integer?: boolean): number {

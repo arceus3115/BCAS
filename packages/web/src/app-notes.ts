@@ -6,6 +6,7 @@
 import type { StructuredEquation, WorldEquationsSummary, WorldParams } from "@bcas/core";
 import { MATHML_NS, type MathMlNode, parseLatexToMathMlAst } from "./latex-mathml.ts";
 import type { NormalizedInsightsDocument } from "./state.ts";
+import { byId, clearElement, createEl } from "./ui-kit.ts";
 
 export type InsightsCategoryFilter = "all" | "puzzle" | "calibration" | "mechanic";
 export type InsightsSortOrder = "latest" | "chronological";
@@ -17,29 +18,6 @@ export type EquationsCategoryFilter =
   | "clinical"
   | "mortality";
 export type EquationsRenderMode = "rendered" | "latex";
-
-function byId<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) {
-    throw new Error(`Missing required DOM element #${id}`);
-  }
-  return el as T;
-}
-
-function clearElement(el: Element): void {
-  el.replaceChildren();
-}
-
-function createEl<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 export function formatYyMmDd(raw: string | null): string {
   if (!raw || !/^\d{6}$/.test(raw)) return raw ?? "";
