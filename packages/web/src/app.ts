@@ -717,30 +717,6 @@ class BcasWebApp {
         if (tab) this.selectTab(tab, false);
       });
     }
-
-    // Scroll-edge fade fallback when scroll-driven animations are unsupported (tabs guide)
-    if (
-      typeof IntersectionObserver === "function" &&
-      (typeof CSS === "undefined" || !CSS.supports("animation-timeline", "scroll()"))
-    ) {
-      const firstTab = this.tabButtons[0];
-      const lastTab = this.tabButtons[this.tabButtons.length - 1];
-      if (firstTab && lastTab) {
-        const observer = new IntersectionObserver(
-          (entries) => {
-            for (const { target, intersectionRatio } of entries) {
-              tablist.classList.toggle(
-                target === firstTab ? "more-start" : "more-end",
-                intersectionRatio < 1,
-              );
-            }
-          },
-          { root: tablist, threshold: 1, rootMargin: "1px" },
-        );
-        observer.observe(firstTab);
-        observer.observe(lastTab);
-      }
-    }
   }
 
   private selectTabById(tabId: string): void {
@@ -792,7 +768,6 @@ class BcasWebApp {
       "Workspace";
     document.title = `${tabTitle} — BCAS`;
 
-    selected.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (moveFocus) {
       selected.focus();
     }

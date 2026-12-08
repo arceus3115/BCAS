@@ -576,83 +576,26 @@ select {
   position: relative;
 }
 
-/* Top Horizontal Study-Flow Pipeline Rail */
+/* Top Horizontal Study-Flow Pipeline Rail (Stationary, zero horizontal scroll) */
 .pipeline-rail-nav {
   max-inline-size: 1680px;
-  margin: 0.45rem auto 0;
+  margin: 0.4rem auto 0;
 }
 
 .pipeline-rail {
-  --fade-size: 2.25rem;
-  --fade-dir: right;
-  --fade-start-pos: 0;
-  --fade-end-pos: 100%;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
-  overflow-x: auto;
-  padding-block: 0.15rem 0.2rem;
-  scroll-snap-type: inline proximity;
-  scroll-padding-inline: var(--fade-size);
-  scrollbar-width: none;
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 /
-    var(--fade-start) 100% no-repeat no-clip,
-    linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end)
-    100% no-repeat no-clip;
-}
-
-.pipeline-rail::-webkit-scrollbar {
-  display: none;
-}
-
-@supports (animation-timeline: scroll()) {
-  .pipeline-rail {
-    animation:
-      rail-reveal-fade-start linear both,
-      rail-hide-fade-end linear both;
-    animation-timeline: scroll(self inline);
-    animation-range:
-      0 var(--fade-size),
-      calc(100% - var(--fade-size)) 100%;
-  }
-}
-
-@supports not (animation-timeline: scroll()) {
-  .pipeline-rail {
-    transition:
-      --fade-start 0.2s,
-      --fade-end 0.2s;
-  }
-
-  .pipeline-rail.more-start {
-    --fade-start: var(--fade-size);
-  }
-
-  .pipeline-rail.more-end {
-    --fade-end: var(--fade-size);
-  }
-}
-
-@keyframes rail-reveal-fade-start {
-  to {
-    --fade-start: var(--fade-size);
-  }
-}
-
-@keyframes rail-hide-fade-end {
-  from {
-    --fade-end: var(--fade-size);
-  }
+  gap: 0.4rem;
+  overflow: visible;
+  padding-block: 0.1rem;
 }
 
 .rail-group {
-  flex: none;
   display: inline-flex;
-  align-items: stretch;
-  gap: 0.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.22rem;
 }
 
 .rail-group-true {
@@ -782,59 +725,48 @@ select {
 
 .rail-stage {
   flex: none;
-  scroll-snap-align: start;
   position: relative;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  gap: 0.08rem;
-  padding: 0.34rem 0.65rem 0.4rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  background: var(--surface);
+  min-block-size: 32px;
+  padding: 0.24rem 0.58rem;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  background: transparent;
   color: var(--text);
   font: inherit;
-  text-align: start;
+  text-align: center;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .rail-stage:hover {
-  border-color: var(--accent);
+  border-color: var(--border);
   background: var(--surface-elev);
 }
 
 .rail-stage[aria-selected="true"] {
   border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent-soft) 55%, var(--surface));
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
-.rail-stage[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0.4rem 0;
-  border-block-end: 3px solid var(--accent);
-  border-radius: 2px;
+.rail-group-true .rail-stage[aria-selected="true"] {
+  border-color: var(--cb-teal);
+  background: var(--cb-teal);
+  color: #ffffff;
 }
 
 .rail-title {
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
 }
 
 .rail-badge {
-  font-size: 0.68rem;
-  line-height: 1.2;
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.rail-stage[aria-selected="true"] .rail-badge {
-  color: var(--text);
+  display: none;
 }
 
 .rail-arrow {
@@ -844,58 +776,43 @@ select {
   justify-content: center;
   color: var(--muted);
   font-weight: 700;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   padding-inline: 0.02rem;
   user-select: none;
 }
 
 .rail-divider {
-  flex: none;
-  align-self: stretch;
-  inline-size: 2px;
-  min-block-size: 2rem;
-  margin-inline: 0.25rem;
-  border-radius: 2px;
-  background: var(--util-border);
+  display: none;
 }
 
 .rail-util {
   flex: none;
-  scroll-snap-align: start;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 36px;
-  padding: 0.35rem 0.72rem 0.4rem;
-  border: 1px solid var(--util-border);
-  border-radius: 0.45rem;
-  background: var(--surface);
+  min-block-size: 32px;
+  padding: 0.24rem 0.58rem;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  background: transparent;
   color: var(--util-accent);
   font: inherit;
-  font-size: 0.79rem;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .rail-util:hover {
-  border-color: var(--util-accent);
+  border-color: var(--util-border);
   background: color-mix(in oklab, var(--util-soft) 55%, var(--surface));
 }
 
 .rail-util[aria-selected="true"] {
   border-color: var(--util-accent);
-  background: var(--util-soft);
-  color: var(--util-accent);
-}
-
-.rail-util[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0.4rem 0;
-  border-block-end: 3px solid var(--util-accent);
-  border-radius: 2px;
+  background: var(--util-accent);
+  color: #ffffff;
 }
 
 /* Popover config panel (viewport-aware anchor positioning with @supports gate) */
