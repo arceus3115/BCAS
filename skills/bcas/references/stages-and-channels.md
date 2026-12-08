@@ -19,4 +19,5 @@ Canonical stages (9, topological order):
 
 ## Open `extraChannels` & Extensible Stage Config Flow
 - Any channel declared on a `CausalChainPlugin` is automatically allocated in `PopulationStore`/`StudyYearSnapshot`, included in `AnalysisStageOutput.extraChannelSummaries`, and exported in `studyyear.csv`, `visits.csv`, and `dictionary.csv`.
-- Custom stage settings serialize cleanly under optional `SettingsDocument.stages[stageId]` (automatically forwarded by `settingsToStageConfigs()`, linted by `bcas lint`, and tracked by Web UI diff/revert).
+- Custom stage settings serialize cleanly under optional `SettingsDocument.stages[stageId]` (automatically forwarded by `settingsToStageConfigs()`, linted by `bcas lint`, indexed in `⌘K`, rendered in the Left Inspector Study Pipeline honoring `ParamDef.tier`, and tracked by Web UI diff/revert).
+- Return a flat `summary: Record<string, number | string | boolean>` object on custom stage output so the Web UI automatically displays native KPI metric cards without custom panel boilerplate.

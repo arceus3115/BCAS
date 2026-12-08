@@ -76,6 +76,12 @@ function generateChainFiles(
 /**
  * Custom causal chain: ${title}
  * Replace exploratory defaults with empirical values & citations before promoting a verified mockup.
+ *
+ * UI Integration Contract:
+ * - The boolean \`enabled\` param places this chain as a native pill inside the Web UI
+ *   "Causal Chains & Determinants" card and counts toward "X / N chains ON".
+ * - Tag high-leverage hypothesis controls \`tier: "essential"\` (shown inline when ON) and
+ *   deep kinetics/thresholds \`tier: "calibration"\` (shown in "All (412)" and via search/⌘K).
  */
 export const ${camel}Chain: CausalChainPlugin<WorldParams> = defineCausalChain({
   id: "${id}",
@@ -87,6 +93,7 @@ export const ${camel}Chain: CausalChainPlugin<WorldParams> = defineCausalChain({
       label: "Enable ${title}",
       type: "boolean",
       group: "${id}",
+      tier: "essential",
       default: true,
       basis: "assumption",
       description: "Enable or disable ${title} causal effects.",
@@ -96,6 +103,7 @@ export const ${camel}Chain: CausalChainPlugin<WorldParams> = defineCausalChain({
       label: "Annual episodic memory shift",
       type: "number",
       group: "${id}",
+      tier: "essential",
       default: -0.005,
       min: -0.2,
       max: 0.2,
@@ -104,6 +112,7 @@ export const ${camel}Chain: CausalChainPlugin<WorldParams> = defineCausalChain({
       basis: "exploratory",
       description: "Annual episodic memory slope shift for exposed adults aged >= 50.",
     },
+    // Add deep kinetics/threshold knobs with \`tier: "calibration"\` so the Essential cockpit stays scannable.
   ],
   extraChannels: [
     {
@@ -245,6 +254,14 @@ export interface ${pascal}Output {
   readonly summary: Record<string, number | string | boolean>;
 }
 
+/**
+ * Custom study stage: ${title}
+ *
+ * UI Integration Contract:
+ * - \`paramsSchema\` auto-renders in the Left Inspector Study Pipeline (tag core levers
+ *   \`tier: "essential"\` and deep knobs \`tier: "calibration"\`) and indexes into ⌘K search.
+ * - Return a flat \`summary\` record of key metrics so the Web UI renders native KPI cards.
+ */
 export const ${camel}Stage = defineImagineStage<
   ${pascal}Config,
   ${pascal}Output
@@ -259,6 +276,7 @@ export const ${camel}Stage = defineImagineStage<
       label: "Enable ${title}",
       type: "boolean",
       group: "${id}",
+      tier: "essential",
       default: true,
       basis: "exploratory",
       description: "Toggle execution of custom stage ${id}.",

@@ -47,9 +47,12 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
 
 ## Non-Negotiable Scientific & UI Integration Rules
 - **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.
-- **Grounding Required**: Every custom parameter, `extraChannel`, and reality check must declare `basis: "empirical" | "assumption" | "exploratory"`, `unit`, and `citation` (when empirical).
+- **Grounding & Tier Contract**: Every custom `ParamDef` must declare `tier: "essential" | "calibration"`, `basis: "empirical" | "assumption" | "exploratory"`, `unit`, and `citation` (when empirical). Every `extraChannel` and reality check must declare `basis` and `unit`.
 - **PRNG Isolation**: Always draw plugin randomness via `ctx.streamId("var")` / `state.streamId("var")` (`streamIdFor`) so unrelated counterfactual draws stay bit-identical.
-- **Seamless Inspector Placement**: Place all new biological pathways, causal chains, and baseline determinants inside the **Causal Chains & Determinants** card (expose a boolean `enabled` / `toggleKey` param so they appear natively as toggle pills in the `Essential` cockpit and count in `X / N chains ON`, never as detached extra sidebar cards or duplicate toolbar controls). New study stages/tools register via `WebStagePlugin`.
+- **Seamless UI Placement (Single Locus of Control)**:
+  - **Causal Chains & Determinants**: Every biological pathway/determinant (`defineCausalChain`) MUST expose a boolean `enabled` toggle (`tier: "essential"`). It auto-integrates as a native pill inside the **Causal Chains & Determinants** card (`X / N chains ON`), expands its `essential` params inline (deep `calibration` params live in `All (412)`), and wires into `⌘K` search, Settings Diff/Revert (`world.ext`), and Live Equations — never create detached extra sidebar cards or duplicate toolbar toggles.
+  - **Study Stages & Tools**: Every custom stage (`defineImagineStage` / `WebStagePlugin`) auto-renders its `paramsSchema` in the Left Inspector Study Pipeline (respecting `tier`) and indexes into `⌘K` + Diff/Revert (`stages.<id>`). Return a flat `summary` metric map in stage output so the Web UI renders native KPI cards automatically.
+  - **Safe Frontend Primitives**: When authoring custom Web UI visuals, use `ui-kit.ts` (`createEl`, `parseSvgSafe`, `mountSvgSafe`), include `xmlns` + `role="img"` + `aria-label` on SVGs, and never use `innerHTML`.
 
 ## Reference Guides (Read Only When Authoring That Extension Type)
 - Biological hooks & causal DAG: `references/chains-and-hooks.md`

@@ -104,3 +104,33 @@ BCAS is designed so researchers and engineers can add new causal chains, study s
    - Interactive pills, tokens, and toolbar controls must enforce `min-block-size >= 32px` (`>= 44px` on coarse pointers) and explicit `@media (forced-colors: active)` styles.
    - Maintain full keyboard parity (`⌘K` command/parameter palette, `[` inspector toggle, arrow-key trajectory scrubbing, native `<dialog>` and `popover`).
 
+---
+
+## 6. Building Future Features & Testing Hypotheses (Consistency Playbook)
+
+Whenever adding a new simulator mechanism, study tool, empirical check, or hypothesis test, follow this consistent end-to-end contract so new features feel native across CLI, MCP, and Web UI:
+
+1. **Follow the 5-Stage Hypothesis Loop**
+   - **Spec**: State the scientific hypothesis, target population/units, and expected reality-check impact (`bcas spec <slug> --type <chain|stage|check> --hypothesis "..."`).
+   - **Inspect before reading core**: Use `bcas inspect <chains|stages|checks|params|store|units|impact>` instead of scanning large core files.
+   - **Scaffold**: Start from `bcas scaffold <chain|stage|check> <id>` so types, tests, `tier`, `basis`, and Snapshot-Replay Parity checks are wired from minute one.
+   - **Two-Speed Verification**: Use `bcas check --fast` (`N=10,000`) for rapid draft iteration only (never treat tail counts at `N=10k` as calibrated); finalize with `bcas check --save <slug>` (`N=120,000`) and paired counterfactual comparisons (`bcas mockup --compare <runA> <runB>` or `compareWorlds()`).
+   - **Record Puzzles Honestly**: Never fudge parameters to force a single check into range. Run `--sensitivity` / `--sweep` and log trade-offs with `bcas promote-insight <slug> --title "..." --puzzle`.
+2. **Consistent `ParamDef` Schema Contract (Single Source of Truth)**
+   - Every parameter MUST declare `key`, `label`, `type`, `group`, `tier: "essential" | "calibration"`, `default`, numeric `min`/`max`/`step` (where applicable), `unit`, `basis: "empirical" | "assumption" | "exploratory"`, `citation` (required when `empirical`), and a concise `description`.
+   - Tag the chain/stage master toggle and 1–4 primary hypothesis levers `tier: "essential"`; tag deep rate constants, curve exponents, and secondary multipliers `tier: "calibration"` so the default `Essential` cockpit stays scannable while `All (412)` exposes full control.
+3. **Clean UI Integration by Extension Type**
+   - **Biological Pathways & Determinants (`CausalChainPlugin`)**:
+     - Include a boolean `enabled` toggle (`tier: "essential"`), declare `extraChannels` for any new latent variables, implement `formatEquations`, and draw randomness exclusively via `ctx.streamId("var")` / `state.streamId("var")`.
+     - Automatically integrates into: **Causal Chains & Determinants** card (`Essential` toggle pill + `X / N chains ON` counter + inline essential params, full params in `All (412)`), `⌘K` search, **Review Modified** diff/revert (`world.ext`), Live MathML Equations, and CSV exports (`studyyear.csv`, `visits.csv`, `dictionary.csv`).
+   - **Study Stages & Analysis Tools (`StagePlugin` / `WebStagePlugin`)**:
+     - Author via `defineImagineStage` or `defineStageWrapper` and return a flat `summary` record of headline metrics so the Web UI automatically renders native KPI cards alongside structured JSON details.
+     - Register a `WebStagePlugin` (`registerWebStagePlugin`) only when custom charts/visuals are needed (built strictly with `ui-kit.ts` safe SVG/DOM primitives, never `innerHTML` or raw `DOMParser`). Stage parameters auto-render in the Left Inspector Study Pipeline, `⌘K` search, and diff/revert (`stages.<id>`); never duplicate parameters into stage toolbars.
+   - **Empirical Reality Checks (`RealityCheckPlugin`)**:
+     - Author via `defineRealityCheck` with exact cohort-matched denominators, `min`/`max`/`reference`, `unit`, `source`, and `basis`. Always evaluate all core + custom checks together.
+4. **Repository Completion Gate**
+   - Work on a dedicated feature branch and merge back to the working branch once verified.
+   - Run `npm run sync` whenever insights, chains, stages, checks, or skill templates change (keeps `insights-data.ts` and `skills/bcas/` byte-identical).
+   - Run `npm run check` (Biome lint/format + strict TS + full `node:test` suite) and `npm run build:web` whenever `packages/web/` changes.
+
+
