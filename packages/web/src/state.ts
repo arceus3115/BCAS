@@ -147,6 +147,15 @@ export function isWorldParamEssential(def: ParamDef): boolean {
   return ESSENTIAL_WORLD_PARAM_KEYS.has(def.key as keyof WorldParams);
 }
 
+/**
+ * Determine whether a custom plugin (`CausalChainPlugin` / `WebStagePlugin`) parameter
+ * belongs in the default `Essential` cockpit. Custom params default to Essential unless
+ * explicitly marked `tier: "calibration"`.
+ */
+export function isCustomParamEssential(def: ParamDef): boolean {
+  return def.tier !== "calibration";
+}
+
 const AD_MODE_PARAM_KEY_SET: ReadonlySet<string> = new Set<string>(AD_MODE_PARAM_KEYS);
 
 export function getAdCascadeMode(params: WorldParams): AdCascadeMode {
@@ -558,6 +567,7 @@ export interface ParamDiffEntry {
   readonly unit?: string;
   readonly revertKind:
     | "worldParam"
+    | "worldExt"
     | "cohortCurve"
     | "measureRule"
     | "dropout"
@@ -613,6 +623,34 @@ export function computeSettingsDiff(
         revertKind: "worldParam",
         revertTarget: def.key,
       });
+    }
+  }
+
+  // 1b. Custom causal chain extension parameters (`settings.world.ext[chainId]`)
+  const extChainIds = new Set<string>([
+    ...Object.keys(current.world.ext ?? {}),
+    ...Object.keys(baseline.world.ext ?? {}),
+  ]);
+  for (const chainId of [...extChainIds].sort()) {
+    const curBag = current.world.ext?.[chainId] ?? {};
+    const baseBag = baseline.world.ext?.[chainId] ?? {};
+    const paramKeys = new Set<string>([...Object.keys(curBag), ...Object.keys(baseBag)]);
+    for (const key of [...paramKeys].sort()) {
+      const curVal = curBag[key];
+      const baseVal = baseBag[key];
+      if (JSON.stringify(curVal) !== JSON.stringify(baseVal)) {
+        entries.push({
+          scope: "world",
+          section: "Custom Chain",
+          group: `ext.${chainId}`,
+          key: `ext.${chainId}.${key}`,
+          label: `${chainId}.${key}`,
+          baselineValue: fmtDiffVal(baseVal),
+          currentValue: fmtDiffVal(curVal),
+          revertKind: "worldExt",
+          revertTarget: `${chainId}:${key}`,
+        });
+      }
     }
   }
 
@@ -868,6 +906,35 @@ export function revertSettingsDiffEntry(
     case "worldParam":
       resetWorldParam(settings, baseline, entry.revertTarget as keyof WorldParams);
       break;
+    case "worldExt": {
+      const colonIdx = entry.revertTarget.indexOf(":");
+      if (colonIdx > 0) {
+        const chainId = entry.revertTarget.slice(0, colonIdx);
+        const paramKey = entry.revertTarget.slice(colonIdx + 1);
+        const baseBag = baseline.world.ext?.[chainId];
+        const hasBase = baseBag !== undefined && Object.hasOwn(baseBag, paramKey);
+        const nextExt: Record<string, Record<string, string | number | boolean>> = {};
+        for (const [cid, bag] of Object.entries(settings.world.ext ?? {})) {
+          nextExt[cid] = { ...bag };
+        }
+        if (hasBase && baseBag[paramKey] !== undefined) {
+          const nextBag = { ...(nextExt[chainId] ?? {}), [paramKey]: baseBag[paramKey] };
+          nextExt[chainId] = nextBag;
+          settings.world.ext = nextExt;
+        } else if (nextExt[chainId]) {
+          delete nextExt[chainId][paramKey];
+          if (Object.keys(nextExt[chainId]).length === 0) {
+            delete nextExt[chainId];
+          }
+          if (Object.keys(nextExt).length === 0) {
+            delete settings.world.ext;
+          } else {
+            settings.world.ext = nextExt;
+          }
+        }
+      }
+      break;
+    }
     case "cohortCurve":
       resetCohortCurve(settings, entry.revertTarget as CohortCurveKey, baseline);
       break;

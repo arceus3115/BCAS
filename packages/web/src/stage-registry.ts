@@ -267,11 +267,17 @@ export function getWebStageByTabId(tabId: string): WebStageDescriptor | undefine
   return BY_TAB_ID.get(tabId);
 }
 
-export function getStageStudyCategoryMap(): Readonly<Record<string, WebStudyCategory>> {
-  const out: Record<string, WebStudyCategory> = {};
+export function getStageStudyCategoryMap(): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
   for (const d of WEB_STAGE_DESCRIPTORS) {
     if (d.studyCategory !== undefined) {
       out[d.tabId] = d.studyCategory;
+    }
+  }
+  for (const plugin of dynamicWebStagePlugins.values()) {
+    const desc = buildWebStagePluginDescriptor(plugin);
+    if (desc.inspectorScope === "study") {
+      out[desc.tabId] = desc.canonicalStageId;
     }
   }
   return out;

@@ -36,8 +36,10 @@ import {
   getMeasurementControlSections,
   getSelectionStrategySchema,
   getStageControlSections,
+  getStageStudyCategoryMap,
   getWorldControlSections,
   handleWorkerRequest,
+  isCustomParamEssential,
   isWorldParamEssential,
   loadSettingsFromJsonText,
   normalizeInsightsDocument,
@@ -883,11 +885,54 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       assert.ok(timelinesIdx >= 0);
       assert.equal(imagineIdx, all.length - 1, "Imagine must always remain final slot");
       assert.equal(timelinesIdx, imagineIdx - 1, "Dynamic stage inserts before Imagine");
+      assert.equal(
+        getStageStudyCategoryMap()["tab-timelines"],
+        "biomarker_timelines",
+        "Dynamic WebStagePlugin must route its tab to its Study Pipeline inspector category",
+      );
       assert.equal(unregisterWebStagePlugin("timelines"), true);
       assert.equal(getAllWebStageDescriptors().length, WEB_STAGE_DESCRIPTORS.length);
     } finally {
       clearWebStagePlugins();
     }
+
+    // Verify custom plugin tier filtering & world.ext diff/revert round-trip
+    assert.equal(
+      isCustomParamEssential({
+        key: "enabled",
+        label: "Enable",
+        type: "boolean",
+        group: "synuclein",
+        default: true,
+        description: "Toggle",
+      }),
+      true,
+    );
+    assert.equal(
+      isCustomParamEssential({
+        key: "kineticsAlpha",
+        label: "Kinetics Alpha",
+        type: "number",
+        group: "synuclein",
+        tier: "calibration",
+        default: 0.2,
+        description: "Calibration slope",
+      }),
+      false,
+    );
+    const baseSettings = createDefaultSettings();
+    baseSettings.world.ext = { synuclein: { enabled: true, rate: -0.005 } };
+    const modSettings = structuredClone(baseSettings);
+    modSettings.world.ext = { synuclein: { enabled: false, rate: -0.012, extraKnob: 2 } };
+    const extDiff = computeSettingsDiff(modSettings, baseSettings);
+    assert.equal(extDiff.worldDiffCount, 3);
+    assert.ok(extDiff.entries.every((e) => e.revertKind === "worldExt" && e.scope === "world"));
+    for (const entry of extDiff.entries) {
+      revertSettingsDiffEntry(modSettings, baseSettings, entry);
+    }
+    assert.equal(computeSettingsDiff(modSettings, baseSettings).totalDiffCount, 0);
+    assert.equal(modSettings.world.ext?.synuclein?.enabled, true);
+    assert.equal(modSettings.world.ext?.synuclein?.extraKnob, undefined);
 
     // Hydrate WorkerSessionState with custom chain + custom reality check + custom stage
     const state = createWorkerSessionState();

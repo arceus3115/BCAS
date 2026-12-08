@@ -83,6 +83,7 @@ import {
   getStageControlSections,
   getWorldControlSections,
   getWorldParamValue,
+  isCustomParamEssential,
   isWorldParamEssential,
   loadSettingsFromJsonText,
   type NormalizedInsightsDocument,
@@ -169,7 +170,8 @@ type StudyCategory =
   | "measurement"
   | "analysis"
   | "followup"
-  | "intervention";
+  | "intervention"
+  | (string & {});
 
 function fmtOpt(value: number | null | undefined, digits = 3, suffix = ""): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "N/A";
@@ -434,18 +436,64 @@ class BcasWebApp {
           },
           renderPanel: (host, ctx) => {
             host.replaceChildren();
-            const heading = createEl("h3", undefined, st.label);
-            const desc = createEl(
-              "p",
-              "stage-subtitle",
-              st.description ?? `Custom workspace stage (${st.id})`,
+            const hdr = createEl("div", "panel-header");
+            const titleBlock = createEl("div");
+            titleBlock.append(
+              createEl("h2", undefined, st.label),
+              createEl(
+                "p",
+                "stage-subtitle",
+                st.description ?? `Custom workspace stage (${st.id})`,
+              ),
             );
-            const pre = createEl(
-              "pre",
-              "code-preview",
-              JSON.stringify(ctx.output ?? { status: "Run Study to compute output" }, null, 2),
+            const runBtn = createEl("button", "btn btn-primary btn-compact", "Run Study");
+            runBtn.type = "button";
+            runBtn.addEventListener("click", () => ctx.onRunPipeline());
+            hdr.append(titleBlock, runBtn);
+            (host as HTMLElement).appendChild(hdr);
+
+            if (!ctx.output || typeof ctx.output !== "object") {
+              (host as HTMLElement).appendChild(
+                createEl(
+                  "p",
+                  "placeholder-note",
+                  "Run Study to compute output for this custom stage. Parameters live in the Left Inspector.",
+                ),
+              );
+              return;
+            }
+
+            const outObj = ctx.output as Record<string, unknown>;
+            const summary =
+              typeof outObj.summary === "object" && outObj.summary !== null
+                ? (outObj.summary as Record<string, unknown>)
+                : null;
+            if (summary && Object.keys(summary).length > 0) {
+              const kpiGrid = createEl("div", "kpi-grid");
+              for (const [k, v] of Object.entries(summary)) {
+                const kpi = createEl("div", "kpi-card");
+                const formatted =
+                  typeof v === "number"
+                    ? Number.isInteger(v)
+                      ? v.toLocaleString("en-US")
+                      : v.toFixed(3)
+                    : String(v);
+                kpi.append(
+                  createEl("div", "kpi-label", k),
+                  createEl("div", "kpi-value", formatted),
+                );
+                kpiGrid.appendChild(kpi);
+              }
+              (host as HTMLElement).appendChild(kpiGrid);
+            }
+
+            const rawDetails = createEl("details", "group-card");
+            rawDetails.appendChild(
+              createEl("summary", undefined, "Structured stage output (JSON)"),
             );
-            (host as HTMLElement).append(heading, desc, pre);
+            const pre = createEl("pre", "code-preview", JSON.stringify(ctx.output, null, 2));
+            rawDetails.appendChild(pre);
+            (host as HTMLElement).appendChild(rawDetails);
           },
         });
       }
@@ -484,6 +532,7 @@ class BcasWebApp {
           true,
         );
       }
+      this.renderCategoryPills();
       this.renderAllControls();
       this.syncHudBadges();
     } catch {
@@ -1113,6 +1162,52 @@ class BcasWebApp {
         }
       }
 
+      // Index custom workspace causal chains (`world.ext.<chainId>`)
+      for (const ch of this.workspaceLoaded?.customChains ?? []) {
+        for (const def of ch.paramsSchema) {
+          const tierLabel = isCustomParamEssential(def) ? "Essential" : "Calibration";
+          items.push({
+            label: `${ch.label}: ${def.label} (ext.${ch.id}.${def.key})`,
+            meta: `Chain · ${tierLabel}`,
+            keywords: `${ch.id} ${ch.label} ${def.key} ${def.label} ${def.description}`,
+            run: () => {
+              this.setInspectorCollapsed(false);
+              if (!isCustomParamEssential(def) && this.inspectorTier !== "all") {
+                this.setInspectorTier("all");
+              }
+              this.setInspectorScope("world");
+              const filter = byId<HTMLInputElement>("param-filter");
+              filter.value = def.key;
+              this.renderInspectorByScope();
+              filter.focus();
+            },
+          });
+        }
+      }
+
+      // Index custom registered WebStagePlugins (`stages.<stageId>`)
+      for (const plugin of getRegisteredWebStagePlugins()) {
+        for (const def of plugin.paramsSchema ?? []) {
+          const tierLabel = isCustomParamEssential(def) ? "Essential" : "Calibration";
+          items.push({
+            label: `${plugin.title}: ${def.label} (${def.key})`,
+            meta: `Custom Stage · ${tierLabel}`,
+            keywords: `${plugin.id} ${plugin.title} ${def.key} ${def.label} ${def.description}`,
+            run: () => {
+              this.setInspectorCollapsed(false);
+              if (!isCustomParamEssential(def) && this.inspectorTier !== "all") {
+                this.setInspectorTier("all");
+              }
+              this.setInspectorScope("study");
+              const filter = byId<HTMLInputElement>("param-filter");
+              filter.value = def.key;
+              this.renderInspectorByScope();
+              filter.focus();
+            },
+          });
+        }
+      }
+
       return items;
     };
 
@@ -1319,6 +1414,9 @@ class BcasWebApp {
             { id: "analysis", label: "Analyze" },
             { id: "followup", label: "Follow-up" },
             { id: "intervention", label: "Trial" },
+            ...getRegisteredWebStagePlugins()
+              .filter((p) => (p.paramsSchema?.length ?? 0) > 0)
+              .map((p) => ({ id: p.canonicalStageId, label: p.title })),
           ];
 
     const activeId = this.inspectorScope === "world" ? this.worldCategory : this.studyCategory;
@@ -3121,6 +3219,7 @@ class BcasWebApp {
     for (const ch of customChains) {
       const toggleDef = resolveCustomToggleDef(ch);
       if (!toggleDef) continue;
+      shownWorldKeys.add(`ext.${ch.id}.${toggleDef.key}`);
       const curBag = this.settings.world.ext?.[ch.id] ?? {};
       const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
       const active = Boolean(curBag[toggleDef.key] ?? toggleDef.default);
@@ -3143,15 +3242,20 @@ class BcasWebApp {
     }
     chainsCard.appendChild(otherChainsGrid);
 
-    // Render active custom workspace chain parameters inline inside Causal Chains & Determinants
+    // Render active custom workspace chain Essential parameters inline inside Causal Chains & Determinants
     for (const ch of customChains) {
       const toggleDef = resolveCustomToggleDef(ch);
       if (!isCustomChainOn(ch)) continue;
-      const extraParams = ch.paramsSchema.filter((d) => d.key !== toggleDef?.key);
-      if (extraParams.length === 0) continue;
-
       const curBag = this.settings.world.ext?.[ch.id] ?? {};
       const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
+      const extraParams = ch.paramsSchema.filter((d) => {
+        if (d.key === toggleDef?.key) return false;
+        const curVal = curBag[d.key] ?? d.default;
+        const baseVal = baseBag[d.key] ?? d.default;
+        return isCustomParamEssential(d) || curVal !== baseVal;
+      });
+      if (extraParams.length === 0) continue;
+
       const wsSubRow = createEl("div", "essential-card-hdr");
       wsSubRow.appendChild(createEl("div", "essential-sub-label", ch.label));
       wsSubRow.appendChild(createEl("span", "summary-meta", `ext.${ch.id}`));
@@ -3160,6 +3264,7 @@ class BcasWebApp {
       const wsBox = createEl("div", "essential-ad-box");
       const wsGrid = createEl("div", "control-grid");
       for (const def of extraParams) {
+        shownWorldKeys.add(`ext.${ch.id}.${def.key}`);
         const curVal = curBag[def.key] ?? def.default;
         const baseVal = baseBag[def.key] ?? def.default;
         wsGrid.appendChild(
@@ -3237,7 +3342,7 @@ class BcasWebApp {
     // Bottom expand bar with hidden calibration edit indicator
     const diff = computeSettingsDiff(this.settings, this.baselineSettings);
     const hiddenWorldEdits = diff.entries.filter(
-      (e) => e.section === "World Rules" && !shownWorldKeys.has(e.key),
+      (e) => e.scope === "world" && !shownWorldKeys.has(e.key),
     ).length;
     const expandBar = createEl("div", "tier-expand-bar");
     expandBar.appendChild(
@@ -3605,6 +3710,114 @@ class BcasWebApp {
       }
 
       if (renderedCount === 0) continue;
+      details.appendChild(body);
+      card.appendChild(details);
+      root.appendChild(card);
+    }
+
+    // Auto-render registered custom WebStagePlugin parameters cleanly inside Left Inspector Study Pipeline
+    for (const plugin of getRegisteredWebStagePlugins()) {
+      const schema = plugin.paramsSchema ?? [];
+      if (schema.length === 0) continue;
+      if (
+        !isGlobal &&
+        this.studyCategory !== "all" &&
+        this.studyCategory !== plugin.canonicalStageId
+      ) {
+        continue;
+      }
+
+      const defaultCfg = plugin.defaultConfig ?? {};
+      const curCfg = getCustomStageConfig(this.settings, plugin.canonicalStageId, defaultCfg);
+      const baseCfg = getCustomStageConfig(
+        this.baselineSettings,
+        plugin.canonicalStageId,
+        defaultCfg,
+      );
+      const isEssentialStage = !isGlobal && this.inspectorTier === "essential";
+
+      const groupId = `stage-custom-${plugin.canonicalStageId}`;
+      const card = createEl("div", "group-card");
+      const details = createEl("details", "group-details");
+      details.dataset.groupId = groupId;
+      if (
+        this.studyCategory === plugin.canonicalStageId ||
+        filterText ||
+        this.editedOnly ||
+        this.openGroupIds.has(groupId)
+      ) {
+        details.open = true;
+      }
+      details.addEventListener("toggle", () => {
+        if (details.open) this.openGroupIds.add(groupId);
+        else this.openGroupIds.delete(groupId);
+        this.syncExpandAllButton();
+      });
+
+      let hiddenCalCount = 0;
+      const body = createEl("div", "group-body");
+      const grid = createEl("div", "control-grid");
+      let renderedCount = 0;
+
+      for (const def of schema) {
+        const curVal = (curCfg[def.key] ?? def.default) as number | boolean | string;
+        const baseVal = (baseCfg[def.key] ?? def.default) as number | boolean | string;
+        const isMod = curVal !== baseVal;
+        if (this.editedOnly && !isMod) continue;
+        if (isEssentialStage && !isCustomParamEssential(def) && !isMod) {
+          hiddenCalCount++;
+          continue;
+        }
+        if (filterText) {
+          const hay =
+            `${plugin.id} ${plugin.title} ${def.key} ${def.label} ${def.description}`.toLowerCase();
+          if (!hay.includes(filterText)) continue;
+        }
+        renderedCount++;
+        grid.appendChild(
+          this.buildControlNode(
+            `stage-${plugin.canonicalStageId}`,
+            def,
+            curVal,
+            baseVal,
+            (nextVal) => {
+              setCustomStageParamValue(this.settings, plugin.canonicalStageId, def.key, nextVal);
+              this.syncHudBadges();
+            },
+            () => {
+              setCustomStageParamValue(this.settings, plugin.canonicalStageId, def.key, baseVal);
+              this.renderStageControls();
+              this.syncHudBadges();
+            },
+          ),
+        );
+      }
+
+      if (renderedCount === 0 && hiddenCalCount === 0) continue;
+
+      const summary = createEl("summary");
+      summary.appendChild(createEl("span", undefined, plugin.title));
+      summary.appendChild(createEl("span", "summary-meta", `${renderedCount}`));
+      details.appendChild(summary);
+
+      if (renderedCount > 0) {
+        body.appendChild(grid);
+      }
+      if (hiddenCalCount > 0) {
+        const expandBar = createEl("div", "tier-expand-bar");
+        expandBar.appendChild(
+          createEl(
+            "span",
+            undefined,
+            `${hiddenCalCount} calibration parameter${hiddenCalCount === 1 ? "" : "s"} hidden in Essential.`,
+          ),
+        );
+        const showAllBtn = createEl("button", "mini-btn", "Open All (412)");
+        showAllBtn.type = "button";
+        showAllBtn.addEventListener("click", () => this.setInspectorTier("all"));
+        expandBar.appendChild(showAllBtn);
+        body.appendChild(expandBar);
+      }
       details.appendChild(body);
       card.appendChild(details);
       root.appendChild(card);
