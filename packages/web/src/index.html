@@ -31,6 +31,10 @@
         <button type="button" id="hud-diff-badge" class="hud-pill hud-pill-neutral" title="Review modified parameters">
           v104 Baseline
         </button>
+        <button type="button" id="btn-open-cmdk" class="btn btn-compact cmdk-trigger" aria-label="Open command and parameter search">
+          <span>Search params &amp; stages&hellip;</span>
+          <kbd class="kbd-chip" aria-hidden="true">&#8984;K</kbd>
+        </button>
       </div>
 
       <div class="hud-actions">
@@ -179,16 +183,24 @@
           </label>
         </div>
 
+        <div class="inspector-tier-row">
+          <fieldset class="scope-switch inspector-tier-switch">
+            <legend class="visually-hidden">Parameter complexity tier</legend>
+            <button type="button" id="tier-btn-essential" class="scope-btn" aria-pressed="true">Essential</button>
+            <button type="button" id="tier-btn-all" class="scope-btn" aria-pressed="false">All (412)</button>
+          </fieldset>
+          <button type="button" id="btn-toggle-all-groups" class="btn btn-compact" aria-expanded="false">
+            Expand all
+          </button>
+        </div>
+
         <div class="inspector-search-row">
           <label for="param-filter" class="visually-hidden">Filter parameters across all stages</label>
-          <input type="search" id="param-filter" placeholder="Search all World &amp; Study settings...">
+          <input type="search" id="param-filter" placeholder="Search all 412 World &amp; Study params...">
           <label class="edited-toggle">
             <input type="checkbox" id="filter-edited-only">
             <span>Edited</span>
           </label>
-          <button type="button" id="btn-toggle-all-groups" class="btn btn-compact" aria-expanded="false">
-            Expand all
-          </button>
         </div>
 
         <fieldset id="inspector-category-bar" class="category-pills" aria-label="Parameter category filter"></fieldset>
@@ -196,6 +208,13 @@
       </div>
 
       <div class="inspector-scroll">
+        <details id="scenarios-drawer" class="group-card scenarios-drawer">
+          <summary class="scenarios-summary">
+            <span>Guided Scenarios</span>
+            <span class="summary-meta">6 presets</span>
+          </summary>
+          <div id="scenarios-grid" class="scenarios-grid"></div>
+        </details>
         <div id="inspector-world-body">
           <div id="world-controls-root" class="controls-root"></div>
           <div id="cohort-controls-root" class="controls-root"></div>
@@ -1053,6 +1072,16 @@ npx bcas check --workspace ./my-lab-study --fast</code></pre>
       </div>
     </div>
     <div id="diff-dialog-body" class="diff-dialog-body"></div>
+  </dialog>
+
+  <dialog id="cmdk-dialog" class="cmdk-dialog" aria-labelledby="cmdk-title">
+    <div class="cmdk-header">
+      <h2 id="cmdk-title" class="visually-hidden">Command and parameter palette</h2>
+      <label for="cmdk-input" class="visually-hidden">Search all 412 parameters, scenarios, stages, and actions</label>
+      <input type="search" id="cmdk-input" class="cmdk-input" placeholder="Type a parameter, scenario, stage, or action (e.g. amyK, A4, LaTeX)...">
+      <button type="button" id="btn-cmdk-close" class="btn btn-compact" aria-label="Close command palette">Esc</button>
+    </div>
+    <ul id="cmdk-list" class="cmdk-list" aria-label="Matching commands and parameters"></ul>
   </dialog>
 
   <script type="module" src="./app.js"></script>

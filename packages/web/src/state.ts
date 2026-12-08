@@ -104,6 +104,49 @@ export const AD_EXPANDED_ONLY_KEYS: ReadonlySet<keyof WorldParams> = new Set<key
   "xwA",
 ]);
 
+/**
+ * Curated Essential-tier hypothesis levers shown by default in the inspector
+ * (matching the original simulator's high-level disclosure before drilling into
+ * all 412 empirical calibration & kinetics parameters).
+ */
+export const ESSENTIAL_WORLD_PARAM_KEYS: ReadonlySet<keyof WorldParams> = new Set<
+  keyof WorldParams
+>([
+  "N",
+  "seed",
+  "studyYear",
+  "child",
+  "edu",
+  "gen",
+  "rare",
+  "reserve",
+  "resil",
+  "resFallDbl",
+  "aging",
+  "ad",
+  "adx",
+  "xDrv",
+  "xwL",
+  "xwC",
+  "xwA",
+  "mets",
+  "stroke",
+  "lewy",
+  "ftld",
+  "sleep",
+  "engage",
+  "late",
+  "term",
+  "demThresh",
+  "cogFloor",
+]);
+
+export function isWorldParamEssential(def: ParamDef): boolean {
+  if (def.tier === "essential") return true;
+  if (def.tier === "calibration") return false;
+  return ESSENTIAL_WORLD_PARAM_KEYS.has(def.key as keyof WorldParams);
+}
+
 const AD_MODE_PARAM_KEY_SET: ReadonlySet<string> = new Set<string>(AD_MODE_PARAM_KEYS);
 
 export function getAdCascadeMode(params: WorldParams): AdCascadeMode {

@@ -63,6 +63,7 @@ import type {
   WorkspaceLoadedPayload,
   WorkspaceManifest,
 } from "./protocol.ts";
+import { GUIDED_SCENARIOS, type GuidedScenarioSpec } from "./scenarios.ts";
 import {
   buildWebStagePluginDescriptor,
   getRegisteredWebStagePlugins,
@@ -84,6 +85,7 @@ import {
   getStageControlSections,
   getWorldControlSections,
   getWorldParamValue,
+  isWorldParamEssential,
   loadSettingsFromJsonText,
   type NormalizedInsightsDocument,
   normalizeInsightsDocument,
@@ -211,6 +213,8 @@ class BcasWebApp {
   private lastRunPipelineWorldJson = "";
 
   private inspectorScope: "world" | "study" = "world";
+  private inspectorTier: "essential" | "all" = "essential";
+  private activeScenarioId: string | null = "v104_baseline";
   private inspectorAutoFollow = true;
   private activeTabId = "tab-world";
   private worldCategory: WorldCategory = "all";
@@ -274,7 +278,9 @@ class BcasWebApp {
     this.bindTabs();
     this.bindTopActions();
     this.bindInspectorToolbar();
+    this.bindCommandPalette();
     this.bindViewportControls();
+    this.renderGuidedScenarios();
     this.renderLifeTrackChips();
     this.renderAllControls();
     this.syncHudBadges();
@@ -959,7 +965,271 @@ class BcasWebApp {
     });
   }
 
+  private setInspectorTier(tier: "essential" | "all"): void {
+    this.inspectorTier = tier;
+    byId<HTMLButtonElement>("tier-btn-essential").setAttribute(
+      "aria-pressed",
+      tier === "essential" ? "true" : "false",
+    );
+    byId<HTMLButtonElement>("tier-btn-all").setAttribute(
+      "aria-pressed",
+      tier === "all" ? "true" : "false",
+    );
+    this.renderAllControls();
+  }
+
+  private renderGuidedScenarios(): void {
+    const host = byId<HTMLElement>("scenarios-grid");
+    clearElement(host);
+    for (const sc of GUIDED_SCENARIOS) {
+      const btn = createEl("button", "scenario-chip");
+      btn.type = "button";
+      btn.title = sc.description;
+      btn.setAttribute("aria-pressed", this.activeScenarioId === sc.id ? "true" : "false");
+      btn.append(
+        createEl("span", undefined, sc.title),
+        createEl("span", "scenario-chip-sub", sc.subtitle),
+      );
+      btn.addEventListener("click", () => {
+        void this.applyGuidedScenario(sc);
+      });
+      host.appendChild(btn);
+    }
+  }
+
+  private async applyGuidedScenario(sc: GuidedScenarioSpec): Promise<void> {
+    this.activeScenarioId = sc.id;
+    this.settings = sc.apply(this.baselineSettings);
+    if (sc.targetPreset) {
+      this.selectionPreset = sc.targetPreset as SelectionPresetId;
+    }
+    this.renderGuidedScenarios();
+    this.renderAllControls();
+    this.syncHudBadges();
+    this.selectTabById(sc.targetTabId);
+    await this.refreshEquations();
+    if (sc.requiresWorldRun) {
+      await this.runWorldAction();
+    }
+    await this.runPipelineAction();
+    this.setStatus(`Applied scenario: ${sc.title}`, true);
+  }
+
+  private bindCommandPalette(): void {
+    const dlg = byId<HTMLDialogElement>("cmdk-dialog");
+    const input = byId<HTMLInputElement>("cmdk-input");
+    const list = byId<HTMLUListElement>("cmdk-list");
+    const closeBtn = byId<HTMLButtonElement>("btn-cmdk-close");
+
+    interface CmdItem {
+      readonly label: string;
+      readonly meta: string;
+      readonly keywords: string;
+      readonly run: () => void;
+    }
+
+    const buildItems = (): CmdItem[] => {
+      const items: CmdItem[] = [
+        {
+          label: "Run World Simulation",
+          meta: "Action",
+          keywords: "run simulate world population",
+          run: () => void this.runWorldAction(),
+        },
+        {
+          label: "Run Study Pipeline",
+          meta: "Action",
+          keywords: "run study pipeline stages trial",
+          run: () => void this.runPipelineAction(),
+        },
+        {
+          label: "Toggle Settings Inspector ([)",
+          meta: "Action",
+          keywords: "toggle hide show inspector sidebar",
+          run: () => {
+            const pane = byId<HTMLElement>("inspector-pane");
+            this.setInspectorCollapsed(pane.dataset.collapsed !== "true");
+          },
+        },
+        {
+          label: "Review Modified Parameters vs. v104",
+          meta: "Action",
+          keywords: "diff modified changes baseline",
+          run: () => this.openDiffDialog(),
+        },
+      ];
+
+      for (const sc of GUIDED_SCENARIOS) {
+        items.push({
+          label: `Scenario: ${sc.title}`,
+          meta: sc.subtitle,
+          keywords: `${sc.id} ${sc.title} ${sc.subtitle} ${sc.description}`,
+          run: () => void this.applyGuidedScenario(sc),
+        });
+      }
+
+      for (const tab of this.tabButtons) {
+        const title =
+          tab.querySelector(".rail-title")?.textContent?.trim() ||
+          tab.textContent?.trim() ||
+          tab.id;
+        items.push({
+          label: `View: ${title}`,
+          meta: "Tab",
+          keywords: `tab view stage ${title} ${tab.id}`,
+          run: () => {
+            if (tab.id === "tab-imagine") {
+              tab.hidden = false;
+              byId<HTMLElement>("rail-arrow-imagine").hidden = false;
+            }
+            this.selectTabById(tab.id);
+          },
+        });
+      }
+
+      for (const sec of getWorldControlSections()) {
+        for (const grp of sec.groups) {
+          for (const def of grp.params) {
+            const tierLabel = isWorldParamEssential(def) ? "Essential" : "Calibration";
+            items.push({
+              label: `${def.label} (${def.key})`,
+              meta: `World · ${tierLabel}`,
+              keywords: `${def.key} ${def.label} ${def.description} ${grp.label}`,
+              run: () => {
+                this.setInspectorCollapsed(false);
+                if (!isWorldParamEssential(def) && this.inspectorTier !== "all") {
+                  this.setInspectorTier("all");
+                }
+                this.setInspectorScope("world");
+                const filter = byId<HTMLInputElement>("param-filter");
+                filter.value = def.key;
+                this.renderInspectorByScope();
+                filter.focus();
+              },
+            });
+          }
+        }
+      }
+
+      for (const st of getStageControlSections()) {
+        for (const def of st.params) {
+          items.push({
+            label: `${def.label} (${def.key})`,
+            meta: `Study · ${st.title}`,
+            keywords: `${def.key} ${def.label} ${def.description} ${st.title}`,
+            run: () => {
+              this.setInspectorCollapsed(false);
+              this.setInspectorScope("study");
+              const filter = byId<HTMLInputElement>("param-filter");
+              filter.value = def.key;
+              this.renderInspectorByScope();
+              filter.focus();
+            },
+          });
+        }
+      }
+
+      return items;
+    };
+
+    let visibleItems: CmdItem[] = [];
+    let activeIdx = 0;
+
+    const renderList = (): void => {
+      const q = input.value.trim().toLowerCase();
+      const all = buildItems();
+      visibleItems = (
+        q
+          ? all.filter((it) => `${it.label} ${it.meta} ${it.keywords}`.toLowerCase().includes(q))
+          : all
+      ).slice(0, 30);
+      activeIdx = 0;
+      clearElement(list);
+
+      if (visibleItems.length === 0) {
+        const li = createEl("li");
+        li.appendChild(createEl("p", "placeholder-note", "No matching parameters or commands."));
+        list.appendChild(li);
+        return;
+      }
+
+      visibleItems.forEach((item, idx) => {
+        const li = createEl("li");
+        const btn = createEl("button", `cmdk-item-btn${idx === activeIdx ? " is-active" : ""}`);
+        btn.type = "button";
+        btn.append(
+          createEl("span", undefined, item.label),
+          createEl("span", "cmdk-item-meta", item.meta),
+        );
+        btn.addEventListener("click", () => {
+          dlg.close();
+          item.run();
+        });
+        li.appendChild(btn);
+        list.appendChild(li);
+      });
+    };
+
+    const highlightActive = (): void => {
+      const btns = Array.from(list.querySelectorAll<HTMLButtonElement>(".cmdk-item-btn"));
+      btns.forEach((b, i) => {
+        b.classList.toggle("is-active", i === activeIdx);
+        if (i === activeIdx) b.scrollIntoView({ block: "nearest" });
+      });
+    };
+
+    const openPalette = (): void => {
+      input.value = "";
+      renderList();
+      if (!dlg.open) dlg.showModal();
+      input.focus();
+    };
+
+    byId<HTMLButtonElement>("btn-open-cmdk").addEventListener("click", openPalette);
+    closeBtn.addEventListener("click", () => dlg.close());
+    dlg.addEventListener("click", (ev) => {
+      if (ev.target === dlg) dlg.close();
+    });
+    input.addEventListener("input", renderList);
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (visibleItems.length > 0) {
+          activeIdx = (activeIdx + 1) % visibleItems.length;
+          highlightActive();
+        }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (visibleItems.length > 0) {
+          activeIdx = (activeIdx - 1 + visibleItems.length) % visibleItems.length;
+          highlightActive();
+        }
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        const chosen = visibleItems[activeIdx];
+        if (chosen) {
+          dlg.close();
+          chosen.run();
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        if (dlg.open) dlg.close();
+        else openPalette();
+      }
+    });
+  }
+
   private bindInspectorToolbar(): void {
+    byId<HTMLButtonElement>("tier-btn-essential").addEventListener("click", () => {
+      this.setInspectorTier("essential");
+    });
+    byId<HTMLButtonElement>("tier-btn-all").addEventListener("click", () => {
+      this.setInspectorTier("all");
+    });
     byId<HTMLButtonElement>("scope-btn-world").addEventListener("click", () => {
       this.setInspectorScope("world");
     });
@@ -2543,6 +2813,14 @@ class BcasWebApp {
           const key = d.key as keyof WorldParams;
           const isMod = getWorldParamValue(curP, key) !== getWorldParamValue(baseP, key);
           if (this.editedOnly && !isMod) return false;
+          if (
+            !isGlobal &&
+            this.inspectorTier === "essential" &&
+            !isWorldParamEssential(d) &&
+            !isMod
+          ) {
+            return false;
+          }
           if (!filterText) return true;
           const hay = `${d.key} ${d.label} ${d.description} ${d.citation ?? ""}`.toLowerCase();
           return hay.includes(filterText);
@@ -2819,6 +3097,17 @@ class BcasWebApp {
         root.appendChild(wsBlock);
       }
     }
+    if (!isGlobal && this.inspectorTier === "essential" && this.worldCategory !== "cohorts") {
+      const expandBar = createEl("div", "tier-expand-bar");
+      expandBar.appendChild(
+        createEl("span", undefined, "Showing Essential levers. Calibration & kinetics hidden."),
+      );
+      const showAllBtn = createEl("button", "mini-btn", "Show All (412)");
+      showAllBtn.type = "button";
+      showAllBtn.addEventListener("click", () => this.setInspectorTier("all"));
+      expandBar.appendChild(showAllBtn);
+      root.appendChild(expandBar);
+    }
   }
 
   private syncWorldToggleInDom(key: keyof WorldParams, checked: boolean): void {
@@ -2846,6 +3135,7 @@ class BcasWebApp {
 
     const filterText = byId<HTMLInputElement>("param-filter").value.trim().toLowerCase();
     const isGlobal = Boolean(filterText) || this.editedOnly;
+    if (!isGlobal && this.inspectorTier === "essential" && this.worldCategory !== "cohorts") return;
     if (!isGlobal && this.worldCategory !== "all" && this.worldCategory !== "cohorts") return;
     const curDef = COHORT_CURVE_MAP.get(this.selectedCohortKey) ?? COHORT_CURVE_DEFS[0];
     if (!curDef) return;
