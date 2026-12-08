@@ -919,6 +919,69 @@ select {
   display: flex;
 }
 
+.checks-delta-popover {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.22);
+  inline-size: min(460px, 92vw);
+  max-block-size: min(420px, 70dvh);
+  overflow-y: auto;
+}
+
+.checks-delta-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.35rem;
+}
+
+.checks-delta-body {
+  margin-block-start: 0.45rem;
+}
+
+.checks-delta-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.77rem;
+}
+
+.checks-delta-table th,
+.checks-delta-table td {
+  padding: 0.3rem 0.4rem;
+  border-block-end: 1px solid var(--border-soft);
+  text-align: start;
+}
+
+.checks-delta-table td {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.checks-delta-shifted {
+  background: color-mix(in srgb, var(--warn-bg) 55%, transparent);
+}
+
+@supports (position-area: block-end) {
+  #hud-checks-badge {
+    anchor-name: --checks-trigger;
+  }
+
+  .checks-delta-popover {
+    position-anchor: --checks-trigger;
+    inset: auto;
+    margin: 0;
+    margin-block-start: 0.35rem;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+}
+
 @supports (position-area: block-end) {
   #btn-config-menu {
     anchor-name: --config-trigger;

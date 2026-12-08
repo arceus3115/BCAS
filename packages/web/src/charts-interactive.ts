@@ -91,7 +91,8 @@ export function mountLifeDetailInteractive(
   modeSwitch.append(legendEl, btnSd, btnNorm);
   const tipNote = document.createElement("span");
   tipNote.className = "control-hint";
-  tipNote.textContent = "Scrub chart to inspect age • Hover legend row to isolate curve";
+  tipNote.textContent =
+    "Scrub with pointer or ←/→ keys (Shift = 5y, Enter to pin) • Hover legend row to isolate curve";
   modeBar.append(modeSwitch, tipNote);
 
   const chartHost = document.createElement("div");
@@ -128,7 +129,14 @@ export function mountLifeDetailInteractive(
       renderLifeDetailV104Svg(life, options.activeTracks, options.context),
     );
     if (!svgNode) return;
+    svgNode.setAttribute("tabindex", "0");
     chartHost.appendChild(svgNode);
+
+    const kbdLive = document.createElement("div");
+    kbdLive.className = "visually-hidden";
+    kbdLive.setAttribute("aria-live", "polite");
+    kbdLive.setAttribute("aria-atomic", "true");
+    chartHost.appendChild(kbdLive);
 
     const x0 = Number(readSvgDataAttr(svgNode, "x0") ?? life.baseAge ?? 40);
     const x1 = Number(readSvgDataAttr(svgNode, "x1") ?? 100);
@@ -303,6 +311,35 @@ export function mountLifeDetailInteractive(
       isPinnedAge = true;
       options.onRestAgeChange?.(restAge);
       updateCursor(restAge, true);
+    });
+
+    svgNode.addEventListener("keydown", (ev) => {
+      const ke = ev as KeyboardEvent;
+      const step = ke.shiftKey ? 5 : 1;
+      let nextAge: number | null = null;
+      if (ke.key === "ArrowLeft") nextAge = restAge - step;
+      else if (ke.key === "ArrowRight") nextAge = restAge + step;
+      else if (ke.key === "Home") nextAge = minAgePt;
+      else if (ke.key === "End") nextAge = maxAgePt;
+      else if (ke.key === "Enter" || ke.key === " ") {
+        ke.preventDefault();
+        isPinnedAge = !isPinnedAge;
+        updateCursor(restAge, isPinnedAge);
+        kbdLive.textContent = `${headerEl.textContent ?? ""}`;
+        return;
+      }
+      if (nextAge !== null) {
+        ke.preventDefault();
+        restAge = Math.max(minAgePt, Math.min(maxAgePt, nextAge));
+        isPinnedAge = true;
+        options.onRestAgeChange?.(restAge);
+        updateCursor(restAge, true);
+        const topSummary = activeTracks
+          .slice(0, 3)
+          .map((tr) => `${tr.label}: ${rowValueEls.get(tr.key)?.val.textContent ?? "—"}`)
+          .join(", ");
+        kbdLive.textContent = `Age ${restAge} (${life.birthYear + restAge}): ${topSummary}`;
+      }
     });
 
     updateCursor(restAge, false);

@@ -899,9 +899,18 @@ class BcasWebApp {
     byId<HTMLInputElement>("input-load-json").addEventListener("change", (ev) => {
       void this.handleJsonUpload(ev);
     });
-    byId<HTMLButtonElement>("hud-checks-badge").addEventListener("click", () => {
+    byId<HTMLButtonElement>("btn-popover-open-checks").addEventListener("click", () => {
+      const pop = document.getElementById("checks-delta-popover");
+      if (pop && "hidePopover" in pop && typeof pop.hidePopover === "function") {
+        pop.hidePopover();
+      }
       this.selectTabById("tab-checks");
     });
+    if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+      byId<HTMLButtonElement>("hud-checks-badge").addEventListener("click", () => {
+        this.selectTabById("tab-checks");
+      });
+    }
     byId<HTMLButtonElement>("btn-jump-checks").addEventListener("click", () => {
       this.selectTabById("tab-checks");
     });
@@ -4115,6 +4124,7 @@ class BcasWebApp {
     checksBadge.className = `hud-pill ${
       failCount > 0 ? "hud-pill-fail" : warnCount > 0 ? "hud-pill-warn" : "hud-pill-pass"
     }`;
+    this.renderChecksDeltaPopover(scorecard);
 
     renderKpiCards(byId("checks-summary-strip"), [
       { label: "Passing", value: `${scorecard.passCount} / ${scorecard.totalCount}` },
@@ -4194,6 +4204,81 @@ class BcasWebApp {
       tr.appendChild(createEl("td", undefined, srcText));
       tbody.appendChild(tr);
     }
+  }
+
+  private renderChecksDeltaPopover(scorecard: RealityCheckScorecard): void {
+    const summaryEl = byId<HTMLElement>("checks-delta-summary");
+    const bodyEl = byId<HTMLElement>("checks-delta-body");
+    clearElement(bodyEl);
+
+    let shiftedCount = 0;
+    const rows: {
+      readonly label: string;
+      readonly baseStr: string;
+      readonly curStr: string;
+      readonly deltaStr: string;
+      readonly status: string;
+      readonly shifted: boolean;
+    }[] = [];
+
+    for (const check of scorecard.checks) {
+      const baseCheck = this.baselineScorecard?.checks.find((c) => c.id === check.id);
+      const digits = check.unit === "r" ? 3 : 2;
+      const curStr = fmtOpt(check.simulated, digits);
+      const baseStr = fmtOpt(baseCheck?.simulated, digits);
+      const deltaVal =
+        check.simulated !== null &&
+        baseCheck?.simulated !== null &&
+        baseCheck?.simulated !== undefined
+          ? check.simulated - baseCheck.simulated
+          : null;
+      const statusChanged = baseCheck !== undefined && baseCheck.status !== check.status;
+      const shifted =
+        statusChanged ||
+        (deltaVal !== null && Math.abs(deltaVal) >= (check.unit === "r" ? 0.01 : 0.25));
+      if (shifted) shiftedCount++;
+      rows.push({
+        label: check.label,
+        baseStr,
+        curStr,
+        deltaStr:
+          deltaVal === null ? "—" : `${deltaVal >= 0 ? "+" : ""}${deltaVal.toFixed(digits)}`,
+        status: check.status.toUpperCase(),
+        shifted,
+      });
+    }
+
+    summaryEl.textContent =
+      shiftedCount > 0
+        ? `${scorecard.passCount}/${scorecard.totalCount} PASS · ${shiftedCount} benchmark${shiftedCount === 1 ? "" : "s"} shifted vs. v104 baseline.`
+        : `${scorecard.passCount}/${scorecard.totalCount} PASS · Matches v104 baseline across all ${scorecard.totalCount} checks.`;
+
+    const table = createEl("table", "checks-delta-table");
+    const thead = createEl("thead");
+    const hr = createEl("tr");
+    for (const col of ["Benchmark", "v104", "Current", "Δ", "Status"]) {
+      const th = createEl("th", undefined, col);
+      th.scope = "col";
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    const tbody = createEl("tbody");
+    const ordered = [...rows].sort((a, b) => Number(b.shifted) - Number(a.shifted));
+    for (const r of ordered) {
+      const tr = createEl("tr", r.shifted ? "checks-delta-shifted" : undefined);
+      const th = createEl("th", undefined, r.label);
+      th.scope = "row";
+      tr.append(
+        th,
+        createEl("td", undefined, r.baseStr),
+        createEl("td", undefined, r.curStr),
+        createEl("td", undefined, r.deltaStr),
+        createEl("td", undefined, r.status),
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    bodyEl.appendChild(table);
   }
 
   private renderLifeResults(life: EvaluateLifePayload): void {
