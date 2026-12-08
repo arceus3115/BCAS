@@ -2949,15 +2949,47 @@ class BcasWebApp {
 
     const shownWorldKeys = new Set<string>(["ad", "adx"]);
 
-    // Card 1: Alzheimer's Cascade Mode
+    // Card 1: Causal Chains & Baseline Determinants (AD + 9 other chains = 10 causal chains)
     const adMode = getAdCascadeMode(curP);
-    const adCard = createEl("section", "essential-card");
-    const adHdr = createEl("div", "essential-card-hdr");
-    adHdr.appendChild(createEl("span", "essential-card-title", "Alzheimer's Cascade Mode"));
-    const adModeLabel = adMode === "expanded" ? "Expanded" : adMode === "basic" ? "Basic" : "Off";
-    adHdr.appendChild(createEl("span", `ad-mode-badge ad-mode-badge-${adMode}`, adModeLabel));
-    adCard.appendChild(adHdr);
+    const chainPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
+      { key: "aging", label: "Aging" },
+      { key: "mets", label: "Cardiometabolic" },
+      { key: "stroke", label: "Stroke" },
+      { key: "late", label: "LATE" },
+      { key: "lewy", label: "Lewy" },
+      { key: "ftld", label: "FTLD" },
+      { key: "sleep", label: "Sleep" },
+      { key: "engage", label: "Engagement" },
+      { key: "term", label: "Terminal" },
+    ];
+    const detPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
+      { key: "edu", label: "Education" },
+      { key: "gen", label: "APOE & PRS" },
+      { key: "rare", label: "Rare Genetics" },
+      { key: "reserve", label: "Reserve" },
+      { key: "resil", label: "Resilience" },
+      { key: "child", label: "Childhood" },
+    ];
 
+    const chainsCard = createEl("section", "essential-card");
+    const chainsHdr = createEl("div", "essential-card-hdr");
+    chainsHdr.appendChild(createEl("span", "essential-card-title", "Causal Chains & Determinants"));
+    const onCount =
+      (adMode !== "off" ? 1 : 0) +
+      chainPills.filter((c) => Boolean(getWorldParamValue(curP, c.key))).length;
+    chainsHdr.appendChild(
+      createEl("span", "summary-meta", `${onCount} / ${chainPills.length + 1} chains ON`),
+    );
+    chainsCard.appendChild(chainsHdr);
+
+    // Alzheimer's Cascade sits directly inside Causal Chains (3-way Off / Basic / Expanded)
+    const adSubRow = createEl("div", "essential-card-hdr");
+    adSubRow.appendChild(createEl("div", "essential-sub-label", "Alzheimer's Cascade"));
+    const adModeLabel = adMode === "expanded" ? "Expanded" : adMode === "basic" ? "Basic" : "Off";
+    adSubRow.appendChild(createEl("span", `ad-mode-badge ad-mode-badge-${adMode}`, adModeLabel));
+    chainsCard.appendChild(adSubRow);
+
+    const adBox = createEl("div", "essential-ad-box");
     const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
     modeSwitch.appendChild(createEl("legend", "visually-hidden", "Alzheimer's cascade mode"));
     const modeChoices: readonly { readonly id: AdCascadeMode; readonly label: string }[] = [
@@ -2978,7 +3010,7 @@ class BcasWebApp {
       });
       modeSwitch.appendChild(btn);
     }
-    adCard.appendChild(modeSwitch);
+    adBox.appendChild(modeSwitch);
 
     const modeExplain =
       adMode === "expanded"
@@ -2986,7 +3018,7 @@ class BcasWebApp {
         : adMode === "basic"
           ? "v104 default: amyloid triggers tau after a lag; 100% of AD toll comes from tau level."
           : "Alzheimer's amyloid/tau cascade disabled.";
-    adCard.appendChild(createEl("p", "control-hint ad-mode-hint", modeExplain));
+    adBox.appendChild(createEl("p", "control-hint ad-mode-hint", modeExplain));
 
     if (adMode === "expanded") {
       const expGrid = createEl("div", "control-grid");
@@ -3014,37 +3046,9 @@ class BcasWebApp {
           ),
         );
       }
-      adCard.appendChild(expGrid);
+      adBox.appendChild(expGrid);
     }
-    root.appendChild(adCard);
-
-    // Card 2: Causal Chains & Baseline Determinants
-    const chainPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
-      { key: "aging", label: "Aging" },
-      { key: "mets", label: "Cardiometabolic" },
-      { key: "stroke", label: "Stroke" },
-      { key: "late", label: "LATE" },
-      { key: "lewy", label: "Lewy" },
-      { key: "ftld", label: "FTLD" },
-      { key: "sleep", label: "Sleep" },
-      { key: "engage", label: "Engagement" },
-      { key: "term", label: "Terminal" },
-    ];
-    const detPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
-      { key: "edu", label: "Education" },
-      { key: "gen", label: "APOE & PRS" },
-      { key: "rare", label: "Rare Genetics" },
-      { key: "reserve", label: "Reserve" },
-      { key: "resil", label: "Resilience" },
-      { key: "child", label: "Childhood" },
-    ];
-
-    const chainsCard = createEl("section", "essential-card");
-    const chainsHdr = createEl("div", "essential-card-hdr");
-    chainsHdr.appendChild(createEl("span", "essential-card-title", "Causal Chains & Determinants"));
-    const onCount = chainPills.filter((c) => Boolean(getWorldParamValue(curP, c.key))).length;
-    chainsHdr.appendChild(createEl("span", "summary-meta", `${onCount} / ${chainPills.length} ON`));
-    chainsCard.appendChild(chainsHdr);
+    chainsCard.appendChild(adBox);
 
     const buildPillGrid = (
       items: readonly { readonly key: keyof WorldParams; readonly label: string }[],
@@ -3074,13 +3078,15 @@ class BcasWebApp {
       return grid;
     };
 
-    chainsCard.appendChild(createEl("div", "essential-sub-label", "Pathology & Aging Chains"));
+    chainsCard.appendChild(
+      createEl("div", "essential-sub-label", "Other Pathology & Aging Chains"),
+    );
     chainsCard.appendChild(buildPillGrid(chainPills));
     chainsCard.appendChild(createEl("div", "essential-sub-label", "Baseline Determinants"));
     chainsCard.appendChild(buildPillGrid(detPills));
     root.appendChild(chainsCard);
 
-    // Card 3: Cohort & Core Thresholds
+    // Card 2: Cohort & Core Thresholds
     const coreKeys: readonly (keyof WorldParams)[] = [
       "N",
       "seed",
