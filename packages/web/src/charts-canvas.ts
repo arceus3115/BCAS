@@ -128,13 +128,20 @@ interface CanvasTheme {
   readonly superColor: string;
   readonly dementia: string;
   readonly pinStroke: string;
+  readonly meanHalo: string;
+  readonly meanLine: string;
 }
 
 function readCanvasTheme(): CanvasTheme {
+  const themeAttr = document.documentElement.getAttribute("data-theme");
   const isDark =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches;
+    themeAttr === "dark"
+      ? true
+      : themeAttr === "light"
+        ? false
+        : typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
   const cs = getComputedStyle(document.documentElement);
   const prop = (name: string, fallback: string): string => {
     const v = cs.getPropertyValue(name).trim();
@@ -154,6 +161,8 @@ function readCanvasTheme(): CanvasTheme {
     superColor: prop("--cb-teal", pal.teal),
     dementia: prop("--cb-vermilion", pal.vermilion),
     pinStroke: prop("--cb-purple", pal.purple),
+    meanHalo: isDark ? "rgba(2, 6, 23, 0.96)" : "rgba(255, 255, 255, 0.96)",
+    meanLine: isDark ? "#ffffff" : "#020617",
   };
 }
 
@@ -279,6 +288,12 @@ export class WorldSpaghettiGridController {
   setShowStudyDots(show: boolean): void {
     this.showStudyDots = show;
     this.drawAllPlots();
+  }
+
+  refreshTheme(): void {
+    if (this.data) {
+      this.drawAllPlots();
+    }
   }
 
   destroy(): void {
@@ -721,7 +736,7 @@ export class WorldSpaghettiGridController {
     // Pass 1: Background un-highlighted pre-dementia lines
     ctx.strokeStyle = theme.context;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = dense ? 0.28 : 0.48;
+    ctx.globalAlpha = dense ? 0.22 : 0.4;
     for (let s = 0; s < data.sampleCount; s++) {
       const isHl = hlBit !== 0 && ((data.sampleFlags[s] ?? 0) & hlBit) !== 0;
       if (!isHl) drawSampleSegment(s, 0, getDemSplitAi(s));
@@ -730,8 +745,8 @@ export class WorldSpaghettiGridController {
     // Pass 2: Highlighted cohort lines
     if (hlBit !== 0) {
       ctx.strokeStyle = hlColor;
-      ctx.lineWidth = 1.45;
-      ctx.globalAlpha = dense ? 0.65 : 0.9;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = dense ? 0.58 : 0.82;
       for (let s = 0; s < data.sampleCount; s++) {
         if (((data.sampleFlags[s] ?? 0) & hlBit) !== 0) {
           drawSampleSegment(s, 0, getDemSplitAi(s));
@@ -741,8 +756,8 @@ export class WorldSpaghettiGridController {
 
     // Pass 3: Dementia post-onset crimson segments
     ctx.strokeStyle = theme.dementia;
-    ctx.lineWidth = 1.35;
-    ctx.globalAlpha = dense ? 0.55 : 0.85;
+    ctx.lineWidth = 1.25;
+    ctx.globalAlpha = dense ? 0.46 : 0.72;
     for (let s = 0; s < data.sampleCount; s++) {
       const demAge = data.sampleDementiaAge[s] ?? 999;
       if (demAge < 200) {
@@ -751,7 +766,30 @@ export class WorldSpaghettiGridController {
     }
     ctx.globalAlpha = 1;
 
-    // Population mean line with halo
+    // Optional study-year dots (drawn beneath population mean so the average curve is never occluded)
+    if (this.showStudyDots) {
+      for (let s = 0; s < data.sampleCount; s++) {
+        const syAge = data.sampleStudyAge[s] ?? -1;
+        if (syAge < data.ageMin || syAge > data.ageMax || syAge < x0 || syAge > x1) continue;
+        const ai = syAge - data.ageMin;
+        const val = data.values[s * blockStride + phenoOffset + ai] ?? Number.NaN;
+        if (!Number.isFinite(val)) continue;
+        const px = xFn(syAge);
+        const py = yFn(val);
+        ctx.fillStyle = theme.surface;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        const isDem = syAge >= (data.sampleDementiaAge[s] ?? 999);
+        const isHl = hlBit !== 0 && ((data.sampleFlags[s] ?? 0) & hlBit) !== 0;
+        ctx.fillStyle = isDem ? theme.dementia : isHl ? hlColor : theme.text;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // High-contrast population mean curve with crisp wide halo casing on top of trajectories & dots
     const strokeMean = (): void => {
       ctx.beginPath();
       let startedMean = false;
@@ -770,35 +808,14 @@ export class WorldSpaghettiGridController {
       }
       ctx.stroke();
     };
-    ctx.strokeStyle = theme.surface;
-    ctx.lineWidth = 4.4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = theme.meanHalo;
+    ctx.lineWidth = 7.2;
     strokeMean();
-    ctx.strokeStyle = theme.text;
-    ctx.lineWidth = 2.1;
+    ctx.strokeStyle = theme.meanLine;
+    ctx.lineWidth = 3.2;
     strokeMean();
-
-    // Optional study-year dots
-    if (this.showStudyDots) {
-      for (let s = 0; s < data.sampleCount; s++) {
-        const syAge = data.sampleStudyAge[s] ?? -1;
-        if (syAge < data.ageMin || syAge > data.ageMax || syAge < x0 || syAge > x1) continue;
-        const ai = syAge - data.ageMin;
-        const val = data.values[s * blockStride + phenoOffset + ai] ?? Number.NaN;
-        if (!Number.isFinite(val)) continue;
-        const px = xFn(syAge);
-        const py = yFn(val);
-        ctx.fillStyle = theme.surface;
-        ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        const isDem = syAge >= (data.sampleDementiaAge[s] ?? 999);
-        const isHl = hlBit !== 0 && ((data.sampleFlags[s] ?? 0) & hlBit) !== 0;
-        ctx.fillStyle = isDem ? theme.dementia : isHl ? hlColor : theme.text;
-        ctx.beginPath();
-        ctx.arc(px, py, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
 
     ctx.restore();
     this.drawOverlay(slot);

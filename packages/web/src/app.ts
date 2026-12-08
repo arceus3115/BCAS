@@ -854,6 +854,7 @@ class BcasWebApp {
       } catch {
         // ignore storage restrictions
       }
+      this.spaghettiGrid?.refreshTheme();
     };
 
     let initial: "auto" | "light" | "dark" = "auto";
