@@ -512,7 +512,10 @@ class BcasWebApp {
 
       const arrow = createEl("span", "rail-arrow", "→");
       arrow.setAttribute("aria-hidden", "true");
-      stagesGroup.insertBefore(tabBtn, imagineTab);
+      const imagineArrow = document.getElementById("rail-arrow-imagine");
+      if (imagineArrow) imagineArrow.hidden = false;
+      imagineTab.hidden = false;
+      stagesGroup.insertBefore(tabBtn, imagineArrow ?? imagineTab);
       stagesGroup.insertBefore(arrow, imagineTab);
 
       const panel = createEl("section", "stage-panel");
@@ -778,13 +781,76 @@ class BcasWebApp {
     }
     this.syncInspectorScopeHint();
 
+    const tabTitle =
+      selected.querySelector(".rail-title")?.textContent?.trim() ||
+      selected.textContent?.trim() ||
+      "Workspace";
+    document.title = `${tabTitle} — BCAS`;
+
     selected.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (moveFocus) {
       selected.focus();
     }
   }
 
+  private initThemePreference(): void {
+    const applyTheme = (mode: "auto" | "light" | "dark"): void => {
+      if (mode === "auto") {
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        document.documentElement.setAttribute("data-theme", mode);
+      }
+      byId<HTMLButtonElement>("theme-auto").setAttribute(
+        "aria-pressed",
+        mode === "auto" ? "true" : "false",
+      );
+      byId<HTMLButtonElement>("theme-light").setAttribute(
+        "aria-pressed",
+        mode === "light" ? "true" : "false",
+      );
+      byId<HTMLButtonElement>("theme-dark").setAttribute(
+        "aria-pressed",
+        mode === "dark" ? "true" : "false",
+      );
+      try {
+        window.localStorage.setItem("bcas-theme", mode);
+      } catch {
+        // ignore storage restrictions
+      }
+    };
+
+    let initial: "auto" | "light" | "dark" = "auto";
+    try {
+      const saved = window.localStorage.getItem("bcas-theme");
+      if (saved === "light" || saved === "dark" || saved === "auto") {
+        initial = saved;
+      }
+    } catch {
+      // ignore
+    }
+    applyTheme(initial);
+
+    byId<HTMLButtonElement>("theme-auto").addEventListener("click", () => applyTheme("auto"));
+    byId<HTMLButtonElement>("theme-light").addEventListener("click", () => applyTheme("light"));
+    byId<HTMLButtonElement>("theme-dark").addEventListener("click", () => applyTheme("dark"));
+  }
+
+  private setInspectorCollapsed(collapsed: boolean): void {
+    const pane = byId<HTMLElement>("inspector-pane");
+    const shell = pane.closest(".cockpit-shell");
+    const btn = byId<HTMLButtonElement>("btn-toggle-inspector");
+    pane.dataset.collapsed = collapsed ? "true" : "false";
+    shell?.classList.toggle("inspector-collapsed", collapsed);
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    try {
+      window.localStorage.setItem("bcas-inspector-collapsed", collapsed ? "true" : "false");
+    } catch {
+      // ignore
+    }
+  }
+
   private bindTopActions(): void {
+    this.initThemePreference();
     byId<HTMLButtonElement>("btn-run-world").addEventListener("click", () => {
       void this.runWorldAction();
     });
@@ -854,12 +920,42 @@ class BcasWebApp {
       void this.resetBaselineAction();
     });
 
+    byId<HTMLButtonElement>("btn-open-imagine").addEventListener("click", () => {
+      const popover = document.getElementById("config-popover");
+      if (popover && "hidePopover" in popover && typeof popover.hidePopover === "function") {
+        popover.hidePopover();
+      }
+      const imagineTab = byId<HTMLButtonElement>("tab-imagine");
+      imagineTab.hidden = false;
+      byId<HTMLElement>("rail-arrow-imagine").hidden = false;
+      this.selectTabById("tab-imagine");
+    });
+
     const toggleInspectorBtn = byId<HTMLButtonElement>("btn-toggle-inspector");
+    try {
+      if (window.localStorage.getItem("bcas-inspector-collapsed") === "true") {
+        this.setInspectorCollapsed(true);
+      }
+    } catch {
+      // ignore
+    }
     toggleInspectorBtn.addEventListener("click", () => {
       const pane = byId<HTMLElement>("inspector-pane");
-      const nextCollapsed = pane.dataset.collapsed !== "true";
-      pane.dataset.collapsed = nextCollapsed ? "true" : "false";
-      toggleInspectorBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+      this.setInspectorCollapsed(pane.dataset.collapsed !== "true");
+    });
+    document.addEventListener("keydown", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      const inEditable =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (ev.key === "[" && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !inEditable) {
+        ev.preventDefault();
+        const pane = byId<HTMLElement>("inspector-pane");
+        this.setInspectorCollapsed(pane.dataset.collapsed !== "true");
+      }
     });
   }
 
