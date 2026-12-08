@@ -27,6 +27,7 @@ import {
   clearWebStagePlugins,
   computeSettingsDiff,
   createWorkerSessionState,
+  deriveScenarioHypothesisLevers,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
   GUIDED_SCENARIOS,
@@ -170,7 +171,21 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
         false,
         `Scenario "${sc.id}" violated ad/adx mutual exclusivity`,
       );
+      const levers = deriveScenarioHypothesisLevers(sc, baseline);
+      if (sc.id === "v104_baseline") {
+        assert.equal(levers.length, 0, "v104_baseline should expose zero varied hypothesis levers");
+      } else {
+        assert.ok(
+          levers.length > 0,
+          `Scenario "${sc.id}" must derive non-empty hypothesis levers for Essential panel`,
+        );
+      }
     }
+    const fallResSc = GUIDED_SCENARIOS.find((s) => s.id === "falling_resilience");
+    assert.ok(fallResSc);
+    const fallResKeys = deriveScenarioHypothesisLevers(fallResSc, baseline).map((r) => r.key);
+    assert.ok(fallResKeys.includes("resFallDbl"));
+    assert.ok(fallResKeys.includes("mem70"));
   });
 
   it("round-trips versioned JSON settings, migrates legacy v14, and normalizes insights.json", () => {

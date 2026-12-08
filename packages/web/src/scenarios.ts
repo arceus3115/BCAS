@@ -4,8 +4,18 @@
  * perturbations, and routes the user to the stage where the emergent phenomenon appears.
  */
 
-import type { SettingsDocument } from "@bcas/core";
-import { setAdCascadeMode } from "./state.ts";
+import type { SettingsDocument, WorldParams } from "@bcas/core";
+import { computeSettingsDiff, setAdCascadeMode } from "./state.ts";
+
+export type HypothesisLeverRef =
+  | { readonly scope: "world"; readonly key: keyof WorldParams }
+  | { readonly scope: "measure"; readonly key: string }
+  | { readonly scope: "dropout"; readonly key: string }
+  | {
+      readonly scope: "stage";
+      readonly stageId: "enrollment" | "selection" | "analysis" | "followup" | "intervention";
+      readonly key: string;
+    };
 
 export interface GuidedScenarioSpec {
   readonly id: string;
@@ -15,6 +25,8 @@ export interface GuidedScenarioSpec {
   readonly targetTabId: string;
   readonly targetPreset?: string;
   readonly requiresWorldRun: boolean;
+  /** Companion levers relevant to probing/falsifying this hypothesis beyond the parameters directly changed by `apply()`. */
+  readonly focusLevers?: readonly HypothesisLeverRef[];
   readonly apply: (baseline: SettingsDocument) => SettingsDocument;
 }
 
@@ -28,6 +40,7 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-world",
     targetPreset: "random",
     requiresWorldRun: true,
+    focusLevers: [],
     apply: (baseline) => structuredClone(baseline),
   },
   {
@@ -39,6 +52,17 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-interv",
     targetPreset: "a4",
     requiresWorldRun: true,
+    focusLevers: [
+      { scope: "world", key: "xDrv" },
+      { scope: "world", key: "xwL" },
+      { scope: "world", key: "xwC" },
+      { scope: "world", key: "xwA" },
+      { scope: "stage", stageId: "intervention", key: "kind" },
+      { scope: "stage", stageId: "intervention", key: "x" },
+      { scope: "stage", stageId: "intervention", key: "yrs" },
+      { scope: "stage", stageId: "intervention", key: "prac" },
+      { scope: "stage", stageId: "intervention", key: "cf" },
+    ],
     apply: (baseline) => {
       const next = structuredClone(baseline);
       setAdCascadeMode(next, "expanded");
@@ -63,6 +87,12 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-select",
     targetPreset: "super",
     requiresWorldRun: false,
+    focusLevers: [
+      { scope: "stage", stageId: "selection", key: "strat" },
+      { scope: "stage", stageId: "selection", key: "meas" },
+      { scope: "measure", key: "mem.err" },
+      { scope: "measure", key: "mem.val" },
+    ],
     apply: (baseline) => {
       const next = structuredClone(baseline);
       next.select.strat = "super";
@@ -79,6 +109,14 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-follow",
     targetPreset: "nondem",
     requiresWorldRun: false,
+    focusLevers: [
+      { scope: "stage", stageId: "followup", key: "ly" },
+      { scope: "stage", stageId: "followup", key: "yrs" },
+      { scope: "stage", stageId: "followup", key: "lmeas" },
+      { scope: "stage", stageId: "followup", key: "lprac" },
+      { scope: "measure", key: "mem.p1" },
+      { scope: "dropout", key: "drop" },
+    ],
     apply: (baseline) => {
       const next = structuredClone(baseline);
       next.select.strat = "nondem";
@@ -99,6 +137,14 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-analysis",
     targetPreset: "super",
     requiresWorldRun: false,
+    focusLevers: [
+      { scope: "stage", stageId: "selection", key: "strat" },
+      { scope: "stage", stageId: "analysis", key: "x" },
+      { scope: "stage", stageId: "analysis", key: "y" },
+      { scope: "stage", stageId: "analysis", key: "meas" },
+      { scope: "measure", key: "hip.err" },
+      { scope: "measure", key: "mem.err" },
+    ],
     apply: (baseline) => {
       const next = structuredClone(baseline);
       next.select.strat = "super";
@@ -117,6 +163,13 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     targetTabId: "tab-world",
     targetPreset: "random",
     requiresWorldRun: true,
+    focusLevers: [
+      { scope: "world", key: "resFallDbl" },
+      { scope: "world", key: "resFallAge" },
+      { scope: "world", key: "mem70" },
+      { scope: "world", key: "spd70" },
+      { scope: "world", key: "exe70" },
+    ],
     apply: (baseline) => {
       const next = structuredClone(baseline);
       next.world.p.resFallDbl = 5;
@@ -128,3 +181,60 @@ export const GUIDED_SCENARIOS: readonly GuidedScenarioSpec[] = [
     },
   },
 ];
+
+/**
+ * Derive the complete, deduplicated list of World & Study parameters modified or probed by a
+ * Guided Scenario by combining `computeSettingsDiff(scenario.apply(baseline), baseline)` with
+ * its declared `focusLevers`.
+ */
+export function deriveScenarioHypothesisLevers(
+  scenario: GuidedScenarioSpec,
+  baseline: SettingsDocument,
+): readonly HypothesisLeverRef[] {
+  const out: HypothesisLeverRef[] = [];
+  const seen = new Set<string>();
+  const push = (ref: HypothesisLeverRef): void => {
+    const id =
+      ref.scope === "stage" ? `stage:${ref.stageId}:${ref.key}` : `${ref.scope}:${String(ref.key)}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push(ref);
+  };
+
+  const diff = computeSettingsDiff(scenario.apply(baseline), baseline);
+  for (const e of diff.entries) {
+    switch (e.revertKind) {
+      case "worldParam":
+        push({ scope: "world", key: e.revertTarget as keyof WorldParams });
+        break;
+      case "measureRule":
+        push({ scope: "measure", key: e.revertTarget });
+        break;
+      case "dropout":
+        push({ scope: "dropout", key: e.revertTarget });
+        break;
+      case "enroll":
+        push({ scope: "stage", stageId: "enrollment", key: e.revertTarget });
+        break;
+      case "selectTop":
+        push({ scope: "stage", stageId: "selection", key: e.revertTarget });
+        break;
+      case "analysis":
+        push({ scope: "stage", stageId: "analysis", key: e.revertTarget });
+        break;
+      case "followup":
+        push({ scope: "stage", stageId: "followup", key: e.revertTarget });
+        break;
+      case "intervention":
+        push({ scope: "stage", stageId: "intervention", key: e.revertTarget });
+        break;
+      default:
+        break;
+    }
+  }
+
+  for (const ref of scenario.focusLevers ?? []) {
+    push(ref);
+  }
+  return out;
+}
