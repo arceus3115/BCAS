@@ -92,9 +92,10 @@ BCAS is designed so researchers and engineers can add new causal chains, study s
    - Every `<svg>` string emitted anywhere in `packages/web/src/` MUST include `xmlns="http://www.w3.org/2000/svg"` and `role="img"` + `aria-label` (or `aria-hidden="true"` for decorative icons).
    - Never call `new DOMParser()` directly outside `ui-kit.ts`; always use `parseSvgSafe()`, `mountSvgSafe()`, and `readDataAttr()` so `.dataset` null-namespace crashes (`Cannot read properties of undefined`) are structurally impossible.
    - Never use `innerHTML` for dynamic content; build DOM via `createEl()` / `createMathMlElement()` / `parseSvgSafe()`.
-3. **Zero-Plumbing Feature Extensions**
-   - New biological pathways implement `CausalChainPlugin` (`defineCausalChain`) with grounded `ParamDef` entries; the inspector, diff modal, and Live LaTeX Equations pick them up automatically.
-   - New study stages implement `WebStagePlugin` (`registerWebStagePlugin`) rather than hard-coding new panels or listeners in `app.ts`.
+3. **Zero-Plumbing Feature Extensions & Seamless Inspector Placement**
+   - **Causal Chains & Determinants Placement (Mandatory)**: Every new biological pathway, causal chain, or baseline determinant—whether a built-in `WORLD_PARAM_DEFS` group (with a `toggleKey` under `chains` or `baseline`) or a custom workspace `CausalChainPlugin` (`defineCausalChain`)—MUST be placed inside the **Causal Chains & Determinants** card in the `Essential` cockpit (and under `Causal Chains` / `Baseline` in `All (412)`), never as a separate detached sidebar card, ad-hoc top toolbar control, or standalone toggle box.
+   - Include a boolean master toggle (`enabled` for `CausalChainPlugin`, or `toggleKey` for built-in groups) so new chains automatically render as native toggle pills inside **Causal Chains & Determinants**, contribute to the live `X / N chains ON` counter, and expand their parameters inline when enabled.
+   - New study stages/tools implement `WebStagePlugin` (`registerWebStagePlugin`) rather than hard-coding new panels or listeners in `app.ts`, so their parameters integrate directly into the Left Inspector Study Pipeline without duplicating UI.
    - New `ParamDef` entries should classify whether they belong in the **Essential** hypothesis tier or deep **Calibration** tier so the default cockpit stays scannable.
 4. **WCAG 2.2 AA/AAA Accessibility & OS-Scale Invariants**
    - Never hard-code root `px` font sizes on `body` (use `rem` so OS/browser text scaling works).

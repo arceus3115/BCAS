@@ -2938,8 +2938,9 @@ class BcasWebApp {
   private renderWorldEssentialCockpit(root: HTMLElement): void {
     const curP = this.settings.world.p;
     const baseP = this.baselineSettings.world.p;
+    const sections = getWorldControlSections();
     const paramMap = new Map<string, ParamDef>();
-    for (const sec of getWorldControlSections()) {
+    for (const sec of sections) {
       for (const grp of sec.groups) {
         for (const def of grp.params) {
           paramMap.set(def.key, def);
@@ -2949,36 +2950,69 @@ class BcasWebApp {
 
     const shownWorldKeys = new Set<string>(["ad", "adx"]);
 
-    // Card 1: Causal Chains & Baseline Determinants (AD + 9 other chains = 10 causal chains)
+    // Dynamically derive built-in chain & determinant pills so any new WORLD_PARAM_DEFS
+    // group with a toggleKey lands inside Causal Chains & Determinants automatically.
+    const shortLabels: Readonly<Record<string, string>> = {
+      aging: "Aging",
+      mets: "Cardiometabolic",
+      stroke: "Stroke",
+      late: "LATE",
+      lewy: "Lewy",
+      ftld: "FTLD",
+      sleep: "Sleep",
+      engage: "Engagement",
+      term: "Terminal",
+      edu: "Education",
+      gen: "APOE & PRS",
+      rare: "Rare Genetics",
+      reserve: "Reserve",
+      resil: "Resilience",
+      child: "Childhood",
+    };
+
+    const deriveTogglePills = (
+      sectionId: "chains" | "baseline",
+    ): { readonly key: keyof WorldParams; readonly label: string }[] => {
+      const sec = sections.find((s) => s.id === sectionId);
+      if (!sec) return [];
+      const out: { readonly key: keyof WorldParams; readonly label: string }[] = [];
+      for (const grp of sec.groups) {
+        if (!grp.toggleKey || grp.id === "ad" || grp.id === "ad_kinetics") continue;
+        out.push({
+          key: grp.toggleKey,
+          label: shortLabels[grp.toggleKey] ?? grp.label,
+        });
+      }
+      return out;
+    };
+
+    // Card 1: Causal Chains & Baseline Determinants (AD + built-in chains + custom workspace chains)
     const adMode = getAdCascadeMode(curP);
-    const chainPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
-      { key: "aging", label: "Aging" },
-      { key: "mets", label: "Cardiometabolic" },
-      { key: "stroke", label: "Stroke" },
-      { key: "late", label: "LATE" },
-      { key: "lewy", label: "Lewy" },
-      { key: "ftld", label: "FTLD" },
-      { key: "sleep", label: "Sleep" },
-      { key: "engage", label: "Engagement" },
-      { key: "term", label: "Terminal" },
-    ];
-    const detPills: readonly { readonly key: keyof WorldParams; readonly label: string }[] = [
-      { key: "edu", label: "Education" },
-      { key: "gen", label: "APOE & PRS" },
-      { key: "rare", label: "Rare Genetics" },
-      { key: "reserve", label: "Reserve" },
-      { key: "resil", label: "Resilience" },
-      { key: "child", label: "Childhood" },
-    ];
+    const chainPills = deriveTogglePills("chains");
+    const detPills = deriveTogglePills("baseline");
+    const customChains = this.workspaceLoaded?.customChains ?? [];
+
+    const resolveCustomToggleDef = (ch: (typeof customChains)[number]): ParamDef | undefined =>
+      ch.paramsSchema.find((d) => d.key === "enabled" && d.type === "boolean") ??
+      ch.paramsSchema.find((d) => d.type === "boolean");
+
+    const isCustomChainOn = (ch: (typeof customChains)[number]): boolean => {
+      const toggleDef = resolveCustomToggleDef(ch);
+      if (!toggleDef) return true;
+      const curBag = this.settings.world.ext?.[ch.id] ?? {};
+      return Boolean(curBag[toggleDef.key] ?? toggleDef.default);
+    };
 
     const chainsCard = createEl("section", "essential-card");
     const chainsHdr = createEl("div", "essential-card-hdr");
     chainsHdr.appendChild(createEl("span", "essential-card-title", "Causal Chains & Determinants"));
+    const totalChains = 1 + chainPills.length + customChains.length;
     const onCount =
       (adMode !== "off" ? 1 : 0) +
-      chainPills.filter((c) => Boolean(getWorldParamValue(curP, c.key))).length;
+      chainPills.filter((c) => Boolean(getWorldParamValue(curP, c.key))).length +
+      customChains.filter((ch) => isCustomChainOn(ch)).length;
     chainsHdr.appendChild(
-      createEl("span", "summary-meta", `${onCount} / ${chainPills.length + 1} chains ON`),
+      createEl("span", "summary-meta", `${onCount} / ${totalChains} chains ON`),
     );
     chainsCard.appendChild(chainsHdr);
 
@@ -3081,7 +3115,79 @@ class BcasWebApp {
     chainsCard.appendChild(
       createEl("div", "essential-sub-label", "Other Pathology & Aging Chains"),
     );
-    chainsCard.appendChild(buildPillGrid(chainPills));
+    const otherChainsGrid = buildPillGrid(chainPills);
+
+    // Custom Lab Workspace Chains integrate seamlessly inside Causal Chains & Determinants
+    for (const ch of customChains) {
+      const toggleDef = resolveCustomToggleDef(ch);
+      if (!toggleDef) continue;
+      const curBag = this.settings.world.ext?.[ch.id] ?? {};
+      const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
+      const active = Boolean(curBag[toggleDef.key] ?? toggleDef.default);
+      const baseActive = Boolean(baseBag[toggleDef.key] ?? toggleDef.default);
+      const btn = createEl("button", "essential-chain-pill", ch.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.classList.toggle("is-modified", active !== baseActive);
+      btn.title = ch.description
+        ? `${ch.label} (ext.${ch.id}) — ${ch.description}`
+        : `${ch.label} (ext.${ch.id})`;
+      btn.addEventListener("click", () => {
+        const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [toggleDef.key]: !active };
+        this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+        this.renderWorldControls();
+        this.syncHudBadges();
+        this.scheduleEquationRefresh();
+      });
+      otherChainsGrid.appendChild(btn);
+    }
+    chainsCard.appendChild(otherChainsGrid);
+
+    // Render active custom workspace chain parameters inline inside Causal Chains & Determinants
+    for (const ch of customChains) {
+      const toggleDef = resolveCustomToggleDef(ch);
+      if (!isCustomChainOn(ch)) continue;
+      const extraParams = ch.paramsSchema.filter((d) => d.key !== toggleDef?.key);
+      if (extraParams.length === 0) continue;
+
+      const curBag = this.settings.world.ext?.[ch.id] ?? {};
+      const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
+      const wsSubRow = createEl("div", "essential-card-hdr");
+      wsSubRow.appendChild(createEl("div", "essential-sub-label", ch.label));
+      wsSubRow.appendChild(createEl("span", "summary-meta", `ext.${ch.id}`));
+      chainsCard.appendChild(wsSubRow);
+
+      const wsBox = createEl("div", "essential-ad-box");
+      const wsGrid = createEl("div", "control-grid");
+      for (const def of extraParams) {
+        const curVal = curBag[def.key] ?? def.default;
+        const baseVal = baseBag[def.key] ?? def.default;
+        wsGrid.appendChild(
+          this.buildControlNode(
+            `world-ext-${ch.id}`,
+            def,
+            curVal,
+            baseVal,
+            (nextVal) => {
+              const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: nextVal };
+              this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+            () => {
+              const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: baseVal };
+              this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
+              this.renderWorldControls();
+              this.syncHudBadges();
+              this.scheduleEquationRefresh();
+            },
+          ),
+        );
+      }
+      wsBox.appendChild(wsGrid);
+      chainsCard.appendChild(wsBox);
+    }
+
     chainsCard.appendChild(createEl("div", "essential-sub-label", "Baseline Determinants"));
     chainsCard.appendChild(buildPillGrid(detPills));
     root.appendChild(chainsCard);
@@ -3127,47 +3233,6 @@ class BcasWebApp {
     }
     coreCard.appendChild(coreGrid);
     root.appendChild(coreCard);
-
-    // Custom Lab Workspace Chains (if loaded) stay directly accessible in Essential mode
-    if (this.workspaceLoaded && this.workspaceLoaded.customChains.length > 0) {
-      for (const ch of this.workspaceLoaded.customChains) {
-        const wsCard = createEl("section", "essential-card");
-        const wsHdr = createEl("div", "essential-card-hdr");
-        wsHdr.appendChild(createEl("span", "essential-card-title", ch.label));
-        wsHdr.appendChild(createEl("span", "summary-meta", `ext.${ch.id}`));
-        wsCard.appendChild(wsHdr);
-        const curBag = this.settings.world.ext?.[ch.id] ?? {};
-        const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
-        const wsGrid = createEl("div", "control-grid");
-        for (const def of ch.paramsSchema) {
-          const curVal = curBag[def.key] ?? def.default;
-          const baseVal = baseBag[def.key] ?? def.default;
-          wsGrid.appendChild(
-            this.buildControlNode(
-              `world-ext-${ch.id}`,
-              def,
-              curVal,
-              baseVal,
-              (nextVal) => {
-                const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: nextVal };
-                this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
-                this.syncHudBadges();
-                this.scheduleEquationRefresh();
-              },
-              () => {
-                const nextBag = { ...(this.settings.world.ext?.[ch.id] ?? {}), [def.key]: baseVal };
-                this.settings.world.ext = { ...(this.settings.world.ext ?? {}), [ch.id]: nextBag };
-                this.renderWorldControls();
-                this.syncHudBadges();
-                this.scheduleEquationRefresh();
-              },
-            ),
-          );
-        }
-        wsCard.appendChild(wsGrid);
-        root.appendChild(wsCard);
-      }
-    }
 
     // Bottom expand bar with hidden calibration edit indicator
     const diff = computeSettingsDiff(this.settings, this.baselineSettings);
