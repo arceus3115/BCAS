@@ -75,5 +75,27 @@ describe("@bcas/core dynamic equation descriptions", () => {
     assert.ok(modAging?.lines.some((l) => l.includes("mem=0.045 SD/y")));
     assert.equal(modTerm?.active, false);
     assert.ok(modTerm?.lines[0]?.includes("disabled (term = false)"));
+
+    // Verify structured standard LaTeX equations & full LaTeX document update dynamically
+    assert.ok(baseEq.baselineStructured.length >= 6);
+    assert.ok(baseEq.clinicalStructured.some((e) => e.latex.includes("\\frac{30}{1 + \\exp")));
+    assert.ok(baseEq.mortalityStructured.some((e) => e.latex.includes("h_{\\mathrm{mort}}(a)")));
+    assert.ok(baseEq.latexDocument.includes("\\section*{Baseline Determinants}"));
+    assert.ok(baseEq.latexDocument.includes("\\["));
+    assert.ok(
+      modAdExp?.structured.some(
+        (e) =>
+          e.latex.includes("w_{\\tau,\\mathrm{lvl}} = 0.4") &&
+          e.latex.includes("w_{\\tau,\\mathrm{rise}} = 0.35") &&
+          e.latex.includes("w_{A\\beta} = 0.25") &&
+          e.latex.includes("80\\%"),
+      ),
+    );
+    assert.ok(
+      modResil?.structured.some(
+        (e) =>
+          e.latex.includes("2^{\\frac{a - 78}{5}}") && e.params.some((r) => r.key === "resFallDbl"),
+      ),
+    );
   });
 });

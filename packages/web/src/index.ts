@@ -3,6 +3,7 @@
  */
 
 export * from "./charts-study.ts";
+export * from "./latex-mathml.ts";
 export * from "./palette.ts";
 export * from "./pipeline-icons.ts";
 export * from "./protocol.ts";

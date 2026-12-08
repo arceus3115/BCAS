@@ -242,6 +242,7 @@ class BcasWebApp {
   private workspaceLoaded: WorkspaceLoadedPayload | null = null;
   private readonly mountedDynamicStageIds = new Set<string>();
   private eqCategory: "all" | "active" | "baseline" | "chains" | "clinical" | "mortality" = "all";
+  private eqRenderMode: "rendered" | "latex" = "rendered";
   private insightsCategory: "all" | "puzzle" | "calibration" | "mechanic" = "all";
   private insightsSort: "latest" | "chronological" = "latest";
   private csvObjectUrls: string[] = [];
@@ -1249,6 +1250,24 @@ class BcasWebApp {
         }
       });
     }
+
+    // Live Equations display format toggle (Rendered MathML vs raw LaTeX)
+    byId<HTMLButtonElement>("eq-render-math").addEventListener("click", () => {
+      this.eqRenderMode = "rendered";
+      byId<HTMLButtonElement>("eq-render-math").setAttribute("aria-pressed", "true");
+      byId<HTMLButtonElement>("eq-render-latex").setAttribute("aria-pressed", "false");
+      if (this.latestEquations) {
+        this.renderEquations(this.latestEquations);
+      }
+    });
+    byId<HTMLButtonElement>("eq-render-latex").addEventListener("click", () => {
+      this.eqRenderMode = "latex";
+      byId<HTMLButtonElement>("eq-render-math").setAttribute("aria-pressed", "false");
+      byId<HTMLButtonElement>("eq-render-latex").setAttribute("aria-pressed", "true");
+      if (this.latestEquations) {
+        this.renderEquations(this.latestEquations);
+      }
+    });
 
     // Patch Notes & Puzzles filters & sort
     byId<HTMLInputElement>("insights-filter").addEventListener("input", () => {
@@ -4651,6 +4670,7 @@ class BcasWebApp {
     renderEquationsPanel({
       summary,
       eqCategory: this.eqCategory,
+      eqRenderMode: this.eqRenderMode,
       currentWorldParams: this.settings.world.p,
       baselineWorldParams: this.baselineSettings.world.p,
       onJumpToWorldParam: (keyName) => {
