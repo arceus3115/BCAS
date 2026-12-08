@@ -25,7 +25,13 @@
         </button>
         <h1 id="main-heading" tabindex="-1">BCAS</h1>
         <span id="hud-telemetry" class="hud-telemetry">N=120,000 &bull; Seed 7 &bull; Year 2026</span>
-        <button type="button" id="hud-checks-badge" class="hud-pill hud-pill-neutral" title="Jump to Reality Checks">
+        <button
+          type="button"
+          id="hud-checks-badge"
+          class="hud-pill hud-pill-neutral"
+          popovertarget="checks-delta-popover"
+          title="Inspect empirical reality check deltas vs. v104 baseline"
+        >
           Checks: &mdash;
         </button>
         <button type="button" id="hud-diff-badge" class="hud-pill hud-pill-neutral" title="Review modified parameters">
@@ -143,6 +149,15 @@
         </div>
       </div>
     </nav>
+
+    <div id="checks-delta-popover" popover="auto" class="checks-delta-popover">
+      <div class="checks-delta-hdr">
+        <strong>Calibration &Delta; vs. v104 Baseline</strong>
+        <button type="button" id="btn-popover-open-checks" class="btn btn-compact btn-secondary">Full Scorecard &rarr;</button>
+      </div>
+      <p id="checks-delta-summary" class="control-hint">Run World to compare all 12 empirical reality checks.</p>
+      <div id="checks-delta-body" class="checks-delta-body"></div>
+    </div>
 
     <div id="config-popover" popover="auto" class="config-popover">
       <fieldset class="scope-switch config-theme-switch">
