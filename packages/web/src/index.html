@@ -13,6 +13,16 @@
   <header class="hud-bar">
     <div class="hud-top-row">
       <div class="hud-brand">
+        <button
+          type="button"
+          id="btn-toggle-inspector"
+          class="btn btn-compact"
+          aria-expanded="true"
+          aria-controls="inspector-pane"
+          title="Toggle settings inspector ([)"
+        >
+          <span aria-hidden="true">&#9776;</span> Inspector
+        </button>
         <h1 id="main-heading" tabindex="-1">BCAS</h1>
         <span id="hud-telemetry" class="hud-telemetry">N=120,000 &bull; Seed 7 &bull; Year 2026</span>
         <button type="button" id="hud-checks-badge" class="hud-pill hud-pill-neutral" title="Jump to Reality Checks">
@@ -24,9 +34,6 @@
       </div>
 
       <div class="hud-actions">
-        <button type="button" id="btn-toggle-inspector" class="btn btn-compact mobile-only" aria-expanded="true" aria-controls="inspector-pane">
-          Settings
-        </button>
         <button
           type="button"
           id="btn-run-world"
@@ -103,9 +110,9 @@
             <span class="rail-title">Intervention</span>
             <span id="rail-badge-interv" class="rail-badge">Clinical trial</span>
           </button>
-          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+          <span id="rail-arrow-imagine" class="rail-arrow" aria-hidden="true" hidden>&rarr;</span>
 
-          <button type="button" role="tab" id="tab-imagine" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="imagine">
+          <button type="button" role="tab" id="tab-imagine" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="imagine" hidden>
             <span class="rail-title">Imagine</span>
             <span id="rail-badge-imagine" class="rail-badge">Extensible slot</span>
           </button>
@@ -129,7 +136,14 @@
     </nav>
 
     <div id="config-popover" popover="auto" class="config-popover">
+      <fieldset class="scope-switch config-theme-switch">
+        <legend class="visually-hidden">Color theme</legend>
+        <button type="button" id="theme-auto" class="scope-btn" aria-pressed="true">Auto</button>
+        <button type="button" id="theme-light" class="scope-btn" aria-pressed="false">Light</button>
+        <button type="button" id="theme-dark" class="scope-btn" aria-pressed="false">Dark</button>
+      </fieldset>
       <button type="button" id="btn-open-diff" class="btn btn-compact">Review Modified (0)</button>
+      <button type="button" id="btn-open-imagine" class="btn btn-compact">Custom Stages (Imagine)</button>
       <button type="button" id="btn-save-json" class="btn btn-compact">Save JSON</button>
       <button type="button" id="btn-export-html" class="btn btn-compact">Download Detached HTML</button>
       <label for="input-load-json" class="btn btn-compact file-btn">Load JSON</label>

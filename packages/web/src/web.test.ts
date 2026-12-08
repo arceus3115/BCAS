@@ -1113,5 +1113,17 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
         `Form control #${id} in index.html is missing a <label for="${id}">, wrapping <label>, or aria-label`,
       );
     }
+
+    // 4. CSS OS text-scale guardrail: body must use rem rather than fixed px font-size
+    const css = readFileSync(join(TEST_DIR, "styles.css"), "utf8");
+    assert.equal(
+      /body\s*\{[^}]*font-size:\s*\d+px/.test(css),
+      false,
+      "styles.css body font-size must use rem (not px) to respect OS text scaling",
+    );
+    assert.ok(
+      css.includes("@media (forced-colors: active)"),
+      "styles.css must define @media (forced-colors: active) high-contrast overrides",
+    );
   });
 });

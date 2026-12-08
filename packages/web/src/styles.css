@@ -233,6 +233,54 @@
   }
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --surface-alt: var(--surface-alt-dark);
+  --surface-elev: var(--surface-elev-dark);
+  --border: var(--border-dark);
+  --border-soft: var(--border-soft-dark);
+  --text: var(--text-dark);
+  --muted: var(--muted-dark);
+  --cb-blue: var(--cb-blue-dark);
+  --cb-sky: var(--cb-sky-dark);
+  --cb-teal: var(--cb-teal-dark);
+  --cb-amber: var(--cb-amber-dark);
+  --cb-vermilion: var(--cb-vermilion-dark);
+  --cb-purple: var(--cb-purple-dark);
+  --cb-magenta: var(--cb-magenta-dark);
+  --cb-indigo: var(--cb-indigo-dark);
+  --cb-olive: var(--cb-olive-dark);
+  --cb-slate: var(--cb-slate-dark);
+  --accent: var(--accent-dark);
+  --accent-soft: var(--accent-soft-dark);
+  --accent-text: var(--accent-text-dark);
+  --util-accent: var(--util-accent-dark);
+  --util-soft: var(--util-soft-dark);
+  --util-surface: var(--util-surface-dark);
+  --util-border: var(--util-border-dark);
+  --danger-bg: var(--danger-bg-dark);
+  --danger-text: var(--danger-text-dark);
+  --pass-bg: var(--pass-bg-dark);
+  --pass-text: var(--pass-text-dark);
+  --warn-bg: var(--warn-bg-dark);
+  --warn-text: var(--warn-text-dark);
+  --focus-ring: var(--focus-dark);
+  --svg-surface: var(--surface-dark);
+  --svg-stripe: var(--surface-alt-dark);
+  --svg-border: var(--border-dark);
+  --svg-text: var(--text-dark);
+  --svg-muted: var(--muted-dark);
+  --svg-band: var(--band-dark);
+  --scrollbar-track: #1e293b;
+  --scrollbar-thumb: #64748b;
+}
+
 @media (forced-colors: active) {
   :root {
     --accent: Highlight;
@@ -240,6 +288,26 @@
     --border: CanvasText;
     --border-soft: GrayText;
     --focus-ring: Highlight;
+  }
+
+  .btn-stale {
+    box-shadow: none;
+    border: 2px solid Highlight;
+    outline: 2px dashed CanvasText;
+    outline-offset: 1px;
+  }
+
+  .stale-dot {
+    background: Highlight;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .cat-pill[aria-pressed="true"],
+  .scope-btn[aria-pressed="true"],
+  .chip-btn[aria-pressed="true"] {
+    border: 2px solid Highlight;
+    forced-color-adjust: none;
   }
 }
 
@@ -255,7 +323,7 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.45;
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 .visually-hidden[class]:where(:not(:focus-within, :active)) {
@@ -358,8 +426,8 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  min-block-size: 28px;
-  padding: 0.2rem 0.6rem;
+  min-block-size: 32px;
+  padding: 0.2rem 0.62rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-alt);
@@ -744,7 +812,11 @@ select {
   box-shadow: 0 10px 28px rgb(0 0 0 / 0.18);
   flex-direction: column;
   gap: 0.4rem;
-  min-inline-size: 190px;
+  min-inline-size: 220px;
+}
+
+.config-theme-switch {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .config-popover:popover-open {
@@ -807,6 +879,14 @@ select {
   grid-template-columns: minmax(340px, 415px) minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
+}
+
+.cockpit-shell.inspector-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.inspector-pane[data-collapsed="true"] {
+  display: none;
 }
 
 /* Left Settings Inspector */
@@ -891,8 +971,8 @@ select {
 }
 
 .cat-pill {
-  min-block-size: 26px;
-  padding: 0.15rem 0.55rem;
+  min-block-size: 32px;
+  padding: 0.2rem 0.6rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -2301,8 +2381,10 @@ details:not([open])::details-content {
 }
 
 .eq-token {
-  display: inline-block;
-  padding: 0.06rem 0.38rem;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 30px;
+  padding: 0.15rem 0.45rem;
   border-radius: 0.28rem;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface-alt));
@@ -2703,6 +2785,18 @@ details:not([open])::details-content {
 
   .inspector-pane[data-collapsed="true"] {
     display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .btn,
+  .btn-compact,
+  .hud-pill,
+  .cat-pill,
+  .chip-btn,
+  .scope-btn,
+  .eq-token {
+    min-block-size: 44px;
   }
 }
 
