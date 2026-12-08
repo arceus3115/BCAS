@@ -14,6 +14,7 @@
     "src/latex-mathml.ts",
     "src/pipeline-icons.ts",
     "src/protocol.ts",
+    "src/scenarios.ts",
     "src/stage-registry.ts",
     "src/state.ts",
     "src/svg.ts",

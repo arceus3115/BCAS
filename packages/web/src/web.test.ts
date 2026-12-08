@@ -29,6 +29,7 @@ import {
   createWorkerSessionState,
   type EvaluateLifePayload,
   exportSettingsToJsonText,
+  GUIDED_SCENARIOS,
   getAdCascadeMode,
   getAllWebStageDescriptors,
   getCustomStageConfig,
@@ -37,6 +38,7 @@ import {
   getStageControlSections,
   getWorldControlSections,
   handleWorkerRequest,
+  isWorldParamEssential,
   loadSettingsFromJsonText,
   normalizeInsightsDocument,
   PIPELINE_STAGES,
@@ -146,6 +148,23 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
     const adKinGrp = chainSec?.groups.find((g) => g.id === "ad_kinetics");
     assert.ok(adModeGrp?.params.some((d) => d.key === "xwL"));
     assert.ok(adKinGrp?.params.some((d) => d.key === "amyK"));
+
+    // Verify Essential tier is focused (~20-35 high-leverage controls) and Guided Scenarios produce valid configs
+    const essentialWorldCount = WORLD_PARAM_DEFS.filter((d) => isWorldParamEssential(d)).length;
+    assert.ok(
+      essentialWorldCount >= 18 && essentialWorldCount <= 35,
+      `Expected Essential world controls in [18..35], got ${essentialWorldCount}`,
+    );
+    assert.ok(GUIDED_SCENARIOS.length >= 6);
+    const baseline = createDefaultSettings();
+    for (const sc of GUIDED_SCENARIOS) {
+      const next = sc.apply(baseline);
+      assert.equal(
+        next.world.p.ad && next.world.p.adx,
+        false,
+        `Scenario "${sc.id}" violated ad/adx mutual exclusivity`,
+      );
+    }
   });
 
   it("round-trips versioned JSON settings, migrates legacy v14, and normalizes insights.json", () => {

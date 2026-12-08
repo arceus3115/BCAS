@@ -577,11 +577,14 @@ export interface ParamOption<T = string | number> {
   label: string;
 }
 
+export type ParamTier = "essential" | "calibration";
+
 export interface ParamDef<T = number | boolean | string> {
   key: string;
   label: string;
   type: ParamType;
   group: string;
+  tier?: ParamTier;
   default: T;
   min?: number;
   max?: number;
