@@ -16,7 +16,7 @@ Registered built-in chains (12, topological order):
 
 ## Authoring a Custom Chain (`chains/<id>.ts`)
 Use `defineCausalChain` from `@bcas/core`:
-- `paramsSchema`: array of `ParamDef` with mandatory `basis` (`"empirical" | "assumption" | "exploratory"`) and `citation` (when `empirical`). Always include a boolean `enabled` toggle so the chain integrates seamlessly as a native pill inside the Web UI **Causal Chains & Determinants** card (and never as a separate detached card).
+- `paramsSchema`: array of `ParamDef` with mandatory `basis` (`"empirical" | "assumption" | "exploratory"`), `citation` (when `empirical`), and `tier` (`"essential"` for the `enabled` toggle + 1–4 primary hypothesis levers; `"calibration"` for deep kinetics/thresholds). Always include a boolean `enabled` toggle so the chain integrates seamlessly as a native pill inside the Web UI **Causal Chains & Determinants** card (contributing to `X / N chains ON`, `⌘K` search, and `world.ext` diff/revert — never a detached card).
 - `extraChannels`: optional `ExtraChannelSpec[]` (`tier: "baseline" | "annual"`, `unit`, `basis`).
 - `hooks.modifyOnsetHazards(ctx, mults)`: optional pre-onset hook running once per life before pathway onset sampling. Multiply `mults.amyloidHrMult`, `mults.lateHrMult`, `mults.cvRiskHrMult`, or `mults.wmhHrMult` using `ctx` traits (`birthYear`, `female`, `ses`, `config.cohort`, etc.) and `ctx.streamId("var")`.
 - `hooks.initPerson(ctx)`: runs once per life `0..N-1` after baseline initialization. Write baseline channels to `ctx.store.extraChannels[id][ctx.personId]`. Use `ctx.streamId("var")` for PRNG draws.
