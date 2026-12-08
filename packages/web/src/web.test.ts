@@ -1144,6 +1144,11 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       css.includes("@media (forced-colors: active)"),
       "styles.css must define @media (forced-colors: active) high-contrast overrides",
     );
+    assert.equal(
+      /\.eq-math-display\s+math\s*\{[^}]*display\s*:\s*block\s*;/.test(css),
+      false,
+      "styles.css must not set `display: block;` on <math>, which disables native MathML Core layout",
+    );
 
     // 5. Single-locus non-duplication guardrail: removed duplicate stage controls & plain-English banner stay absent
     for (const removedId of [
