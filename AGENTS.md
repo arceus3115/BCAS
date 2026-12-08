@@ -78,3 +78,28 @@ Whenever an orchestrator is run or a design is decomposed into smaller tasks, fo
 1. **Make the larger system design**: Define the overall architecture, interfaces, and integration points first.
 2. **Break it up into smaller tasks**: Split the system design into discrete, well-scoped tasks.
 3. **Branch per task and merge back**: Create a dedicated branch for each smaller task, implement and verify it on that branch, and merge it back into the original working branch.
+
+---
+
+## 5. Frontend Architecture, Extension Plumbing & Bug-Prevention Rules
+
+BCAS is designed so researchers and engineers can add new causal chains, study stages, and charts without fighting UI plumbing or introducing subtle DOM/SVG/accessibility regressions. Every frontend feature or extension MUST follow these rules (enforced automatically by `packages/web/src/web.test.ts`):
+
+1. **Single Locus of Control (Never Duplicate Controls)**
+   - **Left Inspector** owns all model & study-design parameters (`WorldParams`, `EnrollmentConfig`, `SelectionConfig`, `MeasurementConfig`, `AnalysisConfig`, `InterventionConfig`, and custom `WebStagePlugin` schemas).
+   - **Right Viewport** owns ONLY non-duplicated **Plot Lens** controls (chart view mode, plot stratification/overlays) and stage actions (`Randomize again`, `Export CSVs`). Never duplicate an inspector parameter into a top stage toolbar.
+2. **Mandatory Safe SVG & UI Kit Primitives (`packages/web/src/ui-kit.ts`)**
+   - Every `<svg>` string emitted anywhere in `packages/web/src/` MUST include `xmlns="http://www.w3.org/2000/svg"` and `role="img"` + `aria-label` (or `aria-hidden="true"` for decorative icons).
+   - Never call `new DOMParser()` directly outside `ui-kit.ts`; always use `parseSvgSafe()`, `mountSvgSafe()`, and `readDataAttr()` so `.dataset` null-namespace crashes (`Cannot read properties of undefined`) are structurally impossible.
+   - Never use `innerHTML` for dynamic content; build DOM via `createEl()` / `createMathMlElement()` / `parseSvgSafe()`.
+3. **Zero-Plumbing Feature Extensions**
+   - New biological pathways implement `CausalChainPlugin` (`defineCausalChain`) with grounded `ParamDef` entries; the inspector, diff modal, and Live LaTeX Equations pick them up automatically.
+   - New study stages implement `WebStagePlugin` (`registerWebStagePlugin`) rather than hard-coding new panels or listeners in `app.ts`.
+   - New `ParamDef` entries should classify whether they belong in the **Essential** hypothesis tier or deep **Calibration** tier so the default cockpit stays scannable.
+4. **WCAG 2.2 AA/AAA Accessibility & OS-Scale Invariants**
+   - Never hard-code root `px` font sizes on `body` (use `rem` so OS/browser text scaling works).
+   - Every `<button>` must have a real accessible name (visible text or `aria-label`; never bare emoji/arrow glyphs with only `title`).
+   - Every `<input>` and `<select>` must have a linked `<label for>` / wrapping `<label>` / `aria-label`.
+   - Interactive pills, tokens, and toolbar controls must enforce `min-block-size >= 32px` (`>= 44px` on coarse pointers) and explicit `@media (forced-colors: active)` styles.
+   - Maintain full keyboard parity (`⌘K` command/parameter palette, `[` inspector toggle, arrow-key trajectory scrubbing, native `<dialog>` and `popover`).
+

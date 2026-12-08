@@ -19,6 +19,7 @@ import {
   renderLifeDetailV104Svg,
   renderLifeTrajectorySvg,
 } from "./svg.ts";
+import { parseSvgSafe as parseSvgFragment, readDataAttr as readSvgDataAttr } from "./ui-kit.ts";
 
 export type LifeDetailScaleMode = "sd_worse_up" | "normalized";
 
@@ -29,27 +30,6 @@ export interface MountLifeDetailOptions {
   readonly restAge?: number;
   readonly onScaleModeChange?: (mode: LifeDetailScaleMode) => void;
   readonly onRestAgeChange?: (age: number) => void;
-}
-
-function parseSvgFragment(markup: string): SVGElement | null {
-  const parser = new DOMParser();
-  const normalized =
-    markup.includes("<svg") && !markup.includes('xmlns="http://www.w3.org/2000/svg"')
-      ? markup.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')
-      : markup;
-  const doc = parser.parseFromString(normalized, "image/svg+xml");
-  const root = doc.documentElement;
-  if (root && root.tagName.toLowerCase() === "svg") {
-    return document.importNode(root, true) as unknown as SVGElement;
-  }
-  return null;
-}
-
-function readSvgDataAttr(el: Element, name: string): string | undefined {
-  const ds = (el as Partial<SVGElement>).dataset;
-  if (ds && ds[name] !== undefined) return ds[name];
-  const kebab = name.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-  return el.getAttribute(`data-${kebab}`) ?? undefined;
 }
 
 function fmtSigned(v: number, digits = 1): string {

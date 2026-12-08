@@ -63,7 +63,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
   const ph = height - m.t - m.b;
 
   if (pts.length === 0) {
-    return `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Selection scatter plot"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No enrolled seekers fall inside ages ${sel.ageMin}–${sel.ageMax}.</text></svg>`;
+    return `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Selection scatter plot"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No enrolled seekers fall inside ages ${sel.ageMin}–${sel.ageMax}.</text></svg>`;
   }
 
   let xMin = isResilTau ? 0.9 : sel.ageMin - 0.8;
@@ -112,7 +112,7 @@ export function renderSelectionScatterSvg(pipeline: RunPipelinePayload): string 
     m.t + (1 - (yv - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label} across ${pts.length} seekers and ${sel.selectedCount} selected participants`)}">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label} across ${pts.length} seekers and ${sel.selectedCount} selected participants`)}">`,
     `<defs><clipPath id="sel-plot-clip"><rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" /></clipPath></defs>`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${m.l}" y="22" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label}${meta.unit ? ` (${meta.unit})` : ""} — ${sel.preset} (${sel.criterionBasis})`)}</text>`,
@@ -230,7 +230,7 @@ export function renderMeasurementScatterSvg(pipeline: RunPipelinePayload): strin
   const ph = height - pad.t - pad.b;
 
   if (pts.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Measured vs true scatter"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">No selected participants to measure.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Measured vs true scatter"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">No selected participants to measure.</text></svg>`;
   }
 
   let lo = Number.POSITIVE_INFINITY;
@@ -254,7 +254,7 @@ export function renderMeasurementScatterSvg(pipeline: RunPipelinePayload): strin
   const slopeTxt = m.fitSlope !== null ? `slope=${m.fitSlope.toFixed(2)}` : "";
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label}: measured against true`)}">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${meta.label}: measured against true`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label}: Measured vs. True (${rTxt}, ${slopeTxt})`)}</text>`,
   ];
@@ -311,7 +311,7 @@ export function renderPracticeCurvesSvg(pipeline: RunPipelinePayload): string {
   const ph = height - pad.t - pad.b;
 
   if (pc.cap <= 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Practice effect curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Effect`)}</text><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Practice gain = 0 (biomedical/inactive for this phenotype).</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Practice effect curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Effect`)}</text><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Practice gain = 0 (biomedical/inactive for this phenotype).</text></svg>`;
   }
 
   const yTop = Math.max(pc.cap * 1.12, 0.05);
@@ -320,7 +320,7 @@ export function renderPracticeCurvesSvg(pipeline: RunPipelinePayload): string {
 
   const colors = [CB_CSS.vermilion, CB_CSS.amber, CB_CSS.blue, CB_CSS.teal];
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${pc.label} 4-cadence practice effect curve across Tests 1 to 8`)}">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escXml(`${pc.label} 4-cadence practice effect curve across Tests 1 to 8`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${pc.label}: Practice Saturation (h=${pc.halfLife.toFixed(1)}y)`)}</text>`,
   ];
@@ -384,7 +384,7 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
   const ph = height - pad.t - pad.b;
 
   if (curve.length < 2) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Attrition and retention curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Need at least 2 follow-up visits for retention curve.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Attrition and retention curve"><rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="var(--svg-muted, #64748b)">Need at least 2 follow-up visits for retention curve.</text></svg>`;
   }
 
   const maxYrs = Math.max(0.5, curve[curve.length - 1]?.years ?? 1);
@@ -392,7 +392,7 @@ export function renderAttritionRetentionSvg(pipeline: RunPipelinePayload): strin
   const toY = (pct: number): number => pad.t + (1 - Math.max(0, Math.min(100, pct)) / 100) * ph;
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Participant retention across follow-up visits">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Participant retention across follow-up visits">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
     `<text x="${pad.l}" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="var(--svg-text, #0f172a)">Retention &amp; Attrition Across Visits</text>`,
   ];
@@ -466,7 +466,7 @@ export function renderAnalysisSplitBarsSvg(
   const width = 920;
   const height = 365;
   if (!split.enabled || !split.groups) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Age-by-group split bar comparison"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants across age/group cells for split comparison.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Age-by-group split bar comparison"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants across age/group cells for split comparison.</text></svg>`;
   }
 
   const useMeas = options?.showMeasured ?? a.meas;
@@ -504,7 +504,7 @@ export function renderAnalysisSplitBarsSvg(
       : "Interaction p = N/A";
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="2-by-2 Age by Group Clustered Bar Comparison">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="2-by-2 Age by Group Clustered Bar Comparison">`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
     `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} (${meta.unit || "SD"}) by Age Band × ${split.splitByLabel}`)}</text>`,
     `<text x="24" y="46" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${useMeas ? "Measured" : "True"} values • ${split.thresholdLabel} • ${pText}`)}</text>`,
@@ -634,7 +634,7 @@ export function renderFollowupCoursesSvg(
   const ph = height - pad.t - pad.b;
 
   if (courses.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal follow-up courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No follow-up participants available.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal follow-up courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">No follow-up participants available.</text></svg>`;
   }
 
   const xs: number[] = [];
@@ -664,7 +664,7 @@ export function renderFollowupCoursesSvg(
   const toY = (y: number): number => pad.t + (1 - (y - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal Follow-up Courses">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Longitudinal Follow-up Courses">`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
     `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`Longitudinal ${meta.label} Courses vs ${timeMode === "age" ? "Age" : "Years From Entry"}`)}</text>`,
     `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${courses.length} strided individuals • Mean ${showMeas ? "measured" : "true attended"} slope = ${(showMeas ? f.meanMeasuredSlope : f.meanTrueAttendedSlope).toFixed(4)}/yr vs true all-alive = ${f.meanTrueAllAliveSlope.toFixed(4)}/yr`)}</text>`,
@@ -823,7 +823,7 @@ export function renderFollowupSlopesSvg(
   }
 
   if (pts.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Individual slopes scatter"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient multi-visit participants to compute OLS slopes.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Individual slopes scatter"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient multi-visit participants to compute OLS slopes.</text></svg>`;
   }
 
   const { lo: xMin, hi: xMax } = computeSpanBounds(pts.map((p) => p.x));
@@ -837,7 +837,7 @@ export function renderFollowupSlopesSvg(
   const rTxt = fit?.r !== null && fit?.r !== undefined ? `r = ${fit.r.toFixed(3)}` : "r = N/A";
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Follow-up Change-per-Year Slopes">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Follow-up Change-per-Year Slopes">`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
     `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} Change per Year (/yr) vs Entry ${f.predictorVar}`)}</text>`,
     `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`n=${pts.length} plotted (${f.nWithSlope} total with ≥2 visits) • ${rTxt} • Practice/error bias = ${f.practiceAndErrorBias >= 0 ? "+" : ""}${f.practiceAndErrorBias.toFixed(4)}/yr`)}</text>`,
@@ -912,7 +912,7 @@ export function renderInterventionCoursesSvg(
   const ph = height - pad.t - pad.b;
 
   if (courses.length === 0 || iv.meanByVisit.length < 2) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Intervention trial courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants or visits for trial course plot.</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Intervention trial courses"><rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" /><text x="${width / 2}" y="${height / 2}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="var(--svg-muted, #64748b)">Insufficient participants or visits for trial course plot.</text></svg>`;
   }
 
   const v0 = iv.meanByVisit[0];
@@ -950,7 +950,7 @@ export function renderInterventionCoursesSvg(
 
   const doseUnit = iv.kind === "sleep" || iv.kind === "eng" ? " SD" : "%";
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change From Entry Courses">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change From Entry Courses">`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
     `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`Trial ${meta.label} Change From Entry (${iv.kind} @ ${iv.efficacy}${doseUnit})`)}</text>`,
     `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${showMeas ? "Observed (error + practice)" : "True latent"} • Treated n=${iv.treatedCount} vs Control n=${iv.controlCount} • ${iv.years}y`)}</text>`,
@@ -1061,7 +1061,7 @@ export function renderInterventionSlopesBarSvg(
       : "Welch p = N/A";
 
   const parts: string[] = [
-    `<svg class="study-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change Per Year Slopes">`,
+    `<svg class="study-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Trial Change Per Year Slopes">`,
     `<rect width="${width}" height="${height}" rx="10" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
     `<text x="24" y="28" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" fill="var(--svg-text, #0f172a)">${escXml(`${meta.label} Change per Year (/yr) by Trial Arm`)}</text>`,
     `<text x="24" y="45" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">${escXml(`${showMeas ? "Observed slopes" : "True slopes"} ± 95% CI • ${pTxt}${iv.treatmentEffect.pctSlowing !== null ? ` • ${iv.treatmentEffect.pctSlowing.toFixed(1)}% slowing` : ""}`)}</text>`,

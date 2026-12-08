@@ -11,11 +11,13 @@
     "src/charts-interactive.ts",
     "src/charts-study.ts",
     "src/index.ts",
+    "src/latex-mathml.ts",
     "src/pipeline-icons.ts",
     "src/protocol.ts",
     "src/stage-registry.ts",
     "src/state.ts",
     "src/svg.ts",
+    "src/ui-kit.ts",
     "src/worker-core.ts",
     "src/worker-world.ts"
   ],

@@ -260,5 +260,5 @@ export const PIPELINE_STAGES: readonly PipelineStageMeta[] = [
 export function renderPipelineStageIconSvg(stageId: PipelineStageId): string {
   const stage = PIPELINE_STAGES.find((s) => s.id === stageId);
   const inner = stage?.iconInnerMarkup ?? WORLD_ICON;
-  return `<svg class="rail-icon" viewBox="0 0 196 108" width="64" height="36" aria-hidden="true">${inner}</svg>`;
+  return `<svg class="rail-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 108" width="64" height="36" aria-hidden="true">${inner}</svg>`;
 }

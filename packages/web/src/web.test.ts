@@ -1027,4 +1027,91 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       "custom stage output should be cached across identical runs",
     );
   });
+
+  it("enforces frontend bug-prevention guardrails (SVG xmlns, centralized DOMParser, no innerHTML, accessible labels)", () => {
+    const webSrcFiles = readdirSync(TEST_DIR).filter(
+      (f) => f.endsWith(".ts") && !f.endsWith(".test.ts"),
+    );
+
+    // 1. Every <svg ...> template across packages/web/src must declare xmlns and role/aria
+    for (const file of webSrcFiles) {
+      const src = readFileSync(join(TEST_DIR, file), "utf8");
+
+      // Prevent raw DOMParser outside ui-kit.ts
+      if (file !== "ui-kit.ts") {
+        assert.equal(
+          /\bnew\s+DOMParser\s*\(/.test(src),
+          false,
+          `${file} must use parseSvgSafe()/mountSvgSafe() from ui-kit.ts instead of raw DOMParser`,
+        );
+      }
+
+      // Prevent unsafe innerHTML assignments in runtime web code
+      assert.equal(
+        /\.innerHTML\s*=/.test(src),
+        false,
+        `${file} must not assign .innerHTML directly; use createEl()/parseSvgSafe()/createMathMlElement()`,
+      );
+
+      // Every emitted <svg ...> tag must declare xmlns="http://www.w3.org/2000/svg"
+      if (file !== "ui-kit.ts") {
+        const svgOpenTags = src.matchAll(/<svg\s+([^>]+)>/g);
+        for (const m of svgOpenTags) {
+          const attrs = m[1] ?? "";
+          assert.ok(
+            attrs.includes('xmlns="http://www.w3.org/2000/svg"'),
+            `${file} contains an <svg> tag missing xmlns="http://www.w3.org/2000/svg": <svg ${attrs.slice(0, 80)}>`,
+          );
+          const hasA11y =
+            attrs.includes('role="img"') ||
+            attrs.includes('aria-hidden="true"') ||
+            attrs.includes("aria-label=");
+          assert.ok(
+            hasA11y,
+            `${file} contains an <svg> tag without role="img", aria-label, or aria-hidden="true"`,
+          );
+        }
+      }
+    }
+
+    // 2. HTML accessibility audit: every <button> in index.html must have visible text or aria-label
+    const html = readFileSync(join(TEST_DIR, "index.html"), "utf8");
+    const buttonRe = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
+    for (const m of html.matchAll(buttonRe)) {
+      const attrs = m[1] ?? "";
+      const inner = (m[2] ?? "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&[a-zA-Z0-9#]+;/g, "")
+        .trim();
+      const hasAriaName =
+        /aria-label\s*=\s*"[^"]+"/.test(attrs) || /aria-labelledby\s*=/.test(attrs);
+      const hasReadableText = /[a-zA-Z0-9]/.test(inner);
+      assert.ok(
+        hasAriaName || hasReadableText,
+        `Button in index.html lacks readable text or aria-label: <button ${attrs.slice(0, 90)}>`,
+      );
+    }
+
+    // 3. Every <input> and <select> with an id must have a matching <label for="id">, enclosing <label>, or aria-label
+    const labelForIds = new Set<string>();
+    for (const m of html.matchAll(/<label\b[^>]*\bfor="([^"]+)"/g)) {
+      if (m[1]) labelForIds.add(m[1]);
+    }
+    const controlRe = /<(input|select)\b([^>]*)>/g;
+    for (const m of html.matchAll(controlRe)) {
+      const attrs = m[2] ?? "";
+      const idMatch = attrs.match(/\bid="([^"]+)"/);
+      if (!idMatch?.[1]) continue;
+      const id = idMatch[1];
+      const hasForLabel = labelForIds.has(id);
+      const hasAria = /aria-label\s*=\s*"[^"]+"/.test(attrs) || /aria-labelledby\s*=/.test(attrs);
+      const idx = m.index ?? 0;
+      const preceding = html.slice(Math.max(0, idx - 220), idx);
+      const insideLabel = preceding.lastIndexOf("<label") > preceding.lastIndexOf("</label>");
+      assert.ok(
+        hasForLabel || hasAria || insideLabel,
+        `Form control #${id} in index.html is missing a <label for="${id}">, wrapping <label>, or aria-label`,
+      );
+    }
+  });
 });
