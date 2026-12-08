@@ -1467,14 +1467,9 @@ select {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.ad-mode-hint,
-.ad-kinetics-hint {
+.ad-mode-hint {
   margin: 0;
   line-height: 1.4;
-}
-
-.ad-kinetics-hint {
-  margin-block-end: 0.55rem;
 }
 
 .control-item-inactive-mode {
@@ -1851,48 +1846,6 @@ details:not([open])::details-content {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.funnel-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-block-end: 0.85rem;
-}
-
-.funnel-step {
-  flex: 1 1 135px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.1rem;
-  padding: 0.45rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  background: var(--surface-alt);
-  color: var(--text);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.funnel-step:hover,
-.funnel-step[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 28%, var(--surface-alt));
-}
-
-.funnel-step-name {
-  font-size: 0.72rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.funnel-step-val {
-  font-size: 0.85rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .chart-figure {
@@ -2380,39 +2333,6 @@ details:not([open])::details-content {
   border: 1px solid var(--border);
   border-radius: 0.45rem;
   background: var(--surface-alt);
-}
-
-.summary-kv-table {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.55rem;
-}
-
-.summary-kv-row {
-  min-inline-size: 0;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid var(--border-soft);
-  border-radius: 0.45rem;
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.summary-kv-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-  overflow-wrap: break-word;
-}
-
-.summary-kv-val {
-  font-size: 0.94rem;
-  font-weight: 700;
-  line-height: 1.28;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: break-word;
 }
 
 /* Responsive table with sticky headers & container-query stacked layout */
@@ -3123,15 +3043,7 @@ details:not([open])::details-content {
   font-size: 0.8rem;
 }
 
-.mobile-only {
-  display: none;
-}
-
 @media (width < 1024px) {
-  .mobile-only {
-    display: inline-flex;
-  }
-
   .cockpit-shell {
     grid-template-columns: minmax(0, 1fr);
   }

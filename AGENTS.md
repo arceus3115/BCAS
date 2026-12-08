@@ -93,11 +93,13 @@ BCAS is designed so researchers and engineers can add new causal chains, study s
    - Never call `new DOMParser()` directly outside `ui-kit.ts`; always use `parseSvgSafe()`, `mountSvgSafe()`, and `readDataAttr()` so `.dataset` null-namespace crashes (`Cannot read properties of undefined`) are structurally impossible.
    - Never use `innerHTML` for dynamic content; build DOM via `createEl()` / `createMathMlElement()` / `parseSvgSafe()`.
 3. **Zero-Plumbing Feature Extensions & Seamless Inspector Placement**
-   - **Causal Chains & Determinants Placement (Mandatory)**: Every new biological pathway, causal chain, or baseline determinant—whether a built-in `WORLD_PARAM_DEFS` group (with a `toggleKey` under `chains` or `baseline`) or a custom workspace `CausalChainPlugin` (`defineCausalChain`)—MUST be placed inside the **Causal Chains & Determinants** card in the `Essential` cockpit (and under `Causal Chains` / `Baseline` in `All (412)`), never as a separate detached sidebar card, ad-hoc top toolbar control, or standalone toggle box.
+   - **Causal Chains & Determinants Placement (Mandatory)**: Every new biological pathway, causal chain, or baseline determinant—whether a built-in `WORLD_PARAM_DEFS` group (with a `toggleKey` under `chains` or `baseline`) or a custom workspace `CausalChainPlugin` (`defineCausalChain`)—MUST live as a single unified group (never split one pathway into separate "mode" vs. "kinetics" cards) inside the **Causal Chains & Determinants** card in the `Essential` cockpit (and under `Causal Chains` / `Baseline` in `All (412)`), never as a separate detached sidebar card, ad-hoc top toolbar control, or standalone toggle box.
+   - **Hypothesis-Driven `Essential` Cockpit**: The `Essential` panel dynamically exposes ONLY the parameters varied or probed by the active hypothesis (active Guided Scenario via `deriveScenarioHypothesisLevers()`, user edits vs. baseline, and `⌘K`-pinned levers), alongside **Causal Chains & Determinants** and a compact collapsible **Simulation Run** envelope. Never dump static unrelated threshold knobs into `Essential`; declare `focusLevers` on any new `GuidedScenarioSpec` and tag custom `ParamDef` entries `tier: "essential" | "calibration"`.
    - Include a boolean master toggle (`enabled` for `CausalChainPlugin`, or `toggleKey` for built-in groups) so new chains automatically render as native toggle pills inside **Causal Chains & Determinants**, contribute to the live `X / N chains ON` counter, and expand their parameters inline when enabled.
    - New study stages/tools implement `WebStagePlugin` (`registerWebStagePlugin`) rather than hard-coding new panels or listeners in `app.ts`, so their parameters integrate directly into the Left Inspector Study Pipeline without duplicating UI.
-   - New `ParamDef` entries should classify whether they belong in the **Essential** hypothesis tier or deep **Calibration** tier so the default cockpit stays scannable.
-4. **WCAG 2.2 AA/AAA Accessibility & OS-Scale Invariants**
+4. **Zero Dead or Legacy Fragments (Mandatory Cleanup)**
+   - Whenever refactoring, unifying, or removing a UI component, parameter group, helper, or CSS rule, **immediately delete all orphaned CSS classes, dead DOM elements, unused exports/helpers, and stale references in the same commit**. Never leave commented-out blocks or legacy shims behind (enforced automatically by Biome and the dead-CSS guardrail in `packages/web/src/web.test.ts`).
+5. **WCAG 2.2 AA/AAA Accessibility & OS-Scale Invariants**
    - Never hard-code root `px` font sizes on `body` (use `rem` so OS/browser text scaling works).
    - Every `<button>` must have a real accessible name (visible text or `aria-label`; never bare emoji/arrow glyphs with only `title`).
    - Every `<input>` and `<select>` must have a linked `<label for>` / wrapping `<label>` / `aria-label`.
@@ -130,6 +132,7 @@ Whenever adding a new simulator mechanism, study tool, empirical check, or hypot
      - Author via `defineRealityCheck` with exact cohort-matched denominators, `min`/`max`/`reference`, `unit`, `source`, and `basis`. Always evaluate all core + custom checks together.
 4. **Repository Completion Gate**
    - Work on a dedicated feature branch and merge back to the working branch once verified.
+   - Remove any dead/legacy code, orphaned CSS classes, or stale references introduced by refactoring before committing.
    - Run `npm run sync` whenever insights, chains, stages, checks, or skill templates change (keeps `insights-data.ts` and `skills/bcas/` byte-identical).
    - Run `npm run check` (Biome lint/format + strict TS + full `node:test` suite) and `npm run build:web` whenever `packages/web/` changes.
 

@@ -127,6 +127,7 @@ import {
   byId,
   clearElement,
   createEl,
+  createSegmentedSwitch,
   mountSvgSafe as mountSvg,
   renderKpiCards,
 } from "./ui-kit.ts";
@@ -2843,28 +2844,23 @@ class BcasWebApp {
         const body = createEl("div", "group-body");
         if (isAdGroup) {
           const modeBox = createEl("div", "ad-mode-panel");
-          const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
-          const modeLegend = createEl("legend", "visually-hidden", "Alzheimer's cascade mode");
-          modeSwitch.appendChild(modeLegend);
-
-          const modeChoices: readonly { readonly id: AdCascadeMode; readonly label: string }[] = [
-            { id: "off", label: "Off" },
-            { id: "basic", label: "Basic" },
-            { id: "expanded", label: "Expanded" },
-          ];
-          for (const choice of modeChoices) {
-            const btn = createEl("button", "scope-btn", choice.label);
-            btn.type = "button";
-            btn.setAttribute("aria-pressed", adMode === choice.id ? "true" : "false");
-            btn.addEventListener("click", () => {
-              if (getAdCascadeMode(this.settings.world.p) === choice.id) return;
-              setAdCascadeMode(this.settings, choice.id);
+          const modeSwitch = createSegmentedSwitch<AdCascadeMode>({
+            legend: "Alzheimer's cascade mode",
+            className: "ad-mode-switch",
+            value: adMode,
+            options: [
+              { id: "off", label: "Off" },
+              { id: "basic", label: "Basic" },
+              { id: "expanded", label: "Expanded" },
+            ],
+            onChange: (nextMode) => {
+              if (getAdCascadeMode(this.settings.world.p) === nextMode) return;
+              setAdCascadeMode(this.settings, nextMode);
               this.renderWorldControls();
               this.syncHudBadges();
               this.scheduleEquationRefresh();
-            });
-            modeSwitch.appendChild(btn);
-          }
+            },
+          });
 
           const modeExplain =
             adMode === "expanded"
@@ -3243,26 +3239,23 @@ class BcasWebApp {
     chainsCard.appendChild(adSubRow);
 
     const adBox = createEl("div", "essential-ad-box");
-    const modeSwitch = createEl("fieldset", "scope-switch ad-mode-switch");
-    modeSwitch.appendChild(createEl("legend", "visually-hidden", "Alzheimer's cascade mode"));
-    const modeChoices: readonly { readonly id: AdCascadeMode; readonly label: string }[] = [
-      { id: "off", label: "Off" },
-      { id: "basic", label: "Basic" },
-      { id: "expanded", label: "Expanded" },
-    ];
-    for (const choice of modeChoices) {
-      const btn = createEl("button", "scope-btn", choice.label);
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", adMode === choice.id ? "true" : "false");
-      btn.addEventListener("click", () => {
-        if (getAdCascadeMode(this.settings.world.p) === choice.id) return;
-        setAdCascadeMode(this.settings, choice.id);
+    const modeSwitch = createSegmentedSwitch<AdCascadeMode>({
+      legend: "Alzheimer's cascade mode",
+      className: "ad-mode-switch",
+      value: adMode,
+      options: [
+        { id: "off", label: "Off" },
+        { id: "basic", label: "Basic" },
+        { id: "expanded", label: "Expanded" },
+      ],
+      onChange: (nextMode) => {
+        if (getAdCascadeMode(this.settings.world.p) === nextMode) return;
+        setAdCascadeMode(this.settings, nextMode);
         this.renderWorldControls();
         this.syncHudBadges();
         this.scheduleEquationRefresh();
-      });
-      modeSwitch.appendChild(btn);
-    }
+      },
+    });
     adBox.appendChild(modeSwitch);
 
     const modeExplain =
