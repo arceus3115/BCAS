@@ -1144,5 +1144,23 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       css.includes("@media (forced-colors: active)"),
       "styles.css must define @media (forced-colors: active) high-contrast overrides",
     );
+
+    // 5. Single-locus non-duplication guardrail: removed duplicate stage controls & plain-English banner stay absent
+    for (const removedId of [
+      "enroll-rec-switch",
+      "select-quick-strat",
+      "select-quick-meas",
+      "meas-use-analysis",
+      "analysis-quick-y",
+      "follow-quick-ly",
+      "interv-quick-kind",
+      "interv-plain-english",
+    ]) {
+      assert.equal(
+        html.includes(`id="${removedId}"`),
+        false,
+        `index.html must not re-introduce duplicated/removed element #${removedId}`,
+      );
+    }
   });
 });

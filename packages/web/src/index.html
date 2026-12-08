@@ -70,16 +70,21 @@
       </div>
     </div>
 
-    <!-- Top Horizontal Study-Flow Pipeline Rail -->
+    <!-- Top Horizontal Study-Flow Pipeline Rail (Epistemic True vs. Observed Study Separation) -->
     <nav class="pipeline-rail-nav" aria-label="Study pipeline navigation">
       <div id="pipeline-rail-tablist" class="pipeline-rail" role="tablist" aria-label="Simulator pipeline stages and diagnostics">
-        <div class="rail-group rail-group-stages" role="presentation">
+        <div class="rail-group rail-group-true" role="presentation">
+          <span class="rail-zone-pill rail-zone-true" aria-hidden="true">Latent True</span>
           <button type="button" role="tab" id="tab-world" class="rail-stage" aria-selected="true" tabindex="0" data-stage="world">
             <span class="rail-title">World</span>
             <span id="rail-badge-world" class="rail-badge">120k lives &bull; &mdash;</span>
           </button>
-          <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+        </div>
 
+        <span class="rail-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="rail-group rail-group-stages" role="presentation">
+          <span class="rail-zone-pill rail-zone-study" aria-hidden="true">Observed Study</span>
           <button type="button" role="tab" id="tab-enroll" class="rail-stage" aria-selected="false" tabindex="-1" data-stage="enroll">
             <span class="rail-title">Enrollment</span>
             <span id="rail-badge-enroll" class="rail-badge">Volunteer funnel</span>
@@ -227,6 +232,7 @@
 
     <!-- Right Primary Data Viewport -->
     <section class="viewport-pane" aria-label="Simulation outputs and diagnostics">
+      <nav id="study-context-ribbon" class="study-context-ribbon" aria-label="Active upstream pipeline assumptions" hidden></nav>
       <div class="panels-stack">
         <!-- Stage 1: World -->
         <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
@@ -354,21 +360,13 @@
               <div>
                 <h2>Stage 2 &mdash; Enrollment &amp; Volunteerism Funnel</h2>
                 <p class="panel-lead">
-                  Compare everyone living in the study year against those who come forward under population, clinic, or volunteer sampling.
+                  Compare everyone living in the study year against those who come forward. Adjust recruitment setting and bias weights in the left inspector.
                 </p>
               </div>
               <div class="btn-group">
                 <button type="button" id="btn-enroll-no-bias" class="btn btn-compact">Reset to no bias</button>
                 <button type="button" id="btn-run-enroll" class="btn btn-primary btn-compact">Update Enrollment</button>
               </div>
-            </div>
-            <div class="toolbar-row compact-toolbar">
-              <fieldset id="enroll-rec-switch" class="chip-bar" aria-label="Recruitment setting">
-                <legend class="visually-hidden">Recruitment setting</legend>
-                <button type="button" class="chip-btn" data-rec="pop" aria-pressed="false">Population sample</button>
-                <button type="button" class="chip-btn" data-rec="clinic" aria-pressed="false">Memory clinic</button>
-                <button type="button" class="chip-btn" data-rec="vol" aria-pressed="true">Research volunteers</button>
-              </fieldset>
             </div>
             <div id="enroll-kpi-grid" class="kpi-grid"></div>
             <section aria-labelledby="enroll-table-caption" class="table-wrapper">
@@ -403,19 +401,12 @@
                 <button type="button" id="btn-run-select" class="btn btn-primary btn-compact">Update Selection</button>
               </div>
             </div>
-            <div class="toolbar-row compact-toolbar">
-              <div class="field-inline">
-                <label for="select-quick-strat">Selection strategy</label>
-                <select id="select-quick-strat"></select>
-              </div>
+            <div class="toolbar-row compact-toolbar plot-lens-bar">
+              <span class="plot-lens-label">Plot lens</span>
               <div class="field-inline">
                 <label for="select-quick-y">Plot phenotype</label>
                 <select id="select-quick-y"></select>
               </div>
-              <label class="edited-toggle">
-                <input type="checkbox" id="select-quick-meas">
-                <span>Measure on entry (noisy)</span>
-              </label>
             </div>
             <div id="select-kpi-grid" class="kpi-grid"></div>
             <div id="select-misclass-banner" class="callout-banner" hidden></div>
@@ -445,31 +436,12 @@
               </div>
               <button type="button" id="btn-run-measure" class="btn btn-primary btn-compact">Update Measurement</button>
             </div>
-            <div class="toolbar-row compact-toolbar">
+            <div class="toolbar-row compact-toolbar plot-lens-bar">
+              <span class="plot-lens-label">Plot lens</span>
               <div class="field-inline">
                 <label for="meas-quick-pheno">Focus phenotype</label>
                 <select id="meas-quick-pheno"></select>
               </div>
-              <label class="edited-toggle">
-                <input type="checkbox" id="meas-use-analysis">
-                <span>Error in Analysis</span>
-              </label>
-              <label class="edited-toggle">
-                <input type="checkbox" id="meas-use-followup">
-                <span>Error in Follow-up</span>
-              </label>
-              <label class="edited-toggle">
-                <input type="checkbox" id="meas-use-prac-fu">
-                <span>Practice in Follow-up</span>
-              </label>
-              <label class="edited-toggle">
-                <input type="checkbox" id="meas-use-drop-fu">
-                <span>Dropout in Follow-up</span>
-              </label>
-              <label class="edited-toggle">
-                <input type="checkbox" id="meas-use-interv">
-                <span>Error in Trial</span>
-              </label>
             </div>
             <div id="measure-kpi-grid" class="kpi-grid"></div>
             <div class="measure-charts-grid">
@@ -515,7 +487,8 @@
               </div>
               <button type="button" id="btn-run-analysis" class="btn btn-primary btn-compact">Update Analysis</button>
             </div>
-            <div class="toolbar-row compact-toolbar">
+            <div class="toolbar-row compact-toolbar plot-lens-bar">
+              <span class="plot-lens-label">Plot lens</span>
               <div class="field-inline">
                 <label for="analysis-quick-mode">View</label>
                 <select id="analysis-quick-mode">
@@ -523,14 +496,6 @@
                   <option value="xy">X vs Y scatter</option>
                   <option value="age">vs Age</option>
                 </select>
-              </div>
-              <div class="field-inline">
-                <label for="analysis-quick-y">Outcome Y</label>
-                <select id="analysis-quick-y"></select>
-              </div>
-              <div class="field-inline">
-                <label for="analysis-quick-x">Predictor X</label>
-                <select id="analysis-quick-x"></select>
               </div>
               <div class="field-inline">
                 <label for="analysis-quick-color">Color / Split by</label>
@@ -545,11 +510,6 @@
                   <option value="none">Uniform</option>
                 </select>
               </div>
-              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-age"><span>Adj age</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-sex"><span>Adj sex</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-tiv"><span>Adj TIV</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="analysis-adj-e4"><span>Adj &epsilon;4</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="analysis-quick-meas"><span>Measured</span></label>
               <label class="edited-toggle"><input type="checkbox" id="analysis-quick-fit"><span>Fit line</span></label>
               <label class="edited-toggle"><input type="checkbox" id="analysis-quick-truth"><span>Truth</span></label>
             </div>
@@ -601,7 +561,8 @@
               </div>
               <button type="button" id="btn-run-follow" class="btn btn-primary btn-compact">Update Follow-up</button>
             </div>
-            <div class="toolbar-row compact-toolbar">
+            <div class="toolbar-row compact-toolbar plot-lens-bar">
+              <span class="plot-lens-label">Plot lens</span>
               <div class="field-inline">
                 <label for="follow-quick-view">Plot</label>
                 <select id="follow-quick-view">
@@ -617,32 +578,9 @@
                 </select>
               </div>
               <div class="field-inline">
-                <label for="follow-quick-ly">Outcome</label>
-                <select id="follow-quick-ly"></select>
-              </div>
-              <div class="field-inline">
                 <label for="follow-quick-lx">Slope predictor</label>
                 <select id="follow-quick-lx"></select>
               </div>
-              <div class="field-inline">
-                <label for="follow-quick-yrs">Duration</label>
-                <select id="follow-quick-yrs">
-                  <option value="3">3 yrs</option>
-                  <option value="6">6 yrs</option>
-                  <option value="10">10 yrs</option>
-                  <option value="15">15 yrs</option>
-                </select>
-              </div>
-              <div class="field-inline">
-                <label for="follow-quick-step">Cadence</label>
-                <select id="follow-quick-step">
-                  <option value="6">Every 6 mo</option>
-                  <option value="12">Annual (12 mo)</option>
-                  <option value="24">Every 24 mo</option>
-                </select>
-              </div>
-              <label class="edited-toggle"><input type="checkbox" id="follow-quick-meas"><span>Measured</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="follow-quick-prac"><span>Practice</span></label>
               <label class="edited-toggle"><input type="checkbox" id="follow-quick-truth"><span>Truth overlay</span></label>
             </div>
             <div id="follow-kpi-grid" class="kpi-grid"></div>
@@ -713,13 +651,8 @@
                 <button type="button" id="btn-interv-export" class="btn btn-secondary btn-compact">Export CSVs</button>
               </div>
             </div>
-            <div class="toolbar-row compact-toolbar">
-              <div class="field-inline">
-                <label for="interv-quick-strat">Trial population</label>
-                <select id="interv-quick-strat"></select>
-              </div>
-              <button type="button" id="btn-interv-reselect" class="btn btn-compact">New sample</button>
-              <button type="button" id="btn-interv-edit-select" class="btn btn-compact">Edit criteria &rarr;</button>
+            <div class="toolbar-row compact-toolbar plot-lens-bar">
+              <span class="plot-lens-label">Plot lens</span>
               <div class="field-inline">
                 <label for="interv-quick-view">Plot</label>
                 <select id="interv-quick-view">
@@ -727,49 +660,8 @@
                   <option value="chg">Change per year (/yr)</option>
                 </select>
               </div>
-              <div class="field-inline">
-                <label for="interv-quick-kind">Acts on</label>
-                <select id="interv-quick-kind"></select>
-              </div>
-              <div class="field-inline">
-                <label for="interv-quick-x">Effect <span id="interv-quick-x-val" class="mono-val">30%</span></label>
-                <input type="range" id="interv-quick-x" min="0" max="100" step="5" value="30">
-              </div>
-              <div class="field-inline">
-                <label for="interv-quick-share">Treated share</label>
-                <select id="interv-quick-share">
-                  <option value="33">33%</option>
-                  <option value="50">50%</option>
-                  <option value="67">67%</option>
-                </select>
-              </div>
-              <div class="field-inline">
-                <label for="interv-quick-y">Outcome</label>
-                <select id="interv-quick-y"></select>
-              </div>
-              <div class="field-inline">
-                <label for="interv-quick-yrs">Duration</label>
-                <select id="interv-quick-yrs">
-                  <option value="3">3 yrs</option>
-                  <option value="6">6 yrs</option>
-                  <option value="10">10 yrs</option>
-                  <option value="15">15 yrs</option>
-                </select>
-              </div>
-              <div class="field-inline">
-                <label for="interv-quick-step">Cadence</label>
-                <select id="interv-quick-step">
-                  <option value="6">Every 6 mo</option>
-                  <option value="12">Annual (12 mo)</option>
-                  <option value="24">Every 24 mo</option>
-                </select>
-              </div>
-              <label class="edited-toggle"><input type="checkbox" id="interv-quick-meas"><span>Measured</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="interv-quick-prac"><span>Practice</span></label>
-              <label class="edited-toggle"><input type="checkbox" id="interv-quick-cf"><span>Counterfactual</span></label>
             </div>
             <div id="interv-kpi-grid" class="kpi-grid"></div>
-            <div id="interv-plain-english" class="callout-banner" hidden></div>
             <figure class="chart-figure interactive-chart-card">
               <div id="interv-svg-host" class="svg-host">
                 <p class="placeholder-note">Run Study to simulate the randomized clinical trial.</p>
