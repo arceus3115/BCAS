@@ -445,12 +445,6 @@ select {
   border-color: transparent;
 }
 
-.hud-pill-warn {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border-color: transparent;
-}
-
 .hud-pill-fail {
   background: var(--danger-bg);
   color: var(--danger-text);

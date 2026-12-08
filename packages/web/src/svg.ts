@@ -58,14 +58,6 @@ function statusColors(entry: RealityCheckEntry): {
       label: "PASS",
     };
   }
-  if (entry.status === "warn") {
-    return {
-      badgeBg: CB_CSS.warnBg,
-      badgeFg: CB_CSS.warnText,
-      dotFill: CB_CSS.amber,
-      label: "WARN",
-    };
-  }
   return {
     badgeBg: CB_CSS.dangerBg,
     badgeFg: CB_CSS.dangerText,
@@ -76,7 +68,7 @@ function statusColors(entry: RealityCheckEntry): {
 
 /**
  * Pure SVG interval plot across all 12 empirical Reality Checks showing simulated points,
- * published empirical references, target acceptance bands, and pass/warn/fail badges.
+ * published empirical references, target acceptance bands, and pass/fail badges.
  */
 export function renderRealityChecksChartSvg(scorecard: RealityCheckScorecard): string {
   const width = 1040;
@@ -101,12 +93,10 @@ export function renderRealityChecksChartSvg(scorecard: RealityCheckScorecard): s
   const targetRightX = toPlotX(1);
   const midTickX = toPlotX(0.5);
 
-  const warnCount = scorecard.checks.filter((c) => c.status === "warn").length;
-  const failCount = scorecard.checks.filter((c) => c.status === "fail").length;
+  const failCount = scorecard.totalCount - scorecard.passCount;
   const subtitle =
     `N=${scorecard.count.toLocaleString("en-US")} | seed=${scorecard.seed} | ` +
     `studyYear=${scorecard.studyYear} | ${scorecard.passCount}/${scorecard.totalCount} PASS` +
-    (warnCount > 0 ? ` | ${warnCount} WARN` : "") +
     (failCount > 0 ? ` | ${failCount} FAIL` : "");
 
   const parts: string[] = [
@@ -181,10 +171,8 @@ export function renderRealityChecksChartSvg(scorecard: RealityCheckScorecard): s
     `<text x="42" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Empirical Ref</text>`,
     `<circle cx="145" cy="${legendY}" r="5" fill="${CB_CSS.teal}" />`,
     `<text x="155" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Pass</text>`,
-    `<circle cx="205" cy="${legendY}" r="5" fill="${CB_CSS.amber}" />`,
-    `<text x="215" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Known Puzzle / Warn</text>`,
-    `<circle cx="355" cy="${legendY}" r="5" fill="${CB_CSS.vermilion}" />`,
-    `<text x="365" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Fail</text>`,
+    `<circle cx="205" cy="${legendY}" r="5" fill="${CB_CSS.vermilion}" />`,
+    `<text x="215" y="${legendY + 4}" font-family="system-ui, sans-serif" font-size="11" fill="var(--svg-muted, #475569)">Fail</text>`,
     "</svg>",
   );
 
