@@ -9,14 +9,12 @@ import {
   type EnrollmentConfig,
   INTERVENTION_RANGES,
   type InterventionConfig,
-  LONGITUDINAL_VAR_IDS,
   type LongitudinalVarId,
   MEASUREMENT_PHENOTYPE_SPECS,
   type ParamDef,
   PHENOTYPE_IDS,
   type PhenotypeId,
   type RealityCheckScorecard,
-  SELECTION_STRATEGY_SCHEMAS,
   SELECTION_Y_OPTIONS,
   type SelectionCriteriaValue,
   type SettingsDocument,
@@ -786,6 +784,7 @@ class BcasWebApp {
       }
     }
     this.syncInspectorScopeHint();
+    this.renderStudyContextRibbon();
 
     const tabTitle =
       selected.querySelector(".rail-title")?.textContent?.trim() ||
@@ -1630,19 +1629,7 @@ class BcasWebApp {
       }
     });
 
-    // Stage 2: Enrollment quick controls
-    const enrollSwitch = byId<HTMLElement>("enroll-rec-switch");
-    for (const btn of Array.from(
-      enrollSwitch.querySelectorAll<HTMLButtonElement>("button[data-rec]"),
-    )) {
-      btn.addEventListener("click", () => {
-        const nextRec = btn.dataset.rec as EnrollmentConfig["rec"];
-        this.settings.enroll.rec = nextRec;
-        this.renderStageControls();
-        this.syncHudBadges();
-        void this.runPipelineAction("enrollment");
-      });
-    }
+    // Stage 2: Enrollment actions (parameters live exclusively in Left Inspector)
     byId<HTMLButtonElement>("btn-enroll-no-bias").addEventListener("click", () => {
       this.settings.enroll = {
         rec: "pop",
@@ -1658,24 +1645,7 @@ class BcasWebApp {
       void this.runPipelineAction("enrollment");
     });
 
-    // Stage 3: Selection quick controls & interactive hover/click
-    const selStratSelect = byId<HTMLSelectElement>("select-quick-strat");
-    clearElement(selStratSelect);
-    for (const sch of SELECTION_STRATEGY_SCHEMAS) {
-      const opt = createEl("option", undefined, sch.label);
-      opt.value = sch.id;
-      selStratSelect.appendChild(opt);
-    }
-    selStratSelect.addEventListener("change", () => {
-      this.selectionPreset = selStratSelect.value as SelectionPresetId;
-      const canonical = getCanonicalSelectionStrategyId(this.selectionPreset);
-      this.settings.select.strat = canonical;
-      this.settings.select.y = this.defaultYForSelectionStrategy(canonical);
-      this.renderStageControls();
-      this.syncHudBadges();
-      void this.runPipelineAction("selection");
-    });
-
+    // Stage 3: Selection Plot Lens & interactive hover/click
     const selYSelect = byId<HTMLSelectElement>("select-quick-y");
     clearElement(selYSelect);
     for (const yOpt of SELECTION_Y_OPTIONS) {
@@ -1686,14 +1656,6 @@ class BcasWebApp {
     }
     selYSelect.addEventListener("change", () => {
       this.settings.select.y = selYSelect.value as LongitudinalVarId;
-      this.renderStageControls();
-      this.syncHudBadges();
-      void this.runPipelineAction("selection");
-    });
-
-    byId<HTMLInputElement>("select-quick-meas").addEventListener("change", (ev) => {
-      this.settings.select.meas = (ev.currentTarget as HTMLInputElement).checked;
-      this.renderStageControls();
       this.syncHudBadges();
       void this.runPipelineAction("selection");
     });
@@ -1713,7 +1675,7 @@ class BcasWebApp {
       },
     );
 
-    // Stage 4: Measurement quick controls
+    // Stage 4: Measurement Plot Lens
     const measPhenoSel = byId<HTMLSelectElement>("meas-quick-pheno");
     clearElement(measPhenoSel);
     for (const spec of MEASUREMENT_PHENOTYPE_SPECS) {
@@ -1729,55 +1691,7 @@ class BcasWebApp {
       void this.runPipelineAction("measurement");
     });
 
-    const wireMeasToggle = (
-      id: string,
-      apply: (checked: boolean) => void,
-      fromStage: PipelineCachedStageName,
-    ): void => {
-      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
-        apply((ev.currentTarget as HTMLInputElement).checked);
-        this.renderStageControls();
-        this.syncHudBadges();
-        void this.runPipelineAction(fromStage);
-      });
-    };
-    wireMeasToggle(
-      "meas-use-analysis",
-      (c) => {
-        this.settings.analysis.meas = c;
-      },
-      "analysis",
-    );
-    wireMeasToggle(
-      "meas-use-followup",
-      (c) => {
-        this.settings.analysis.lmeas = c;
-      },
-      "followup",
-    );
-    wireMeasToggle(
-      "meas-use-prac-fu",
-      (c) => {
-        this.settings.analysis.lprac = c;
-      },
-      "followup",
-    );
-    wireMeasToggle(
-      "meas-use-drop-fu",
-      (c) => {
-        this.settings.measure.mx.fu = c;
-      },
-      "measurement",
-    );
-    wireMeasToggle(
-      "meas-use-interv",
-      (c) => {
-        this.settings.interv.meas = c;
-      },
-      "intervention",
-    );
-
-    // Stage 5: Analysis quick controls & interactive hover/click
+    // Stage 5: Analysis Plot Lens & interactive hover/click
     const populateVarSelect = (sel: HTMLSelectElement, vars: readonly string[]): void => {
       clearElement(sel);
       for (const v of vars) {
@@ -1787,60 +1701,28 @@ class BcasWebApp {
         sel.appendChild(opt);
       }
     };
-    const anY = byId<HTMLSelectElement>("analysis-quick-y");
-    const anX = byId<HTMLSelectElement>("analysis-quick-x");
-    populateVarSelect(anY, PHENOTYPE_IDS);
-    populateVarSelect(anX, ["age", ...PHENOTYPE_IDS]);
 
-    const applyAnalysisQuick = (rerun = true): void => {
-      this.renderStageControls();
+    const applyAnalysisLens = (): void => {
       this.syncHudBadges();
-      if (rerun) void this.runPipelineAction("analysis");
+      void this.runPipelineAction("analysis");
     };
     byId<HTMLSelectElement>("analysis-quick-mode").addEventListener("change", (ev) => {
       this.settings.analysis.mode = (ev.currentTarget as HTMLSelectElement)
         .value as AnalysisViewMode;
-      applyAnalysisQuick();
-    });
-    anY.addEventListener("change", () => {
-      this.settings.analysis.y = anY.value as PhenotypeId;
-      applyAnalysisQuick();
-    });
-    anX.addEventListener("change", () => {
-      this.settings.analysis.x = anX.value as AnalysisVarId;
-      applyAnalysisQuick();
+      applyAnalysisLens();
     });
     byId<HTMLSelectElement>("analysis-quick-color").addEventListener("change", (ev) => {
       this.settings.analysis.color = (ev.currentTarget as HTMLSelectElement)
         .value as AnalysisColorMode;
-      applyAnalysisQuick();
+      applyAnalysisLens();
     });
-    const wireAnalysisCheck = (id: string, apply: (c: boolean) => void): void => {
-      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
-        apply((ev.currentTarget as HTMLInputElement).checked);
-        applyAnalysisQuick();
-      });
-    };
-    wireAnalysisCheck("analysis-adj-age", (c) => {
-      this.settings.analysis.adjAge = c;
+    byId<HTMLInputElement>("analysis-quick-fit").addEventListener("change", (ev) => {
+      this.settings.analysis.fit = (ev.currentTarget as HTMLInputElement).checked;
+      applyAnalysisLens();
     });
-    wireAnalysisCheck("analysis-adj-sex", (c) => {
-      this.settings.analysis.adjSex = c;
-    });
-    wireAnalysisCheck("analysis-adj-tiv", (c) => {
-      this.settings.analysis.adjTiv = c;
-    });
-    wireAnalysisCheck("analysis-adj-e4", (c) => {
-      this.settings.analysis.adjE4 = c;
-    });
-    wireAnalysisCheck("analysis-quick-meas", (c) => {
-      this.settings.analysis.meas = c;
-    });
-    wireAnalysisCheck("analysis-quick-fit", (c) => {
-      this.settings.analysis.fit = c;
-    });
-    wireAnalysisCheck("analysis-quick-truth", (c) => {
-      this.settings.analysis.truth = c;
+    byId<HTMLInputElement>("analysis-quick-truth").addEventListener("change", (ev) => {
+      this.settings.analysis.truth = (ev.currentTarget as HTMLInputElement).checked;
+      applyAnalysisLens();
     });
 
     this.bindSvgScatterInteraction(
@@ -1851,57 +1733,31 @@ class BcasWebApp {
       },
     );
 
-    // Stage 6: Follow-up quick controls & interactive trace hover/click
-    const fuLy = byId<HTMLSelectElement>("follow-quick-ly");
+    // Stage 6: Follow-up Plot Lens & interactive trace hover/click
     const fuLx = byId<HTMLSelectElement>("follow-quick-lx");
-    populateVarSelect(fuLy, LONGITUDINAL_VAR_IDS);
     populateVarSelect(fuLx, ["age", ...PHENOTYPE_IDS]);
 
-    const applyFollowQuick = (): void => {
-      this.renderStageControls();
+    const applyFollowLens = (): void => {
       this.syncHudBadges();
       void this.runPipelineAction("followup");
     };
     byId<HTMLSelectElement>("follow-quick-view").addEventListener("change", (ev) => {
       this.settings.analysis.lview =
         (ev.currentTarget as HTMLSelectElement).value === "chg" ? "chg" : "traj";
-      applyFollowQuick();
+      applyFollowLens();
     });
     byId<HTMLSelectElement>("follow-quick-time").addEventListener("change", (ev) => {
       this.settings.analysis.ltime =
         (ev.currentTarget as HTMLSelectElement).value === "years" ? "years" : "age";
-      applyFollowQuick();
-    });
-    fuLy.addEventListener("change", () => {
-      this.settings.analysis.ly = fuLy.value as LongitudinalVarId;
-      applyFollowQuick();
+      applyFollowLens();
     });
     fuLx.addEventListener("change", () => {
       this.settings.analysis.lx = fuLx.value as AnalysisVarId;
-      applyFollowQuick();
+      applyFollowLens();
     });
-    byId<HTMLSelectElement>("follow-quick-yrs").addEventListener("change", (ev) => {
-      this.settings.analysis.yrs = Number((ev.currentTarget as HTMLSelectElement).value);
-      applyFollowQuick();
-    });
-    byId<HTMLSelectElement>("follow-quick-step").addEventListener("change", (ev) => {
-      this.settings.analysis.step = Number((ev.currentTarget as HTMLSelectElement).value);
-      applyFollowQuick();
-    });
-    const wireFollowCheck = (id: string, apply: (c: boolean) => void): void => {
-      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
-        apply((ev.currentTarget as HTMLInputElement).checked);
-        applyFollowQuick();
-      });
-    };
-    wireFollowCheck("follow-quick-meas", (c) => {
-      this.settings.analysis.lmeas = c;
-    });
-    wireFollowCheck("follow-quick-prac", (c) => {
-      this.settings.analysis.lprac = c;
-    });
-    wireFollowCheck("follow-quick-truth", (c) => {
-      this.settings.analysis.ltruth = c;
+    byId<HTMLInputElement>("follow-quick-truth").addEventListener("change", (ev) => {
+      this.settings.analysis.ltruth = (ev.currentTarget as HTMLInputElement).checked;
+      applyFollowLens();
     });
 
     this.bindSvgScatterInteraction(
@@ -1923,131 +1779,18 @@ class BcasWebApp {
       },
     );
 
-    // Stage 7: Clinical Trial (Intervention) continuity & quick controls
-    const ivStratSel = byId<HTMLSelectElement>("interv-quick-strat");
-    clearElement(ivStratSel);
-    for (const sch of SELECTION_STRATEGY_SCHEMAS) {
-      const opt = createEl("option", undefined, sch.label);
-      opt.value = sch.id;
-      ivStratSel.appendChild(opt);
-    }
-    ivStratSel.addEventListener("change", () => {
-      this.selectionPreset = ivStratSel.value as SelectionPresetId;
-      this.settings.select.strat = getCanonicalSelectionStrategyId(this.selectionPreset);
-      this.renderStageControls();
-      this.syncHudBadges();
-      void this.runPipelineAction("selection");
-    });
-
-    byId<HTMLButtonElement>("btn-interv-reselect").addEventListener("click", () => {
-      this.settings.select.seed = Math.max(1, (this.settings.select.seed + 1) % 99999);
-      this.renderStageControls();
-      this.syncHudBadges();
-      void this.runPipelineAction("selection");
-    });
-
-    byId<HTMLButtonElement>("btn-interv-edit-select").addEventListener("click", () => {
-      this.selectTabById("tab-select");
-    });
-
-    const ivKindLabels: Readonly<Record<InterventionConfig["kind"], string>> = {
-      aging: "Aging cascade (slow %)",
-      ad: "AD cascade (slow %)",
-      amy: "Amyloid plaque clearance (%)",
-      tau: "Tau progression (slow %)",
-      cv: "Vascular / WMH risk (slow %)",
-      sleep: "Sleep intervention (+SD)",
-      eng: "Cognitive engagement (+SD)",
-    };
-    const ivKindSel = byId<HTMLSelectElement>("interv-quick-kind");
-    clearElement(ivKindSel);
-    for (const kind of Object.keys(INTERVENTION_RANGES) as InterventionConfig["kind"][]) {
-      const opt = createEl("option", undefined, ivKindLabels[kind] ?? kind);
-      opt.value = kind;
-      ivKindSel.appendChild(opt);
-    }
-
-    const ivY = byId<HTMLSelectElement>("interv-quick-y");
-    populateVarSelect(ivY, LONGITUDINAL_VAR_IDS);
-
-    const ivXRange = byId<HTMLInputElement>("interv-quick-x");
-    const ivXVal = byId<HTMLElement>("interv-quick-x-val");
-    const syncIvSliderRange = (kind: InterventionConfig["kind"], value: number): void => {
-      const rng = INTERVENTION_RANGES[kind];
-      const isSd = kind === "sleep" || kind === "eng";
-      ivXRange.min = "0";
-      ivXRange.max = String(rng.max);
-      ivXRange.step = isSd ? "0.25" : "5";
-      const clamped = Math.max(0, Math.min(rng.max, value));
-      ivXRange.value = String(clamped);
-      ivXVal.textContent = isSd ? `${clamped.toFixed(2)} SD` : `${Math.round(clamped)}%`;
-    };
-
-    const applyIntervQuick = (): void => {
+    // Stage 7: Clinical Trial Plot Lens & actions (trial design parameters live in Left Inspector)
+    byId<HTMLButtonElement>("btn-interv-rerand").addEventListener("click", () => {
+      this.settings.interv.seed = Math.max(1, (this.settings.interv.seed + 1) % 99999);
       this.renderStageControls();
       this.syncHudBadges();
       void this.runPipelineAction("intervention");
-    };
-
-    ivKindSel.addEventListener("change", () => {
-      const kind = ivKindSel.value as InterventionConfig["kind"];
-      const rng = INTERVENTION_RANGES[kind];
-      this.settings.interv.kind = kind;
-      this.settings.interv.x = rng.d;
-      syncIvSliderRange(kind, rng.d);
-      applyIntervQuick();
-    });
-    ivXRange.addEventListener("input", () => {
-      const val = Number(ivXRange.value);
-      const isSd = this.settings.interv.kind === "sleep" || this.settings.interv.kind === "eng";
-      ivXVal.textContent = isSd ? `${val.toFixed(2)} SD` : `${Math.round(val)}%`;
-    });
-    ivXRange.addEventListener("change", () => {
-      this.settings.interv.x = Number(ivXRange.value);
-      applyIntervQuick();
-    });
-    byId<HTMLSelectElement>("interv-quick-share").addEventListener("change", (ev) => {
-      this.settings.interv.share = Number((ev.currentTarget as HTMLSelectElement).value) as
-        | 33
-        | 50
-        | 67;
-      applyIntervQuick();
-    });
-    byId<HTMLButtonElement>("btn-interv-rerand").addEventListener("click", () => {
-      this.settings.interv.seed = Math.max(1, (this.settings.interv.seed + 1) % 99999);
-      applyIntervQuick();
-    });
-    ivY.addEventListener("change", () => {
-      this.settings.interv.y = ivY.value as LongitudinalVarId;
-      applyIntervQuick();
-    });
-    byId<HTMLSelectElement>("interv-quick-yrs").addEventListener("change", (ev) => {
-      this.settings.interv.yrs = Number((ev.currentTarget as HTMLSelectElement).value);
-      applyIntervQuick();
-    });
-    byId<HTMLSelectElement>("interv-quick-step").addEventListener("change", (ev) => {
-      this.settings.interv.step = Number((ev.currentTarget as HTMLSelectElement).value);
-      applyIntervQuick();
     });
     byId<HTMLSelectElement>("interv-quick-view").addEventListener("change", (ev) => {
       this.settings.interv.view =
         (ev.currentTarget as HTMLSelectElement).value === "chg" ? "chg" : "traj";
-      applyIntervQuick();
-    });
-    const wireIntervCheck = (id: string, apply: (c: boolean) => void): void => {
-      byId<HTMLInputElement>(id).addEventListener("change", (ev) => {
-        apply((ev.currentTarget as HTMLInputElement).checked);
-        applyIntervQuick();
-      });
-    };
-    wireIntervCheck("interv-quick-meas", (c) => {
-      this.settings.interv.meas = c;
-    });
-    wireIntervCheck("interv-quick-prac", (c) => {
-      this.settings.interv.prac = c;
-    });
-    wireIntervCheck("interv-quick-cf", (c) => {
-      this.settings.interv.cf = c;
+      this.syncHudBadges();
+      void this.runPipelineAction("intervention");
     });
 
     this.bindSvgScatterInteraction(
@@ -2478,6 +2221,107 @@ class BcasWebApp {
       runWorldBtn.title = worldTipText;
       runPipeBtn.title = pipeTipText;
     }
+    this.renderStudyContextRibbon();
+  }
+
+  private renderStudyContextRibbon(): void {
+    const ribbon = byId<HTMLElement>("study-context-ribbon");
+    const studyTabs = new Set([
+      "tab-enroll",
+      "tab-select",
+      "tab-measure",
+      "tab-analysis",
+      "tab-follow",
+      "tab-interv",
+    ]);
+    if (!studyTabs.has(this.activeTabId)) {
+      ribbon.hidden = true;
+      return;
+    }
+
+    ribbon.hidden = false;
+    clearElement(ribbon);
+    ribbon.appendChild(createEl("span", "ctx-ribbon-label", "Active Pipeline:"));
+
+    const adMode = getAdCascadeMode(this.settings.world.p);
+    const adTxt =
+      adMode === "expanded" ? "AD Expanded" : adMode === "basic" ? "AD Basic" : "AD Off";
+    const worldMod =
+      JSON.stringify(this.settings.world) !== JSON.stringify(this.baselineSettings.world);
+    const enrollMod =
+      JSON.stringify(this.settings.enroll) !== JSON.stringify(this.baselineSettings.enroll);
+    const selectMod =
+      JSON.stringify(this.settings.select) !== JSON.stringify(this.baselineSettings.select);
+    const measMod =
+      JSON.stringify(this.settings.measure) !== JSON.stringify(this.baselineSettings.measure);
+
+    const recLabels: Readonly<Record<EnrollmentConfig["rec"], string>> = {
+      pop: "Population",
+      clinic: "Memory clinic",
+      vol: "Volunteers",
+    };
+
+    const chips: readonly {
+      readonly text: string;
+      readonly modified: boolean;
+      readonly jump: () => void;
+    }[] = [
+      {
+        text: `World: ${adTxt} · N=${(this.settings.world.p.N / 1000).toFixed(0)}k`,
+        modified: worldMod,
+        jump: () => {
+          this.setInspectorCollapsed(false);
+          this.setInspectorScope("world");
+        },
+      },
+      {
+        text: `Enroll: ${recLabels[this.settings.enroll.rec]}`,
+        modified: enrollMod,
+        jump: () => {
+          this.setInspectorCollapsed(false);
+          this.studyCategory = "enrollment";
+          this.setInspectorScope("study");
+          this.renderInspectorByScope();
+        },
+      },
+      {
+        text: `Select: ${this.settings.select.strat} (${this.settings.select.meas ? "Measured" : "True"})`,
+        modified: selectMod,
+        jump: () => {
+          this.setInspectorCollapsed(false);
+          this.studyCategory = "selection";
+          this.setInspectorScope("study");
+          this.renderInspectorByScope();
+        },
+      },
+      {
+        text: `Measure: ${this.settings.measure.mx.fu ? "Dropout ON" : "Dropout OFF"}`,
+        modified: measMod,
+        jump: () => {
+          this.setInspectorCollapsed(false);
+          this.studyCategory = "measurement";
+          this.setInspectorScope("study");
+          this.renderInspectorByScope();
+        },
+      },
+    ];
+
+    chips.forEach((item, idx) => {
+      if (idx > 0) {
+        const arr = createEl("span", "rail-arrow", "→");
+        arr.setAttribute("aria-hidden", "true");
+        ribbon.appendChild(arr);
+      }
+      const btn = createEl(
+        "button",
+        `ctx-chip${item.modified ? " ctx-chip-modified" : ""}`,
+        item.text,
+      );
+      btn.type = "button";
+      btn.title = "Click to open and edit these assumptions in the Inspector";
+      btn.addEventListener("click", item.jump);
+      ribbon.appendChild(btn);
+    });
   }
 
   private bindHudTooltips(): void {
@@ -4436,13 +4280,6 @@ class BcasWebApp {
       `${iv.kind} ${iv.efficacy}${iv.kind === "sleep" || iv.kind === "eng" ? "SD" : "%"} • Δ=${fmtOpt(iv.counterfactualMeanDiffTrue, 3)}`;
 
     // 2. Stage 2: Enrollment
-    for (const btn of Array.from(
-      byId<HTMLElement>("enroll-rec-switch").querySelectorAll<HTMLButtonElement>(
-        "button[data-rec]",
-      ),
-    )) {
-      btn.setAttribute("aria-pressed", btn.dataset.rec === e.rec ? "true" : "false");
-    }
     renderKpiCards(byId("enroll-kpi-grid"), [
       { label: "Recruitment Setting", value: e.rec.toUpperCase() },
       { label: "Living in Study Year", value: e.livingCount.toLocaleString("en-US") },
@@ -4470,11 +4307,7 @@ class BcasWebApp {
     }
 
     // 3. Stage 3: Selection
-    byId<HTMLSelectElement>("select-quick-strat").value = getCanonicalSelectionStrategyId(
-      this.selectionPreset,
-    );
     byId<HTMLSelectElement>("select-quick-y").value = s.yVar;
-    byId<HTMLInputElement>("select-quick-meas").checked = this.settings.select.meas;
 
     renderKpiCards(byId("select-kpi-grid"), [
       { label: "Strategy / Basis", value: `${s.preset} (${s.criterionBasis})` },
@@ -4546,11 +4379,6 @@ class BcasWebApp {
 
     // 4. Stage 4: Measurement
     byId<HTMLSelectElement>("meas-quick-pheno").value = m.focusPhenotype;
-    byId<HTMLInputElement>("meas-use-analysis").checked = m.applyErrorInAnalysis;
-    byId<HTMLInputElement>("meas-use-followup").checked = m.applyErrorInFollowup;
-    byId<HTMLInputElement>("meas-use-prac-fu").checked = m.applyPracticeInFollowup;
-    byId<HTMLInputElement>("meas-use-drop-fu").checked = m.applyDropoutInFollowup;
-    byId<HTMLInputElement>("meas-use-interv").checked = m.applyErrorInIntervention;
 
     const focusRow = m.phenoStats.find((r) => r.phenotype === m.focusPhenotype);
     renderKpiCards(byId("measure-kpi-grid"), [
@@ -4606,14 +4434,7 @@ class BcasWebApp {
 
     // 5. Stage 5: Analysis
     byId<HTMLSelectElement>("analysis-quick-mode").value = a.mode;
-    byId<HTMLSelectElement>("analysis-quick-y").value = a.yVar;
-    byId<HTMLSelectElement>("analysis-quick-x").value = a.xVar;
     byId<HTMLSelectElement>("analysis-quick-color").value = a.color;
-    byId<HTMLInputElement>("analysis-adj-age").checked = a.adjAge;
-    byId<HTMLInputElement>("analysis-adj-sex").checked = a.adjSex;
-    byId<HTMLInputElement>("analysis-adj-tiv").checked = a.adjTiv;
-    byId<HTMLInputElement>("analysis-adj-e4").checked = a.adjE4;
-    byId<HTMLInputElement>("analysis-quick-meas").checked = a.meas;
     byId<HTMLInputElement>("analysis-quick-fit").checked = a.fit;
     byId<HTMLInputElement>("analysis-quick-truth").checked = a.truth;
 
@@ -4681,12 +4502,7 @@ class BcasWebApp {
     // 6. Stage 6: Follow-up
     byId<HTMLSelectElement>("follow-quick-view").value = f.lview;
     byId<HTMLSelectElement>("follow-quick-time").value = f.ltime;
-    byId<HTMLSelectElement>("follow-quick-ly").value = f.outcome;
     byId<HTMLSelectElement>("follow-quick-lx").value = f.predictorVar;
-    byId<HTMLSelectElement>("follow-quick-yrs").value = String(f.years);
-    byId<HTMLSelectElement>("follow-quick-step").value = String(f.stepMonths);
-    byId<HTMLInputElement>("follow-quick-meas").checked = f.lmeas;
-    byId<HTMLInputElement>("follow-quick-prac").checked = f.lprac;
     byId<HTMLInputElement>("follow-quick-truth").checked = f.ltruth;
 
     renderKpiCards(byId("follow-kpi-grid"), [
@@ -4794,26 +4610,8 @@ class BcasWebApp {
     }
 
     // 7. Stage 7: Intervention / Clinical Trial
-    byId<HTMLSelectElement>("interv-quick-strat").value = getCanonicalSelectionStrategyId(s.preset);
     byId<HTMLSelectElement>("interv-quick-view").value = iv.view;
-    byId<HTMLSelectElement>("interv-quick-kind").value = iv.kind;
-    const ivRng = INTERVENTION_RANGES[iv.kind];
     const isSdKind = iv.kind === "sleep" || iv.kind === "eng";
-    const ivXInput = byId<HTMLInputElement>("interv-quick-x");
-    ivXInput.min = "0";
-    ivXInput.max = String(ivRng.max);
-    ivXInput.step = isSdKind ? "0.25" : "5";
-    ivXInput.value = String(iv.efficacy);
-    byId<HTMLElement>("interv-quick-x-val").textContent = isSdKind
-      ? `${iv.efficacy.toFixed(2)} SD`
-      : `${Math.round(iv.efficacy)}%`;
-    byId<HTMLSelectElement>("interv-quick-share").value = String(iv.share);
-    byId<HTMLSelectElement>("interv-quick-y").value = iv.outcome;
-    byId<HTMLSelectElement>("interv-quick-yrs").value = String(iv.years);
-    byId<HTMLSelectElement>("interv-quick-step").value = String(iv.stepMonths);
-    byId<HTMLInputElement>("interv-quick-meas").checked = iv.meas;
-    byId<HTMLInputElement>("interv-quick-prac").checked = iv.prac;
-    byId<HTMLInputElement>("interv-quick-cf").checked = iv.cf;
 
     renderKpiCards(byId("interv-kpi-grid"), [
       {
@@ -4828,10 +4626,6 @@ class BcasWebApp {
       { label: "% Slowing vs Ctrl", value: fmtOpt(iv.pctSlowingVsControl, 1, "%") },
       { label: "Counterfactual Δ True", value: fmtOpt(iv.counterfactualMeanDiffTrue, 4) },
     ]);
-
-    const plainBanner = byId<HTMLElement>("interv-plain-english");
-    plainBanner.hidden = false;
-    plainBanner.textContent = iv.plainEnglishSummary;
 
     const primaryIvSvg =
       iv.view === "chg"

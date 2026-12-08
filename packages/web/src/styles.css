@@ -655,11 +655,107 @@ select {
   gap: 0.25rem;
 }
 
+.rail-group-true {
+  align-items: center;
+  padding: 0.2rem 0.3rem;
+  border-radius: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--cb-teal) 40%, var(--border));
+  background: color-mix(in srgb, var(--pass-bg) 45%, var(--surface-alt));
+}
+
 .rail-group-stages {
-  padding: 0.2rem;
+  align-items: center;
+  padding: 0.2rem 0.3rem;
   border-radius: 0.55rem;
   border: 1px solid var(--border-soft);
   background: var(--surface-alt);
+}
+
+.rail-zone-pill {
+  flex: none;
+  padding: 0.14rem 0.42rem;
+  border-radius: 0.32rem;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.rail-zone-true {
+  background: var(--pass-bg);
+  color: var(--pass-text);
+}
+
+.rail-zone-study {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.study-context-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-end: 0.7rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  font-size: 0.76rem;
+}
+
+.study-context-ribbon[hidden] {
+  display: none;
+}
+
+.ctx-ribbon-label {
+  font-size: 0.67rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-inline-end: 0.15rem;
+}
+
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 30px;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ctx-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ctx-chip-modified {
+  border-color: var(--cb-amber);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.plot-lens-bar {
+  align-items: center;
+}
+
+.plot-lens-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-inline-end: 0.25rem;
 }
 
 .rail-group-tools {
