@@ -243,9 +243,43 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
       visitAges: [70, 72, 74, 76, 78],
     });
     assert.ok(v104LifeSvg.startsWith("<svg "));
+    assert.ok(
+      v104LifeSvg.includes('xmlns="http://www.w3.org/2000/svg"'),
+      "renderLifeDetailV104Svg must declare SVG xmlns so DOMParser creates SVGElement with .dataset",
+    );
+    assert.ok(v104LifeSvg.includes("data-x0="));
     assert.ok(v104LifeSvg.includes("worse ↑"));
     assert.ok(v104LifeSvg.includes("ld-cur"));
     assert.ok(v104LifeSvg.includes("ld-fu"));
+
+    const emptyLifeSvg = renderLifeDetailV104Svg(
+      { ...lifeData, points: [], deathAge: 35, baseAge: 40 },
+      ["globalCog"],
+    );
+    assert.ok(
+      emptyLifeSvg.includes('xmlns="http://www.w3.org/2000/svg"'),
+      "Empty-trajectory renderLifeDetailV104Svg must also declare SVG xmlns",
+    );
+
+    // 4b. Verify runWorld with expanded AD cascade (ad=false, adx=true) produces valid SVG & equations
+    const adxSettings = createDefaultSettings();
+    adxSettings.world.p.N = 1_500;
+    adxSettings.world.p.ad = false;
+    adxSettings.world.p.adx = true;
+    const adxWorldRes = handleWorkerRequest(
+      { id: 42, type: "runWorld", settings: adxSettings },
+      createWorkerSessionState(),
+    );
+    assert.equal(adxWorldRes.type, "result");
+    if (adxWorldRes.type === "result" && adxWorldRes.action === "runWorld") {
+      const adxLifeSvg = renderLifeDetailV104Svg(adxWorldRes.data.defaultLife, [
+        "globalCog",
+        "mem",
+        "amy",
+        "tau",
+      ]);
+      assert.ok(adxLifeSvg.includes('xmlns="http://www.w3.org/2000/svg"'));
+    }
 
     const badLife = handleWorkerRequest({ id: 5, type: "evaluateLife", personId: 999999 }, state);
     assert.equal(badLife.type, "error");

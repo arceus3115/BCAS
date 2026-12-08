@@ -3376,6 +3376,7 @@ class BcasWebApp {
   }
 
   private async runWorldAction(captureBaselineScorecard = false): Promise<void> {
+    let workerSucceeded = false;
     try {
       this.setError(null);
       this.setStatus(
@@ -3386,6 +3387,7 @@ class BcasWebApp {
         settings: this.settings,
         spaghettiSampleSize: this.spaghettiSampleSize,
       });
+      workerSucceeded = true;
       this.latestWorld = res.data;
       this.latestEquations = res.data.equations;
       this.latestLife = res.data.defaultLife;
@@ -3393,6 +3395,7 @@ class BcasWebApp {
       if (captureBaselineScorecard && this.baselineScorecard === null) {
         this.baselineScorecard = res.data.scorecard;
       }
+      this.syncHudBadges();
 
       this.renderWorldResults(res.data);
       this.renderWorldPopulationChart();
@@ -3403,7 +3406,6 @@ class BcasWebApp {
       this.renderRealityChecks(res.data.scorecard);
       this.renderEquations(res.data.equations);
       this.renderLifeResults(res.data.defaultLife);
-      this.syncHudBadges();
 
       this.setStatus(
         `World complete (${res.data.overview.worldMs.toFixed(0)} ms) • Checks ${res.data.scorecard.passCount}/${res.data.scorecard.totalCount} PASS`,
@@ -3412,7 +3414,10 @@ class BcasWebApp {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.setError(msg);
-      this.setStatus("World simulation failed.");
+      this.setStatus(
+        workerSucceeded ? "World completed, but rendering failed." : "World simulation failed.",
+        true,
+      );
     }
   }
 

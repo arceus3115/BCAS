@@ -33,12 +33,23 @@ export interface MountLifeDetailOptions {
 
 function parseSvgFragment(markup: string): SVGElement | null {
   const parser = new DOMParser();
-  const doc = parser.parseFromString(markup, "image/svg+xml");
+  const normalized =
+    markup.includes("<svg") && !markup.includes('xmlns="http://www.w3.org/2000/svg"')
+      ? markup.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')
+      : markup;
+  const doc = parser.parseFromString(normalized, "image/svg+xml");
   const root = doc.documentElement;
   if (root && root.tagName.toLowerCase() === "svg") {
     return document.importNode(root, true) as unknown as SVGElement;
   }
   return null;
+}
+
+function readSvgDataAttr(el: Element, name: string): string | undefined {
+  const ds = (el as Partial<SVGElement>).dataset;
+  if (ds && ds[name] !== undefined) return ds[name];
+  const kebab = name.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+  return el.getAttribute(`data-${kebab}`) ?? undefined;
 }
 
 function fmtSigned(v: number, digits = 1): string {
@@ -139,14 +150,14 @@ export function mountLifeDetailInteractive(
     if (!svgNode) return;
     chartHost.appendChild(svgNode);
 
-    const x0 = Number(svgNode.dataset.x0 ?? life.baseAge ?? 40);
-    const x1 = Number(svgNode.dataset.x1 ?? 100);
-    const l0 = Number(svgNode.dataset.l0 ?? 44);
-    const r0 = Number(svgNode.dataset.r0 ?? 744);
-    const top = Number(svgNode.dataset.top ?? 40);
-    const bot = Number(svgNode.dataset.bot ?? 330);
-    const yLo = Number(svgNode.dataset.ylo ?? -0.5);
-    const yHi = Number(svgNode.dataset.yhi ?? 2);
+    const x0 = Number(readSvgDataAttr(svgNode, "x0") ?? life.baseAge ?? 40);
+    const x1 = Number(readSvgDataAttr(svgNode, "x1") ?? 100);
+    const l0 = Number(readSvgDataAttr(svgNode, "l0") ?? 44);
+    const r0 = Number(readSvgDataAttr(svgNode, "r0") ?? 744);
+    const top = Number(readSvgDataAttr(svgNode, "top") ?? 40);
+    const bot = Number(readSvgDataAttr(svgNode, "bot") ?? 330);
+    const yLo = Number(readSvgDataAttr(svgNode, "ylo") ?? -0.5);
+    const yHi = Number(readSvgDataAttr(svgNode, "yhi") ?? 2);
     const viewBoxW = 760;
 
     const xMap = (a: number): number => l0 + ((a - x0) / Math.max(1, x1 - x0)) * (r0 - l0);
@@ -187,7 +198,7 @@ export function mountLifeDetailInteractive(
     const setHighlight = (focusKey: LifeTrackKey | null): void => {
       svgNode.classList.toggle("ld-has-hl", focusKey !== null);
       for (const el of Array.from(svgNode.querySelectorAll<SVGElement>(".ld-ln, .ld-dot"))) {
-        el.classList.toggle("ld-on", el.dataset.k === focusKey);
+        el.classList.toggle("ld-on", readSvgDataAttr(el, "k") === focusKey);
       }
       for (const [k, entry] of rowValueEls.entries()) {
         entry.row.classList.toggle("ld-on", k === focusKey);
@@ -240,7 +251,7 @@ export function mountLifeDetailInteractive(
     const curLine = svgNode.querySelector<SVGLineElement>(".ld-cur");
     const dotByKey = new Map<LifeTrackKey, SVGCircleElement>();
     for (const dot of Array.from(svgNode.querySelectorAll<SVGCircleElement>(".ld-dot"))) {
-      const k = dot.dataset.k as LifeTrackKey | undefined;
+      const k = readSvgDataAttr(dot, "k") as LifeTrackKey | undefined;
       if (k) dotByKey.set(k, dot);
     }
 

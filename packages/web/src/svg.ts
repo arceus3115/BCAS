@@ -1891,7 +1891,7 @@ export function renderLifeDetailV104Svg(
         ? `Person #${life.personId} died at age ${life.deathAge.toFixed(1)}, before the selected Min age (${life.baseAge}).`
         : `No alive trajectory points available for Person #${life.personId} in the selected age range.`;
     return [
-      `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeXml(deathMsg)}">`,
+      `<svg class="ld-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeXml(deathMsg)}">`,
       `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" stroke="var(--svg-border, #cbd5e1)" />`,
       `<text x="${width / 2}" y="${height / 2 - 8}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600" fill="var(--svg-text, #0f172a)">${escapeXml(deathMsg)}</text>`,
       `<text x="${width / 2}" y="${height / 2 + 14}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11.5" fill="var(--svg-muted, #64748b)">Lower Min age (e.g., 18) or inspect another individual to view full curves.</text>`,
@@ -1969,7 +1969,7 @@ export function renderLifeDetailV104Svg(
   const yMap = (v: number): number => bot - ((v - yLo) / Math.max(1e-6, yHi - yLo)) * plotH;
 
   const parts: string[] = [
-    `<svg class="ld-svg" viewBox="0 0 ${width} ${height}" width="100%" data-x0="${x0}" data-x1="${x1}" data-l0="${L0}" data-r0="${R0}" data-top="${top}" data-bot="${bot}" data-ylo="${yLo}" data-yhi="${yHi}" data-base-age="${x0}" role="img" aria-label="${escapeXml(`Person #${life.personId} trajectory: SD departure from age ${x0}, worse upward`)}">`,
+    `<svg class="ld-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" data-x0="${x0}" data-x1="${x1}" data-l0="${L0}" data-r0="${R0}" data-top="${top}" data-bot="${bot}" data-ylo="${yLo}" data-yhi="${yHi}" data-base-age="${x0}" role="img" aria-label="${escapeXml(`Person #${life.personId} trajectory: SD departure from age ${x0}, worse upward`)}">`,
     `<rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="var(--svg-surface, #ffffff)" />`,
   ];
 
