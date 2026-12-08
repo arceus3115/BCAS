@@ -1231,5 +1231,26 @@ describe("@bcas/web worker core, state, SVG generators, and zero-bundler build",
         `index.html must not re-introduce duplicated/removed element #${removedId}`,
       );
     }
+
+    // 6. Zero dead/legacy CSS classes guardrail: every class selector in styles.css must be referenced by HTML or TS
+    const allWebText = [
+      html,
+      ...webSrcFiles.map((file) => readFileSync(join(TEST_DIR, file), "utf8")),
+    ].join("\n");
+    const dynamicClassPrefixes = ["ad-mode-badge-", "changelog-tag-"];
+    const deadClasses: string[] = [];
+    for (const m of css.matchAll(/\.([a-zA-Z][a-zA-Z0-9_-]+)/g)) {
+      const cls = m[1];
+      if (!cls || deadClasses.includes(cls)) continue;
+      if (dynamicClassPrefixes.some((p) => cls.startsWith(p))) continue;
+      if (!allWebText.includes(cls)) {
+        deadClasses.push(cls);
+      }
+    }
+    assert.deepEqual(
+      deadClasses,
+      [],
+      `Remove dead/orphaned CSS classes from styles.css: ${deadClasses.join(", ")}`,
+    );
   });
 });

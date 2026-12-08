@@ -12,7 +12,6 @@ import {
   MEASUREMENT_FIELD_META,
   MEASUREMENT_PARAM_DEFS,
   MEASUREMENT_PHENOTYPE_SPECS,
-  type MeasurementConfig,
   type MeasureRuleField,
   type ParamDef,
   type ParsedSettingsResult,
@@ -397,15 +396,6 @@ export function setInterventionParamValue(
 ): void {
   const rec = interv as unknown as Record<string, string | number | boolean>;
   rec[key] = value;
-}
-
-export function setMeasurementConfigRule(
-  ms: MeasurementConfig,
-  pheno: PhenotypeId,
-  field: MeasureRuleField,
-  value: number,
-): void {
-  ms[pheno][field] = value;
 }
 
 const SELECTION_ALIAS_TO_CANONICAL: Readonly<Record<string, SelectionStrategyId>> = {
