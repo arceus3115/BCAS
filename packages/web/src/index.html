@@ -27,8 +27,32 @@
         <button type="button" id="btn-toggle-inspector" class="btn btn-compact mobile-only" aria-expanded="true" aria-controls="inspector-pane">
           Settings
         </button>
-        <button type="button" id="btn-run-world" class="btn btn-primary btn-compact">Run World</button>
-        <button type="button" id="btn-run-pipeline" class="btn btn-secondary btn-compact">Run Study</button>
+        <button
+          type="button"
+          id="btn-run-world"
+          class="btn btn-primary btn-compact"
+          interestfor="tooltip-run-world"
+          aria-describedby="tooltip-run-world"
+        >
+          <span class="btn-label">Run World</span>
+          <span class="stale-dot" aria-hidden="true"></span>
+        </button>
+        <div id="tooltip-run-world" popover="hint" role="tooltip" class="hud-tooltip">
+          Run latent population simulation with current World Rules.
+        </div>
+        <button
+          type="button"
+          id="btn-run-pipeline"
+          class="btn btn-secondary btn-compact"
+          interestfor="tooltip-run-pipeline"
+          aria-describedby="tooltip-run-pipeline"
+        >
+          <span class="btn-label">Run Study</span>
+          <span class="stale-dot" aria-hidden="true"></span>
+        </button>
+        <div id="tooltip-run-pipeline" popover="hint" role="tooltip" class="hud-tooltip">
+          Run Enrollment through Intervention on the simulated population.
+        </div>
         <button type="button" id="btn-config-menu" class="btn btn-compact" popovertarget="config-popover">
           Config &#9662;
         </button>

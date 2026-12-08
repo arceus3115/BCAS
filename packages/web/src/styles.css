@@ -455,6 +455,49 @@ select {
     0 0 0 3.5px var(--warn-text);
 }
 
+.stale-dot {
+  display: none;
+  inline-size: 0.48rem;
+  block-size: 0.48rem;
+  border-radius: 999px;
+  background: var(--cb-amber);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  flex-shrink: 0;
+}
+
+.btn-stale .stale-dot {
+  display: inline-block;
+}
+
+.hud-tooltip {
+  max-inline-size: 20rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  box-shadow: var(--shadow-md, 0 8px 20px rgba(15, 23, 42, 0.16));
+  text-wrap: pretty;
+}
+
+@supports (position-area: block-end) {
+  .hud-tooltip {
+    inset: auto;
+    margin: 0;
+    margin-block-start: 0.4rem;
+    position-area: block-end;
+    position-try-fallbacks: flip-block, flip-inline;
+  }
+}
+
+.hud-tooltip.hud-tooltip-fallback {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+
 .btn-group {
   display: inline-flex;
   align-items: center;
