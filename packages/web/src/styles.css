@@ -1164,6 +1164,16 @@ select {
   margin-block-start: 0.15rem;
 }
 
+.essential-ad-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.5rem 0.55rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+
 .essential-pill-grid {
   display: flex;
   flex-wrap: wrap;
