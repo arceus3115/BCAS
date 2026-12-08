@@ -729,12 +729,14 @@ export function renderFollowupCoursesSvg(
         }
         if (showTruth && truePts.length >= 2) {
           parts.push(
-            `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="1.9" stroke-dasharray="4,3" opacity="0.88" points="${truePts.join(" ")}" />`,
+            `<polyline fill="none" stroke="var(--svg-surface, #ffffff)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" points="${truePts.join(" ")}" />`,
+            `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
           );
         }
         if (measPts.length >= 2) {
           parts.push(
-            `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.3" points="${measPts.join(" ")}" />`,
+            `<polyline fill="none" stroke="var(--svg-surface, #ffffff)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.92" points="${measPts.join(" ")}" />`,
+            `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${measPts.join(" ")}" />`,
           );
         }
       }
@@ -750,12 +752,14 @@ export function renderFollowupCoursesSvg(
       }
       if (showTruth && truePts.length >= 2) {
         parts.push(
-          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.4" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
+          `<polyline fill="none" stroke="var(--svg-surface, #ffffff)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" points="${truePts.join(" ")}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,3" points="${truePts.join(" ")}" />`,
         );
       }
       if (measPts.length >= 2) {
         parts.push(
-          `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="2.8" points="${measPts.join(" ")}" />`,
+          `<polyline fill="none" stroke="var(--svg-surface, #ffffff)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.94" points="${measPts.join(" ")}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.vermilion}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" points="${measPts.join(" ")}" />`,
         );
       }
     }

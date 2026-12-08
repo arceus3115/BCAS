@@ -1507,13 +1507,19 @@ export function renderAnalysisScatterSvg(
           .map((tp) => `${fmtCoord(toX(tp.age))},${fmtCoord(toY(tp.meanY))}`)
           .join(" ");
         parts.push(
-          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.2" stroke-dasharray="5,3" points="${polyPts}" />`,
+          `<polyline fill="none" stroke="var(--svg-surface, #ffffff)" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.92" points="${polyPts}" />`,
+          `<polyline fill="none" stroke="${CB_CSS.teal}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4" points="${polyPts}" />`,
         );
       } else if (!isAgeMode && a.populationFit && !useAdjusted) {
         const y0 = a.populationFit.intercept + a.populationFit.slope * xMin;
         const y1 = a.populationFit.intercept + a.populationFit.slope * xMax;
+        const x1s = fmtCoord(toX(xMin));
+        const y1s = fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))));
+        const x2s = fmtCoord(toX(xMax));
+        const y2s = fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))));
         parts.push(
-          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="${CB_CSS.teal}" stroke-width="2" stroke-dasharray="5,3" />`,
+          `<line x1="${x1s}" y1="${y1s}" x2="${x2s}" y2="${y2s}" stroke="var(--svg-surface, #ffffff)" stroke-width="5.6" stroke-linecap="round" opacity="0.92" />`,
+          `<line x1="${x1s}" y1="${y1s}" x2="${x2s}" y2="${y2s}" stroke="${CB_CSS.teal}" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6,4" />`,
         );
       }
     }
@@ -1523,8 +1529,13 @@ export function renderAnalysisScatterSvg(
       if (lineFit) {
         const y0 = lineFit.intercept + lineFit.slope * xMin;
         const y1 = lineFit.intercept + lineFit.slope * xMax;
+        const x1s = fmtCoord(toX(xMin));
+        const y1s = fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))));
+        const x2s = fmtCoord(toX(xMax));
+        const y2s = fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))));
         parts.push(
-          `<line x1="${fmtCoord(toX(xMin))}" y1="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y0))))}" x2="${fmtCoord(toX(xMax))}" y2="${fmtCoord(toY(Math.max(yMin, Math.min(yMax, y1))))}" stroke="var(--svg-text, #0f172a)" stroke-width="1.9" />`,
+          `<line x1="${x1s}" y1="${y1s}" x2="${x2s}" y2="${y2s}" stroke="var(--svg-surface, #ffffff)" stroke-width="5.6" stroke-linecap="round" opacity="0.94" />`,
+          `<line x1="${x1s}" y1="${y1s}" x2="${x2s}" y2="${y2s}" stroke="var(--svg-text, #0f172a)" stroke-width="2.8" stroke-linecap="round" />`,
         );
       }
     }
