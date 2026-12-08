@@ -45,10 +45,11 @@ You are extending **BCAS** — a deterministic microsimulation toolkit for brain
   - **CLI**: `npx bcas bundle --workspace <dir> [--patch <ref>] [--run <slug>] [--set k=v] --out <file.html> --json` or `npx bcas patch export-html [patchRef] --out <file.html> --json`.
 - Embeds `@bcas/core` + `@bcas/stages` + `@bcas/web` in a classic Blob Web Worker, resolved patch settings + SHA-256 `bundleDigest`, `insights.json`, and transpiled workspace/attached-lab plugins.
 
-## Non-Negotiable Scientific Rules
+## Non-Negotiable Scientific & UI Integration Rules
 - **True vs Measured Separation**: `World` hooks compute error-free latent trajectories (`true`). Test reliability, validity, practice gains, discretization (MMSE 0–30, CDR-SB 0.5 steps), and dropout live strictly downstream.
 - **Grounding Required**: Every custom parameter, `extraChannel`, and reality check must declare `basis: "empirical" | "assumption" | "exploratory"`, `unit`, and `citation` (when empirical).
 - **PRNG Isolation**: Always draw plugin randomness via `ctx.streamId("var")` / `state.streamId("var")` (`streamIdFor`) so unrelated counterfactual draws stay bit-identical.
+- **Seamless Inspector Placement**: Place all new biological pathways, causal chains, and baseline determinants inside the **Causal Chains & Determinants** card (expose a boolean `enabled` / `toggleKey` param so they appear natively as toggle pills in the `Essential` cockpit and count in `X / N chains ON`, never as detached extra sidebar cards or duplicate toolbar controls). New study stages/tools register via `WebStagePlugin`.
 
 ## Reference Guides (Read Only When Authoring That Extension Type)
 - Biological hooks & causal DAG: `references/chains-and-hooks.md`
