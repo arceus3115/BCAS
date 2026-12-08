@@ -244,7 +244,7 @@ class BcasWebApp {
   private readonly aggActivePhenos = new Set<AggregatePhenoKey>(["amy", "tau", "hip", "mem"]);
   private aggDialPct = 100;
   private latestAgg: AggregateCausalPayload | null = null;
-  private checksStatusFilter: "all" | "pass" | "warn" | "fail" = "all";
+  private checksStatusFilter: "all" | "pass" | "fail" = "all";
   private readonly activeLifeTracks = new Set<LifeTrackKey>([
     "globalCog",
     "mem",
@@ -1562,7 +1562,7 @@ class BcasWebApp {
       filterBar.querySelectorAll<HTMLButtonElement>("button.chip-btn"),
     )) {
       btn.addEventListener("click", () => {
-        const nextStatus = btn.dataset.status as "all" | "pass" | "warn" | "fail";
+        const nextStatus = btn.dataset.status as "all" | "pass" | "fail";
         this.checksStatusFilter = nextStatus;
         for (const sibling of Array.from(
           filterBar.querySelectorAll<HTMLButtonElement>("button.chip-btn"),
@@ -3058,8 +3058,6 @@ class BcasWebApp {
       }
     }
 
-    const shownWorldKeys = new Set<string>(["ad", "adx"]);
-
     // Dynamically derive built-in chain & determinant pills so any new WORLD_PARAM_DEFS
     // group with a toggleKey lands inside Causal Chains & Determinants automatically.
     const shortLabels: Readonly<Record<string, string>> = {
@@ -3156,7 +3154,6 @@ class BcasWebApp {
     if (hypothesisWorldKeys.length > 0) {
       const hypGrid = createEl("div", "control-grid");
       for (const key of hypothesisWorldKeys) {
-        shownWorldKeys.add(key);
         const def = paramMap.get(key);
         if (!def) continue;
         hypGrid.appendChild(
@@ -3270,7 +3267,6 @@ class BcasWebApp {
     if (adMode === "expanded") {
       const expGrid = createEl("div", "control-grid");
       for (const k of ["xDrv", "xwL", "xwC", "xwA"] as const) {
-        shownWorldKeys.add(k);
         const def = paramMap.get(k);
         if (!def) continue;
         expGrid.appendChild(
@@ -3302,7 +3298,6 @@ class BcasWebApp {
     ): HTMLElement => {
       const grid = createEl("div", "essential-pill-grid");
       for (const item of items) {
-        shownWorldKeys.add(item.key);
         const def = paramMap.get(item.key);
         const active = Boolean(getWorldParamValue(curP, item.key));
         const baseActive = Boolean(getWorldParamValue(baseP, item.key));
@@ -3334,7 +3329,6 @@ class BcasWebApp {
     for (const ch of customChains) {
       const toggleDef = resolveCustomToggleDef(ch);
       if (!toggleDef) continue;
-      shownWorldKeys.add(`ext.${ch.id}.${toggleDef.key}`);
       const curBag = this.settings.world.ext?.[ch.id] ?? {};
       const baseBag = this.baselineSettings.world.ext?.[ch.id] ?? {};
       const active = Boolean(curBag[toggleDef.key] ?? toggleDef.default);
@@ -3379,7 +3373,6 @@ class BcasWebApp {
       const wsBox = createEl("div", "essential-ad-box");
       const wsGrid = createEl("div", "control-grid");
       for (const def of extraParams) {
-        shownWorldKeys.add(`ext.${ch.id}.${def.key}`);
         const curVal = curBag[def.key] ?? def.default;
         const baseVal = baseBag[def.key] ?? def.default;
         wsGrid.appendChild(
@@ -3441,7 +3434,6 @@ class BcasWebApp {
     const runBody = createEl("div", "group-body");
     const runGrid = createEl("div", "control-grid");
     for (const key of runKeyList) {
-      shownWorldKeys.add(key);
       const def = paramMap.get(key);
       if (!def) continue;
       runGrid.appendChild(
@@ -3468,26 +3460,6 @@ class BcasWebApp {
     runDetails.appendChild(runBody);
     runCard.appendChild(runDetails);
     root.appendChild(runCard);
-
-    // Bottom expand bar with hidden calibration edit indicator
-    const hiddenWorldEdits = diff.entries.filter(
-      (e) => e.scope === "world" && !shownWorldKeys.has(e.key),
-    ).length;
-    const expandBar = createEl("div", "tier-expand-bar");
-    expandBar.appendChild(
-      createEl(
-        "span",
-        undefined,
-        hiddenWorldEdits > 0
-          ? `Hypothesis cockpit · ${hiddenWorldEdits} additional calibration/cohort edit${hiddenWorldEdits === 1 ? "" : "s"} in All (412).`
-          : "Hypothesis cockpit · All 412 calibration kinetics & cohort curves in All (412).",
-      ),
-    );
-    const showAllBtn = createEl("button", "mini-btn", "Open All (412)");
-    showAllBtn.type = "button";
-    showAllBtn.addEventListener("click", () => this.setInspectorTier("all"));
-    expandBar.appendChild(showAllBtn);
-    root.appendChild(expandBar);
   }
 
   private syncWorldToggleInDom(key: keyof WorldParams, checked: boolean): void {
@@ -4965,20 +4937,16 @@ class BcasWebApp {
   }
 
   private renderRealityChecks(scorecard: RealityCheckScorecard): void {
-    const warnCount = scorecard.checks.filter((c) => c.status === "warn").length;
-    const failCount = scorecard.checks.filter((c) => c.status === "fail").length;
+    const failCount = scorecard.totalCount - scorecard.passCount;
 
     const checksBadge = byId<HTMLButtonElement>("hud-checks-badge");
     checksBadge.textContent = `Checks: ${scorecard.passCount}/${scorecard.totalCount}`;
-    checksBadge.className = `hud-pill ${
-      failCount > 0 ? "hud-pill-fail" : warnCount > 0 ? "hud-pill-warn" : "hud-pill-pass"
-    }`;
+    checksBadge.className = `hud-pill ${failCount > 0 ? "hud-pill-fail" : "hud-pill-pass"}`;
     this.renderChecksDeltaPopover(scorecard);
 
     renderKpiCards(byId("checks-summary-strip"), [
       { label: "Passing", value: `${scorecard.passCount} / ${scorecard.totalCount}` },
-      { label: "Known Puzzles (Warn)", value: String(warnCount) },
-      { label: "Unexpected Failures", value: String(failCount) },
+      { label: "Failing", value: String(failCount) },
       { label: "Evaluation Time", value: `${scorecard.elapsedMs.toFixed(0)} ms` },
     ]);
 
@@ -4998,9 +4966,9 @@ class BcasWebApp {
     for (let i = 0; i < scorecard.checks.length; i++) {
       const check = scorecard.checks[i];
       if (!check) continue;
-      if (this.checksStatusFilter !== "all" && check.status !== this.checksStatusFilter) {
-        continue;
-      }
+      const isPass = check.status === "pass";
+      if (this.checksStatusFilter === "pass" && !isPass) continue;
+      if (this.checksStatusFilter === "fail" && isPass) continue;
 
       const baseCheck = this.baselineScorecard?.checks.find((c) => c.id === check.id);
       const deltaVal =
@@ -5038,13 +5006,8 @@ class BcasWebApp {
       tr.appendChild(createEl("td", undefined, check.sampleSize.toLocaleString("en-US")));
 
       const badgeTd = createEl("td");
-      const badgeClass =
-        check.status === "pass"
-          ? "badge badge-pass"
-          : check.status === "warn"
-            ? "badge badge-warn"
-            : "badge badge-fail";
-      badgeTd.appendChild(createEl("span", badgeClass, check.status.toUpperCase()));
+      const badgeClass = isPass ? "badge badge-pass" : "badge badge-fail";
+      badgeTd.appendChild(createEl("span", badgeClass, isPass ? "PASS" : "FAIL"));
       tr.appendChild(badgeTd);
 
       const srcText = check.notes
@@ -5092,7 +5055,7 @@ class BcasWebApp {
         curStr,
         deltaStr:
           deltaVal === null ? "—" : `${deltaVal >= 0 ? "+" : ""}${deltaVal.toFixed(digits)}`,
-        status: check.status.toUpperCase(),
+        status: check.status === "pass" ? "PASS" : "FAIL",
         shifted,
       });
     }
