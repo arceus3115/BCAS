@@ -244,6 +244,7 @@ class BcasWebApp {
 
   private lastRunWorldJson = "";
   private lastRunPipelineJson = "";
+  private lastRunPipelineWorldJson = "";
 
   private inspectorScope: "world" | "study" = "world";
   private inspectorAutoFollow = true;
@@ -826,6 +827,7 @@ class BcasWebApp {
     byId<HTMLButtonElement>("btn-run-pipeline").addEventListener("click", () => {
       void this.runPipelineAction();
     });
+    this.bindHudTooltips();
     byId<HTMLButtonElement>("btn-run-enroll").addEventListener("click", () => {
       void this.runPipelineAction("enrollment");
     });
@@ -2103,14 +2105,113 @@ class BcasWebApp {
       interv: this.settings.interv,
     });
     const pipeStale = this.lastRunPipelineJson !== "" && pipeKey !== this.lastRunPipelineJson;
+    const pipeStaleFromWorld =
+      pipeStale &&
+      this.lastRunWorldJson !== "" &&
+      JSON.stringify(this.settings.world) !== this.lastRunPipelineWorldJson;
 
     const runWorldBtn = byId<HTMLButtonElement>("btn-run-world");
     runWorldBtn.classList.toggle("btn-stale", worldStale);
-    runWorldBtn.textContent = worldStale ? "Run World *" : "Run World";
+    const worldTipText = worldStale
+      ? "World rules changed since the last run — click Run World to re-simulate the population."
+      : "Population simulation is up to date with current World Rules.";
+    byId<HTMLElement>("tooltip-run-world").textContent = worldTipText;
 
     const runPipeBtn = byId<HTMLButtonElement>("btn-run-pipeline");
     runPipeBtn.classList.toggle("btn-stale", pipeStale);
-    runPipeBtn.textContent = pipeStale ? "Run Study *" : "Run Study";
+    const pipeTipText = !pipeStale
+      ? "Study pipeline results are up to date with current World & Study settings."
+      : pipeStaleFromWorld
+        ? "World parameters changed since the last Study run — click Run Study to update downstream results."
+        : "Study pipeline settings changed since the last run — click Run Study to recompute.";
+    byId<HTMLElement>("tooltip-run-pipeline").textContent = pipeTipText;
+
+    if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+      runWorldBtn.title = worldTipText;
+      runPipeBtn.title = pipeTipText;
+    }
+  }
+
+  private bindHudTooltips(): void {
+    const supportsPopover = Object.hasOwn(HTMLElement.prototype, "popover");
+    const supportsInterest = "interestForElement" in HTMLButtonElement.prototype;
+    const supportsAnchor =
+      typeof CSS !== "undefined" &&
+      typeof CSS.supports === "function" &&
+      CSS.supports("position-area: block-end");
+    if (!supportsPopover || supportsInterest) return;
+
+    const pairs: readonly [string, string][] = [
+      ["btn-run-world", "tooltip-run-world"],
+      ["btn-run-pipeline", "tooltip-run-pipeline"],
+    ];
+
+    for (const [btnId, tipId] of pairs) {
+      const btn = byId<HTMLButtonElement>(btnId);
+      const tip = byId<HTMLElement>(tipId);
+      let hideTimer: number | null = null;
+
+      const cancelHide = (): void => {
+        if (hideTimer !== null) {
+          window.clearTimeout(hideTimer);
+          hideTimer = null;
+        }
+      };
+
+      const positionFallback = (): void => {
+        if (supportsAnchor) return;
+        tip.classList.add("hud-tooltip-fallback");
+        const r = btn.getBoundingClientRect();
+        const tipW = tip.offsetWidth || 260;
+        const left = Math.max(
+          8,
+          Math.min(window.innerWidth - tipW - 8, r.left + r.width / 2 - tipW / 2),
+        );
+        tip.style.left = `${left}px`;
+        tip.style.top = `${r.bottom + 6}px`;
+      };
+
+      const showTip = (): void => {
+        cancelHide();
+        if (!tip.matches(":popover-open")) {
+          try {
+            tip.showPopover();
+          } catch {
+            return;
+          }
+        }
+        positionFallback();
+      };
+
+      const scheduleHide = (): void => {
+        cancelHide();
+        hideTimer = window.setTimeout(() => {
+          if (tip.matches(":popover-open")) {
+            try {
+              tip.hidePopover();
+            } catch {
+              // ignore
+            }
+          }
+        }, 120);
+      };
+
+      btn.addEventListener("pointerenter", showTip);
+      btn.addEventListener("pointerleave", scheduleHide);
+      btn.addEventListener("focus", showTip);
+      btn.addEventListener("blur", scheduleHide);
+      tip.addEventListener("pointerenter", cancelHide);
+      tip.addEventListener("pointerleave", scheduleHide);
+      btn.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && tip.matches(":popover-open")) {
+          try {
+            tip.hidePopover();
+          } catch {
+            // ignore
+          }
+        }
+      });
+    }
   }
 
   private buildControlNode(
@@ -3462,6 +3563,7 @@ class BcasWebApp {
         selectionPreset: this.selectionPreset,
         ...(fromStage !== undefined ? { fromStage } : {}),
       });
+      this.lastRunPipelineWorldJson = JSON.stringify(this.settings.world);
       this.lastRunPipelineJson = JSON.stringify({
         world: this.settings.world,
         enroll: this.settings.enroll,
