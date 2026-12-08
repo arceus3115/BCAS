@@ -305,7 +305,8 @@
 
   .cat-pill[aria-pressed="true"],
   .scope-btn[aria-pressed="true"],
-  .chip-btn[aria-pressed="true"] {
+  .chip-btn[aria-pressed="true"],
+  .essential-chain-pill[aria-pressed="true"] {
     border: 2px solid Highlight;
     forced-color-adjust: none;
   }
@@ -1128,6 +1129,74 @@ select {
   gap: 0.5rem;
   font-size: 0.77rem;
   color: var(--muted);
+}
+
+.essential-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.55rem;
+  background: var(--surface-alt);
+}
+
+.essential-card-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.essential-card-title {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.essential-sub-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-block-start: 0.15rem;
+}
+
+.essential-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.essential-chain-pill {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.essential-chain-pill:hover {
+  border-color: var(--accent);
+}
+
+.essential-chain-pill[aria-pressed="true"] {
+  background: var(--pass-bg);
+  border-color: var(--cb-teal);
+  color: var(--pass-text);
+}
+
+.essential-chain-pill.is-modified {
+  box-shadow: 0 0 0 1.5px var(--cb-amber);
 }
 
 .cmdk-dialog {
@@ -3064,6 +3133,7 @@ details:not([open])::details-content {
   .cat-pill,
   .chip-btn,
   .scope-btn,
+  .essential-chain-pill,
   .eq-token {
     min-block-size: 44px;
   }
