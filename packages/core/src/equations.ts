@@ -10,14 +10,27 @@ import {
   resolveCustomChainParams,
 } from "./chains/index.ts";
 import { EDU_REF } from "./cohort-effects.ts";
+import {
+  buildLatexDocument,
+  convertPlainLinesToStructured,
+  describeBaselineStructured,
+  describeBuiltinChainStructured,
+  describeClinicalStructured,
+  describeMortalityStructured,
+  type EquationParamRef,
+  type StructuredEquation,
+} from "./equations-latex.ts";
 import { DEFAULT_MORTALITY_TABLE } from "./schema.ts";
 import type { WorldConfig, WorldParams } from "./types.ts";
+
+export type { EquationParamRef, StructuredEquation };
 
 export interface ChainEquationsSection {
   readonly id: string;
   readonly label: string;
   readonly active: boolean;
   readonly lines: readonly string[];
+  readonly structured: readonly StructuredEquation[];
 }
 
 export interface WorldEquationsSummary {
@@ -25,11 +38,15 @@ export interface WorldEquationsSummary {
   readonly populationSize: number;
   readonly seed: number;
   readonly baseline: readonly string[];
+  readonly baselineStructured: readonly StructuredEquation[];
   readonly chains: readonly ChainEquationsSection[];
   readonly clinical: readonly string[];
+  readonly clinicalStructured: readonly StructuredEquation[];
   readonly mortality: readonly string[];
+  readonly mortalityStructured: readonly StructuredEquation[];
   readonly allLines: readonly string[];
   readonly text: string;
+  readonly latexDocument: string;
 }
 
 function isChainEnabled(
@@ -166,15 +183,26 @@ export function describeWorldEquations(
   registry: ChainRegistry<WorldParams> = DEFAULT_CHAIN_REGISTRY,
 ): WorldEquationsSummary {
   const baseline = describeBaselineSection(config);
+  const baselineStructured = describeBaselineStructured(config, baseline);
   const orderedChains = registry.getOrdered();
-  const chains: ChainEquationsSection[] = orderedChains.map((plugin) => ({
-    id: plugin.id,
-    label: plugin.label,
-    active: isChainEnabled(plugin.id, config.p, config, registry),
-    lines: plugin.describeEquations(config.p, config),
-  }));
+  const chains: ChainEquationsSection[] = orderedChains.map((plugin) => {
+    const lines = plugin.describeEquations(config.p, config);
+    const structured =
+      plugin.describeLatexEquations?.(config.p, config) ??
+      describeBuiltinChainStructured(plugin.id, config.p, config, lines) ??
+      convertPlainLinesToStructured(lines, config.p);
+    return {
+      id: plugin.id,
+      label: plugin.label,
+      active: isChainEnabled(plugin.id, config.p, config, registry),
+      lines,
+      structured,
+    };
+  });
   const clinical = describeClinicalSection(config.p);
+  const clinicalStructured = describeClinicalStructured(config.p, clinical);
   const mortality = describeMortalitySection(config);
+  const mortalityStructured = describeMortalityStructured(config, mortality);
 
   const allLines: string[] = [
     "[Baseline Determinants]",
@@ -186,15 +214,26 @@ export function describeWorldEquations(
     ...mortality,
   ];
 
+  const latexDocument = buildLatexDocument({
+    baseline: baselineStructured,
+    chains,
+    clinical: clinicalStructured,
+    mortality: mortalityStructured,
+  });
+
   return {
     studyYear: config.p.studyYear,
     populationSize: config.p.N,
     seed: config.p.seed,
     baseline,
+    baselineStructured,
     chains,
     clinical,
+    clinicalStructured,
     mortality,
+    mortalityStructured,
     allLines,
     text: allLines.join("\n"),
+    latexDocument,
   };
 }

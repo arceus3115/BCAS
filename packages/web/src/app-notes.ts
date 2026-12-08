@@ -3,7 +3,8 @@
  * with interactive parameter-jump chips) extracted from `app.ts`.
  */
 
-import type { WorldEquationsSummary, WorldParams } from "@bcas/core";
+import type { StructuredEquation, WorldEquationsSummary, WorldParams } from "@bcas/core";
+import { MATHML_NS, type MathMlNode, parseLatexToMathMlAst } from "./latex-mathml.ts";
 import type { NormalizedInsightsDocument } from "./state.ts";
 
 export type InsightsCategoryFilter = "all" | "puzzle" | "calibration" | "mechanic";
@@ -15,6 +16,7 @@ export type EquationsCategoryFilter =
   | "chains"
   | "clinical"
   | "mortality";
+export type EquationsRenderMode = "rendered" | "latex";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -269,68 +271,63 @@ export function renderInsightsPanel(opts: RenderInsightsPanelOptions): void {
   }
 }
 
+function buildMathMlDomNode(node: MathMlNode): Element {
+  const el = document.createElementNS(MATHML_NS, node.tag);
+  if (node.attrs) {
+    for (const [k, v] of Object.entries(node.attrs)) {
+      if (k === "xmlns") continue;
+      el.setAttribute(k, v);
+    }
+  }
+  if (node.text !== undefined) {
+    el.textContent = node.text;
+  }
+  if (node.children) {
+    for (const child of node.children) {
+      el.appendChild(buildMathMlDomNode(child));
+    }
+  }
+  return el;
+}
+
+function createMathMlElement(latex: string): Element {
+  return buildMathMlDomNode(parseLatexToMathMlAst(latex));
+}
+
 export interface RenderEquationsPanelOptions {
   readonly summary: WorldEquationsSummary;
   readonly eqCategory: EquationsCategoryFilter;
+  readonly eqRenderMode?: EquationsRenderMode;
   readonly currentWorldParams: WorldParams;
   readonly baselineWorldParams: WorldParams;
   readonly onJumpToWorldParam: (keyName: string) => void;
 }
 
 export function renderEquationsPanel(opts: RenderEquationsPanelOptions): void {
-  const { summary, eqCategory, currentWorldParams, baselineWorldParams, onJumpToWorldParam } = opts;
+  const {
+    summary,
+    eqCategory,
+    eqRenderMode = "rendered",
+    currentWorldParams,
+    baselineWorldParams,
+    onJumpToWorldParam,
+  } = opts;
   const root = byId<HTMLElement>("equations-root");
   clearElement(root);
-  byId<HTMLElement>("equations-copy-source").textContent = summary.text;
+  byId<HTMLElement>("equations-copy-source").textContent = summary.latexDocument;
   const filterText = byId<HTMLInputElement>("eq-filter").value.trim().toLowerCase();
 
   const modifiedKeys = new Set<string>();
   for (const k of Object.keys(currentWorldParams) as (keyof WorldParams)[]) {
     if (currentWorldParams[k] !== baselineWorldParams[k]) modifiedKeys.add(k);
   }
-  const worldKeySet = new Set<string>(Object.keys(currentWorldParams));
 
   let formulaUid = 0;
-
-  const formatMathOperators = (raw: string): string =>
-    raw.replaceAll("<=", "≤").replaceAll(">=", "≥").replaceAll("+/-", "±").replaceAll("!=", "≠");
-
-  const buildHighlightedFormula = (rawExpr: string, codeEl: HTMLElement): void => {
-    const pretty = formatMathOperators(rawExpr);
-    const tokenRe =
-      /\b([a-zA-Z][a-zA-Z0-9_]*)\s*=\s*([-+]?\d+(?:\.\d+)?(?:%|x|\/y|\/yr|\/decade|\/SD| SD| mL| CL| SUVR| mm| pg\/mL|y)?|true|false)/g;
-    let cursor = 0;
-    for (const match of pretty.matchAll(tokenRe)) {
-      const idx = match.index ?? 0;
-      if (idx > cursor) {
-        codeEl.appendChild(document.createTextNode(pretty.slice(cursor, idx)));
-      }
-      const keyName = match[1] ?? "";
-      const fullMatch = match[0];
-      if (worldKeySet.has(keyName)) {
-        const isMod = modifiedKeys.has(keyName);
-        const tok = createEl("code", `eq-token${isMod ? " eq-token-modified" : ""}`, fullMatch);
-        tok.title = isMod
-          ? `Modified from v104 baseline (${String(baselineWorldParams[keyName as keyof WorldParams])}) — click to locate in Settings`
-          : "Click to locate parameter in Settings inspector";
-        tok.addEventListener("click", () => {
-          onJumpToWorldParam(keyName);
-        });
-        codeEl.appendChild(tok);
-      } else {
-        codeEl.appendChild(document.createTextNode(fullMatch));
-      }
-      cursor = idx + fullMatch.length;
-    }
-    if (cursor < pretty.length) {
-      codeEl.appendChild(document.createTextNode(pretty.slice(cursor)));
-    }
-  };
 
   const makeModule = (
     cat: "baseline" | "chains" | "clinical" | "mortality",
     title: string,
-    lines: readonly string[],
+    items: readonly StructuredEquation[],
     badgeText?: string,
     badgeActive?: boolean,
   ): void => {
@@ -339,10 +336,15 @@ export function renderEquationsPanel(opts: RenderEquationsPanelOptions): void {
       return;
     }
 
-    const visibleLines = filterText
-      ? lines.filter((l) => `${title} ${l}`.toLowerCase().includes(filterText))
-      : lines;
-    if (visibleLines.length === 0) return;
+    const visibleItems = filterText
+      ? items.filter((item) => {
+          const paramKeys = item.params.map((r) => `${r.key}=${r.value}`).join(" ");
+          return `${title} ${item.subject} ${item.latex} ${item.plain} ${item.note ?? ""} ${paramKeys}`
+            .toLowerCase()
+            .includes(filterText);
+        })
+      : items;
+    if (visibleItems.length === 0) return;
 
     const details = createEl("details", "eq-module");
     details.open = badgeActive !== false || filterText.length > 0;
@@ -358,38 +360,70 @@ export function renderEquationsPanel(opts: RenderEquationsPanelOptions): void {
       createEl(
         "span",
         "eq-module-count",
-        `${visibleLines.length} rule${visibleLines.length === 1 ? "" : "s"}`,
+        `${visibleItems.length} rule${visibleItems.length === 1 ? "" : "s"}`,
       ),
     );
     details.appendChild(summaryEl);
 
     const body = createEl("div", "eq-module-body");
-    for (const line of visibleLines) {
-      const colonIdx = line.indexOf(":");
-      const hasSubject = colonIdx > 0 && colonIdx < 48;
-      const subject = hasSubject ? line.slice(0, colonIdx).trim() : "Formula";
-      const expr = hasSubject ? line.slice(colonIdx + 1).trim() : line;
-
+    for (const item of visibleItems) {
       const row = createEl("div", "eq-row");
-      row.appendChild(createEl("div", "eq-subject", subject));
+      row.appendChild(createEl("div", "eq-subject", item.subject));
 
       const cell = createEl("div", "eq-formula-cell copyable");
-      const codeId = `eq-code-${++formulaUid}`;
-      const codeEl = createEl("code", "eq-formula-code");
-      codeEl.id = codeId;
-      buildHighlightedFormula(expr, codeEl);
+      const copyId = `eq-code-${++formulaUid}`;
+
+      // Hidden canonical LaTeX source target for the accessible copy button
+      const copySrc = createEl("pre", "visually-hidden", item.latex);
+      copySrc.id = copyId;
 
       const copyWrap = createEl("span", "copy");
-      const copyBtn = createEl("button", "copy-button", "Copy");
+      const copyBtn = createEl("button", "copy-button", "Copy LaTeX");
       copyBtn.type = "button";
       copyBtn.setAttribute("command", "--copy");
-      copyBtn.setAttribute("commandfor", codeId);
-      copyBtn.setAttribute("aria-label", `Copy ${subject} formula`);
+      copyBtn.setAttribute("commandfor", copyId);
+      copyBtn.setAttribute("aria-label", `Copy ${item.subject} LaTeX formula`);
       const copyTip = createEl("span", "copy-tip");
       copyTip.setAttribute("role", "status");
       copyWrap.append(copyBtn, copyTip);
 
-      cell.append(copyWrap, codeEl);
+      cell.append(copyWrap, copySrc);
+
+      if (eqRenderMode === "latex") {
+        const rawCode = createEl("code", "eq-formula-code eq-latex-raw", item.latex);
+        cell.appendChild(rawCode);
+      } else {
+        const mathWrap = createEl("div", "eq-math-display");
+        mathWrap.setAttribute("aria-label", item.plain || item.subject);
+        mathWrap.appendChild(createMathMlElement(item.latex));
+        cell.appendChild(mathWrap);
+      }
+
+      if (item.note) {
+        cell.appendChild(createEl("p", "eq-note", item.note));
+      }
+
+      if (item.params.length > 0) {
+        const paramBar = createEl("div", "eq-param-bar");
+        for (const pRef of item.params) {
+          const isMod = modifiedKeys.has(pRef.key);
+          const tok = createEl(
+            "button",
+            `eq-token${isMod ? " eq-token-modified" : ""}`,
+            `${pRef.key} = ${pRef.value}`,
+          );
+          tok.type = "button";
+          tok.title = isMod
+            ? `Modified from v104 baseline (${String(baselineWorldParams[pRef.key])}) — click to locate in Settings`
+            : "Click to locate parameter in Settings inspector";
+          tok.addEventListener("click", () => {
+            onJumpToWorldParam(pRef.key);
+          });
+          paramBar.appendChild(tok);
+        }
+        cell.appendChild(paramBar);
+      }
+
       row.appendChild(cell);
       body.appendChild(row);
     }
@@ -398,18 +432,30 @@ export function renderEquationsPanel(opts: RenderEquationsPanelOptions): void {
     root.appendChild(details);
   };
 
-  makeModule("baseline", "Baseline & Demographics", summary.baseline, undefined, true);
+  makeModule("baseline", "Baseline & Demographics", summary.baselineStructured, undefined, true);
   for (const chain of summary.chains) {
     makeModule(
       "chains",
       `Causal Chain — ${chain.label}`,
-      chain.lines,
+      chain.structured,
       chain.active ? "ACTIVE" : "INACTIVE",
       chain.active,
     );
   }
-  makeModule("clinical", "Clinical Staging & Diagnostic Rules", summary.clinical, undefined, true);
-  makeModule("mortality", "Mortality & Hazard Multipliers", summary.mortality, undefined, true);
+  makeModule(
+    "clinical",
+    "Clinical Staging & Diagnostic Rules",
+    summary.clinicalStructured,
+    undefined,
+    true,
+  );
+  makeModule(
+    "mortality",
+    "Mortality & Hazard Multipliers",
+    summary.mortalityStructured,
+    undefined,
+    true,
+  );
 
   if (root.childElementCount === 0) {
     root.appendChild(createEl("p", "placeholder-note", "No equations match the current filter."));

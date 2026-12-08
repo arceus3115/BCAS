@@ -4,6 +4,7 @@
  * Strictly zero runtime dependencies.
  */
 
+import type { StructuredEquation } from "../equations-latex.ts";
 import type { PopulationStore } from "../population.ts";
 import { streamIdFor } from "../prng.ts";
 import { validateParamDefValue, WORLD_PARAM_MAP } from "../schema.ts";
@@ -126,6 +127,7 @@ export interface CausalChainPlugin<TParams = WorldParams> {
   readonly hooks?: CausalChainHooks | undefined;
   validate(params: TParams, config?: WorldConfig): ValidationIssue[];
   describeEquations(params: TParams, activeWorld: WorldConfig): string[];
+  describeLatexEquations?(params: TParams, activeWorld: WorldConfig): StructuredEquation[];
 }
 
 export interface ChainCycleReport {
@@ -378,6 +380,10 @@ export interface DefineCausalChainOptions<TParams = WorldParams> {
   readonly hooks?: CausalChainHooks;
   readonly validate?: (params: TParams, config?: WorldConfig) => ValidationIssue[];
   readonly describeEquations: (params: TParams, activeWorld: WorldConfig) => string[];
+  readonly describeLatexEquations?: (
+    params: TParams,
+    activeWorld: WorldConfig,
+  ) => StructuredEquation[];
 }
 
 /**
@@ -459,6 +465,9 @@ export function defineCausalChain<TParams = WorldParams>(
       return issues;
     },
     describeEquations: spec.describeEquations,
+    ...(spec.describeLatexEquations !== undefined
+      ? { describeLatexEquations: spec.describeLatexEquations }
+      : {}),
   };
 }
 
